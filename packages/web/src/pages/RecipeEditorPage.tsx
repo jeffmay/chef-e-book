@@ -4,6 +4,7 @@ import {
   collectIngredientItems,
   computeTopIngredients,
   DEFAULT_VERSION_DESCRIPTION,
+  type KitchenwareKind,
   loadId,
   randomId,
   type Recipe,
@@ -23,6 +24,9 @@ import type { PendingEditResolutions } from "../components/recipe_editor/pending
 import { usePendingSectionEdits } from "../components/recipe_editor/pendingEdits.ts";
 import { RecipeVersionEditor } from "../components/recipe_editor/RecipeVersionEditor.tsx";
 import { RecipeFolderSelector } from "../components/recipe_folder/RecipeFolderSelector.tsx";
+import { RecipeLabelsField } from "../components/recipe_labels_field/RecipeLabelsField.tsx";
+import { useBookDoc } from "../contexts/docContext.ts";
+import { useLabelStore } from "../hooks/useLabelStore.ts";
 import { useRecipeFolderStore } from "../hooks/useRecipeFolderStore.ts";
 import { latestVersion, useRecipeStore } from "../hooks/useRecipeStore.ts";
 import { useStartSession } from "../hooks/useStartSession.ts";
@@ -185,6 +189,9 @@ function CopyRecipeDialog({ recipe, flatFolders, onCopy, onCancel }: CopyRecipeD
   );
 }
 
+/** What a label made from this editor is for. */
+const recipeLabelKinds: ReadonlySet<KitchenwareKind> = new Set(["recipe"]);
+
 // ---------------------------------------------------------------------------
 // EditorState
 // ---------------------------------------------------------------------------
@@ -194,6 +201,13 @@ type EditorState = {
   subtitle: string;
   source_url: string;
   parent_folder_id: RecipeFolderId | undefined;
+  /**
+   * The names of the recipe's labels once they have been edited. `undefined` until then, which
+   * means "the labels the recipe already has": the book's labels may load after the recipe does,
+   * so they are not copied into the form up front, and a save that never touched them leaves
+   * them alone.
+   */
+  labels: string[] | undefined;
   version_description: string;
   sections: Section[];
   create_new_version: boolean;
@@ -210,6 +224,7 @@ function makeInitialState(
       subtitle: "",
       source_url: "",
       parent_folder_id: initialFolderId,
+      labels: undefined,
       version_description: DEFAULT_VERSION_DESCRIPTION,
       sections: [],
       create_new_version: false,
@@ -224,6 +239,7 @@ function makeInitialState(
     subtitle: recipe.subtitle ?? "",
     source_url: recipe.source_url ?? "",
     parent_folder_id: recipe.parent_folder_id,
+    labels: undefined,
     version_description: "",
     sections: v?.sections ?? [],
     create_new_version: false,
@@ -253,6 +269,8 @@ export function RecipeEditor({
   const { folders, createFolder } = useRecipeFolderStore();
   const startSession = useStartSession();
   const navigate = useNavigate();
+  const { doc } = useBookDoc();
+  const { labels: bookLabels, findOrCreate: findOrCreateLabel } = useLabelStore();
   const [form, setForm] = useState<ReadonlyDeep<EditorState>>(() =>
     makeInitialState(recipe, versionId, initialFolderId),
   );
@@ -327,7 +345,13 @@ export function RecipeEditor({
   }
 
   function saveSections(sections: ReadonlyDeep<Section[]>) {
+    // One transaction, so one Undo takes back the recipe and any labels this save created.
+    doc.transact(() => writeRecipe(sections));
+  }
+
+  function writeRecipe(sections: ReadonlyDeep<Section[]>) {
     const computedIngredients = computeTopIngredients(sections);
+    const labelIds = form.labels?.map((name) => findOrCreateLabel(name, recipeLabelKinds));
 
     if (recipe === null) {
       const created = create({
@@ -335,6 +359,7 @@ export function RecipeEditor({
         ...(form.subtitle && { subtitle: form.subtitle }),
         ...(form.source_url && { source_url: form.source_url }),
         ...(form.parent_folder_id !== undefined && { parent_folder_id: form.parent_folder_id }),
+        ...(labelIds !== undefined && { labels: labelIds }),
         description: form.version_description,
       });
       onSave(created);
@@ -361,6 +386,7 @@ export function RecipeEditor({
         ...(form.subtitle && { subtitle: form.subtitle }),
         ...(form.source_url && { source_url: form.source_url }),
         ...(form.parent_folder_id !== undefined && { parent_folder_id: form.parent_folder_id }),
+        ...(labelIds !== undefined && { labels: labelIds }),
         version,
         create_new_version: form.create_new_version,
       });
@@ -374,6 +400,21 @@ export function RecipeEditor({
     setShowCopyDialog(false);
     onSave(copied);
   }
+
+  const labelNameById = useMemo(() => new Map(bookLabels.map((l) => [l.id, l.name])), [bookLabels]);
+  const recipeLabelNames = useMemo(
+    () =>
+      form.labels ??
+      (recipe?.labels ?? []).flatMap((id) => {
+        const name = labelNameById.get(id);
+        return name === undefined ? [] : [name];
+      }),
+    [form.labels, recipe?.labels, labelNameById],
+  );
+  const recipeLabelOptions = useMemo(
+    () => bookLabels.filter((l) => l.kinds.has("recipe")).map((l) => l.name),
+    [bookLabels],
+  );
 
   const missingAmountCount = useMemo(
     () => collectIngredientItems(form.sections).filter((i) => i.customAmount == null).length,
@@ -482,6 +523,16 @@ export function RecipeEditor({
             onChange={(id) => patch("parent_folder_id", id)}
             onCreateFolder={(name, parentId) => createFolder(name, parentId)}
             ariaLabel="Parent folder"
+          />
+        </div>
+
+        {/* A plain <div> for the same reason as the folder field above. */}
+        <div className="recipe-editor-field-label field-row">
+          <span className="field-row-label">Labels</span>
+          <RecipeLabelsField
+            value={recipeLabelNames}
+            allLabelNames={recipeLabelOptions}
+            onChange={(names) => patch("labels", names)}
           />
         </div>
       </section>

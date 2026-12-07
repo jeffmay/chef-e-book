@@ -1,0 +1,86 @@
+import type { ReadonlyDeep } from "type-fest";
+import { decimalToFraction } from "./decimalToFraction.ts";
+import { decodeHtmlEntities } from "./ingestText.ts";
+import { KNOWN_UNIT_WORDS, mapSourceUnit } from "./ingestUnits.ts";
+import type { RawIngredientLine } from "./recipeCandidate.ts";
+import type { Measurement } from "../types/measurement.ts";
+
+/** An ingredient line after normalizing: what to call it, how much, and anything left over. */
+export type NormalizedIngredient = {
+  /** The ingredient's name. Never empty. */
+  name: string;
+  amount?: Measurement;
+  /** Text that belongs with the row but not in the name: a source unit word, a prep note. */
+  note?: string;
+  /** The normalizer was not confident; a person (or a smarter normalizer) should look at it. */
+  needs_review?: boolean;
+  review_reason?: string;
+};
+
+/**
+ * Turns one raw ingredient line into a name and an amount.
+ *
+ * This is the seam for better normalizing. It is synchronous on purpose: a slower approach (a
+ * classifier, a language model) runs ahead of time over the lines, keeps its answers in a lookup,
+ * and is wrapped as a normalizer that reads the lookup — nothing else needs to change.
+ */
+export type IngredientNormalizer = (line: ReadonlyDeep<RawIngredientLine>) => NormalizedIngredient;
+
+const QUANTITY_PREFIX = /^\s*(?:[\d.,/¼-¾⅐-⅞\s-]+|\d+\s*(?:to|or)\s*\d+)\s*/i;
+
+/** The raw line with its leading amount and unit word removed: `"4 eggs"` is `"eggs"`. */
+function stripAmountAndUnit(raw: string): string {
+  let rest = raw.replace(QUANTITY_PREFIX, "").trim();
+  const unitMatch = /^([a-z.]+)\b\.?\s*(?:of\s+)?/i.exec(rest);
+  if (unitMatch?.[1] !== undefined && KNOWN_UNIT_WORDS.has(unitMatch[1].toLowerCase())) {
+    rest = rest.slice(unitMatch[0].length).trim();
+  }
+  return rest;
+}
+
+/**
+ * The plain normalizer: it trusts the source and only fills gaps.
+ *
+ * - The source's parsed `name` is used as written (entities decoded). It does **not** split off
+ *   prep notes, merge synonyms or fix spelling; that is the job of a smarter normalizer.
+ * - An empty name is recovered from the unit word (`4 eggs` has unit `egg` and no name, so the
+ *   name is `egg`) or else from the raw line with its amount and unit stripped, and flagged.
+ * - A unit word that is not a unit (`clove`) keeps the count as `whole` and the word as the note.
+ */
+export const baselineIngredientNormalizer: IngredientNormalizer = (line) => {
+  const raw = decodeHtmlEntities(line.raw).trim();
+  const mapped = mapSourceUnit(line.unit, line.metric_unit);
+  let name = decodeHtmlEntities(line.name ?? "").trim();
+  let note: string | undefined;
+  let reviewReason: string | undefined;
+
+  if (!mapped.recognized) {
+    if (name === "") {
+      // "4 eggs": the unit word is the thing being counted.
+      name = mapped.word;
+      reviewReason = `name taken from the unit "${mapped.word}"`;
+    } else {
+      note = mapped.word;
+      reviewReason = `"${mapped.word}" is not a unit; kept as a note`;
+    }
+  }
+  if (name === "") {
+    name = stripAmountAndUnit(raw);
+    reviewReason = "name taken from the raw line";
+  }
+  if (name === "") {
+    name = raw;
+    reviewReason = "no name could be found; the raw line is used";
+  }
+
+  const quantity = line.quantity === undefined ? undefined : decimalToFraction(line.quantity);
+  const amount: Measurement | undefined =
+    quantity === undefined ? undefined : { value: quantity, unit: mapped.unit };
+
+  return {
+    name,
+    ...(amount !== undefined && { amount }),
+    ...(note !== undefined && { note }),
+    ...(reviewReason !== undefined && { needs_review: true, review_reason: reviewReason }),
+  };
+};

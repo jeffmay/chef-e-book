@@ -100,6 +100,60 @@ export function randomId<N extends string, L extends number>(
   return branded(companion, nanoid(companion.length));
 }
 
+const STABLE_ID_ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+
+/** cyrb128: four well-mixed 32-bit words from a string. Not cryptographic; it only has to spread. */
+function hashSeed(seed: string): [number, number, number, number] {
+  let h1 = 1779033703;
+  let h2 = 3144134277;
+  let h3 = 1013904242;
+  let h4 = 2773480762;
+  for (let i = 0; i < seed.length; i++) {
+    const k = seed.charCodeAt(i);
+    h1 = h2 ^ Math.imul(h1 ^ k, 597399067);
+    h2 = h3 ^ Math.imul(h2 ^ k, 2869860233);
+    h3 = h4 ^ Math.imul(h3 ^ k, 951274213);
+    h4 = h1 ^ Math.imul(h4 ^ k, 2716044179);
+  }
+  h1 = Math.imul(h3 ^ (h1 >>> 18), 597399067);
+  h2 = Math.imul(h4 ^ (h2 >>> 22), 2869860233);
+  h3 = Math.imul(h1 ^ (h3 >>> 17), 951274213);
+  h4 = Math.imul(h2 ^ (h4 >>> 19), 2716044179);
+  return [(h1 ^ h2 ^ h3 ^ h4) >>> 0, (h2 ^ h1) >>> 0, (h3 ^ h1) >>> 0, (h4 ^ h1) >>> 0];
+}
+
+/**
+ * Generates the same identifier every time for the same `seed`: a random-looking id derived from
+ * a string rather than from chance.
+ *
+ * Use it where a tool produces an id for something it can recognise again — an ingredient by its
+ * name key, a recipe by its URL — so running it twice yields the same file, and importing that file
+ * twice finds everything it already brought. It is synchronous and uses no `node:crypto`, so it
+ * works in the browser too. Not for secrets, and not for anything a person creates (use
+ * `randomId`).
+ */
+export function stableId<N extends string, L extends number>(
+  companion: IdCompanion<N, { length: L }>,
+  seed: string,
+): type.brand<string, N> {
+  // sfc32, seeded from the hash of `seed`.
+  let [a, b, c, d] = hashSeed(seed);
+  const next = (): number => {
+    const t = (((a + b) | 0) + d) | 0;
+    d = (d + 1) | 0;
+    a = b ^ (b >>> 9);
+    b = (c + (c << 3)) | 0;
+    c = (c << 21) | (c >>> 11);
+    c = (c + t) | 0;
+    return t >>> 0;
+  };
+  let id = "";
+  for (let i = 0; i < companion.length; i++) {
+    id += STABLE_ID_ALPHABET.charAt(next() % STABLE_ID_ALPHABET.length);
+  }
+  return branded(companion, id);
+}
+
 /**
  * Load an identifier from a string.
  *

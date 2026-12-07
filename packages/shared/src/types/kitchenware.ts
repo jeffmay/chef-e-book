@@ -16,10 +16,15 @@ export const KitchenwareId = extend(IdCompanion("KitchenwareId", KitchenwareIdLe
   };
 });
 
+/**
+ * What a label can be attached to. Despite the name, `"recipe"` is here too: labels are one shared
+ * vocabulary, and a label records which kinds of thing it has been used on.
+ */
 export const KitchenwareKind = EnumCompanion("KitchenwareKind", [
   "ingredient",
   "container",
   "equipment",
+  "recipe",
 ]);
 export type KitchenwareKind = typeof KitchenwareKind.type.infer;
 
@@ -35,6 +40,17 @@ export const KitchenwareLabel = Companion(
   }),
 );
 export type KitchenwareLabel = typeof KitchenwareLabel.type.infer;
+
+/**
+ * A label that has only ever been used on recipes (`category:dessert`). The ingredient and
+ * container label pickers leave these out, so a book with many recipe labels does not bury the
+ * handful of ingredient labels.
+ */
+export function isRecipeOnlyLabel(label: {
+  readonly kinds: ReadonlySet<KitchenwareKind>;
+}): boolean {
+  return label.kinds.size === 1 && label.kinds.has("recipe");
+}
 
 export const IngredientId = IdCompanion("IngredientId", KitchenwareIdLength);
 export type IngredientId = typeof IngredientId.type.infer;

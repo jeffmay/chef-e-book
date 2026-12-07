@@ -6,14 +6,17 @@ import {
   getLabels,
   getLabelsYmap,
   putLabel,
-  type KitchenwareKind,
+  is,
+  KitchenwareKind,
   type KitchenwareLabel,
   KitchenwareLabelId,
   type NameClash,
   NameClashError,
   removeLabelFromAllIngredients,
+  removeLabelFromAllRecipes,
   renameLabel as renameLabelInDoc,
   replaceLabelInAllIngredients,
+  replaceLabelInAllRecipes,
 } from "@recipe-book/shared";
 import { loadId, randomId } from "@recipe-book/shared";
 import { useEffect, useState } from "react";
@@ -49,10 +52,11 @@ export function useLabelStore(): LabelStore {
   useEffect(() => {
     const map = getLabelsYmap(doc);
     const handler = (event: Y.YMapEvent<unknown>) => {
-      // Cascade deletions to all ingredient label sets
+      // Cascade deletions to all ingredient and recipe label lists
       event.changes.keys.forEach((change, key) => {
         if (change.action === "delete") {
           removeLabelFromAllIngredients(doc, loadId(KitchenwareLabelId, key));
+          removeLabelFromAllRecipes(doc, loadId(KitchenwareLabelId, key));
         }
       });
       setLabels(getLabels(doc));
@@ -80,12 +84,15 @@ export function useLabelStore(): LabelStore {
       renameLabelInDoc(doc, id, name);
     },
     deleteLabels(ids) {
-      // Deleting a label also takes it off every ingredient. Doing both in one transaction makes
-      // them one undo step; the observer above still does the same clean-up for deletions that
-      // arrive from elsewhere, and finds nothing left to do here.
+      // Deleting a label also takes it off every ingredient and recipe. Doing all of it in one
+      // transaction makes them one undo step; the observer above still does the same clean-up for
+      // deletions that arrive from elsewhere, and finds nothing left to do here.
       doc.transact(() => {
         deleteLabelsInDoc(doc, ids);
-        for (const id of ids) removeLabelFromAllIngredients(doc, id);
+        for (const id of ids) {
+          removeLabelFromAllIngredients(doc, id);
+          removeLabelFromAllRecipes(doc, id);
+        }
       });
     },
     mergeLabels(idsToMerge, newName) {
@@ -104,9 +111,7 @@ export function useLabelStore(): LabelStore {
           const kinds = obj["kinds"];
           if (Array.isArray(kinds)) {
             for (const k of kinds) {
-              if (k === "ingredient" || k === "container" || k === "equipment") {
-                mergedKinds.add(k);
-              }
+              if (is(KitchenwareKind, k)) mergedKinds.add(k);
             }
           }
         }
@@ -117,6 +122,7 @@ export function useLabelStore(): LabelStore {
         putLabel(doc, { id: newId, name: newName, kinds: mergedKinds });
         // Update all ingredient references before deleting old labels
         replaceLabelInAllIngredients(doc, idsToMerge, newId);
+        replaceLabelInAllRecipes(doc, idsToMerge, newId);
         // Delete old labels (cascade delete observer is a no-op since refs are already updated)
         for (const id of idsToMerge) {
           labelsMap.delete(id);

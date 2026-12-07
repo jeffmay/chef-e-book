@@ -114,6 +114,23 @@ export function isEmptyImportPlan(plan: ReadonlyDeep<ImportPlan>): boolean {
 const byNameThenId = <T extends { readonly id: string; readonly name: string }>(a: T, b: T) =>
   a.name.localeCompare(b.name) || a.id.localeCompare(b.id);
 
+/**
+ * A recipe's `labels` field, each id mapped onto the book's label by `resolve`. A label the file
+ * carries but the book cannot resolve is dropped (it was already in the file's `labels`, so this
+ * only happens for a damaged file); no field is written when none are left.
+ */
+function recipeLabelsField(
+  labels: ReadonlyDeep<KitchenwareLabelId[]> | undefined,
+  resolve: (id: KitchenwareLabelId) => KitchenwareLabelId | undefined,
+): { labels?: KitchenwareLabelId[] } {
+  const resolved = new Set<KitchenwareLabelId>();
+  for (const id of labels ?? []) {
+    const mapped = resolve(id);
+    if (mapped !== undefined) resolved.add(mapped);
+  }
+  return resolved.size > 0 ? { labels: [...resolved] } : {};
+}
+
 export function copyMeasurement(m: ReadonlyDeep<Measurement>): Measurement {
   return {
     value: { numerator: m.value.numerator, denominator: m.value.denominator },
@@ -816,6 +833,7 @@ export function planImport(
       ...(incoming.subtitle !== undefined && { subtitle: incoming.subtitle }),
       ...(incoming.source_url !== undefined && { source_url: incoming.source_url }),
       ...(destination !== undefined && { parent_folder_id: destination }),
+      ...recipeLabelsField(incoming.labels, resolveLabel),
       versions: incoming.versions.map((version) => ({
         ...remapped(incoming, version),
         id: keepBoth ? versionIds.fresh() : versionIds.claim(version.id),

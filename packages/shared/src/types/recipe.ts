@@ -3,7 +3,7 @@ import type { AnyCompanion } from "./companion.ts";
 import { Companion, ScopedCompanion } from "./companion.ts";
 import { EnumCompanion } from "./enums.ts";
 import { IdCompanion } from "./ids.ts";
-import { ContainerId, EquipmentId, IngredientId } from "./kitchenware.ts";
+import { ContainerId, EquipmentId, IngredientId, KitchenwareLabelId } from "./kitchenware.ts";
 import { Measurement } from "./measurement.ts";
 import { RecipeFolderId } from "./recipeFolder.ts";
 
@@ -128,6 +128,8 @@ export const Recipe = Companion(
     "subtitle?": "string",
     "source_url?": "string.url",
     "parent_folder_id?": RecipeFolderId.type,
+    /** Labels of kind `"recipe"`, by id. Several may share a key (`category:dinner`, `category:lunch`). */
+    "labels?": KitchenwareLabelId.type.array(),
     versions: RecipeVersion.type.array(),
     created_at: "number.epoch",
     updated_at: "number.epoch",

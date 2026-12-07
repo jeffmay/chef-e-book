@@ -39,6 +39,12 @@ type LabelEditorBaseProps = ReadonlyDeep<{
   commitAriaLabel?: string;
   commitDisabled?: boolean;
   autoFocus?: boolean;
+  /**
+   * Whether a name typed in that is not already an option may be created. Omit to allow any
+   * non-blank name; a field whose labels follow a convention (`key:value`) uses it to refuse a
+   * name that does not.
+   */
+  isValidNewName?: (name: string) => boolean;
 }>;
 
 /**
@@ -64,6 +70,7 @@ export function LabelEditor({
   commitAriaLabel,
   commitDisabled,
   autoFocus = false,
+  isValidNewName,
 }: LabelEditorProps) {
   const uid = useId();
   const selectRef = useRef<SelectInstance<LabelOption, true>>(null);
@@ -99,6 +106,12 @@ export function LabelEditor({
         inputId={`${uid}-labels`}
         aria-label={ariaLabel}
         placeholder={placeholder}
+        {...(isValidNewName !== undefined && {
+          isValidNewOption: (input, _value, options) =>
+            input.trim() !== "" &&
+            isValidNewName(input) &&
+            !options.some((o) => "label" in o && o.label === input.trim()),
+        })}
         menuPortalTarget={document.body}
         menuPosition="fixed"
         menuPlacement="auto"

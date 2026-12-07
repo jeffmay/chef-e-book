@@ -2,7 +2,12 @@ import { type } from "arktype";
 import type * as Y from "yjs";
 import { Companion } from "../types/companion.ts";
 import { loadId, randomId } from "../types/ids.ts";
-import { ContainerId, EquipmentId, IngredientId } from "../types/kitchenware.ts";
+import {
+  ContainerId,
+  EquipmentId,
+  IngredientId,
+  KitchenwareLabelId,
+} from "../types/kitchenware.ts";
 import type { Measurement } from "../types/measurement.ts";
 import {
   type ContainerItem,
@@ -42,6 +47,7 @@ const StoredRecipe = Companion(
     "subtitle?": "string",
     "source_url?": "string",
     "parent_folder_id?": RecipeFolderId.type,
+    "labels?": KitchenwareLabelId.type.array(),
     versions: "unknown[]",
     created_at: "number.epoch",
     updated_at: "number.epoch",
@@ -225,7 +231,15 @@ function validateStored(id: RecipeId, raw: unknown): Recipe | ValidationError {
     ...(result.subtitle !== undefined && { subtitle: result.subtitle }),
     ...(result.source_url !== undefined && { source_url: result.source_url }),
     ...(result.parent_folder_id !== undefined && { parent_folder_id: result.parent_folder_id }),
+    ...(result.labels !== undefined && result.labels.length > 0 && { labels: result.labels }),
   };
+}
+
+/** `labels` as stored: omitted when empty, so a recipe without labels looks like it always did. */
+function labelsField(labels: readonly KitchenwareLabelId[] | undefined): {
+  labels?: KitchenwareLabelId[];
+} {
+  return labels !== undefined && labels.length > 0 ? { labels: [...new Set(labels)] } : {};
 }
 
 // ---------------------------------------------------------------------------
@@ -254,6 +268,7 @@ export type CreateRecipeInput = {
   subtitle?: string;
   source_url?: string;
   parent_folder_id?: RecipeFolderId;
+  labels?: KitchenwareLabelId[];
   description?: string;
   // created_by: string;
 };
@@ -281,6 +296,7 @@ export function createRecipe(doc: Y.Doc, input: ReadonlyDeep<CreateRecipeInput>)
     ...(input.subtitle !== undefined && { subtitle: input.subtitle }),
     ...(input.source_url !== undefined && { source_url: input.source_url }),
     ...(input.parent_folder_id !== undefined && { parent_folder_id: input.parent_folder_id }),
+    ...labelsField(input.labels),
   };
   getRecipeYmap(doc).set(recipeId, recipe);
   return recipe;
@@ -291,6 +307,8 @@ export type SaveRecipeInput = {
   subtitle?: string;
   source_url?: string;
   parent_folder_id?: RecipeFolderId;
+  /** Omitted: the recipe keeps its labels. An empty array clears them. */
+  labels?: KitchenwareLabelId[];
   /** The current active version to save. */
   version: RecipeVersion;
   /** When true, adds the version as a new entry instead of replacing the latest. */
@@ -340,6 +358,7 @@ export function saveRecipe(
     ...(input.subtitle !== undefined && { subtitle: input.subtitle }),
     ...(input.source_url !== undefined && { source_url: input.source_url }),
     ...(input.parent_folder_id !== undefined && { parent_folder_id: input.parent_folder_id }),
+    ...labelsField(input.labels ?? existing.labels),
   };
   getRecipeYmap(doc).set(recipe_id, updated);
   return updated;
@@ -372,6 +391,7 @@ export function copyRecipe(
     ...(original.subtitle !== undefined && { subtitle: original.subtitle }),
     ...(original.source_url !== undefined && { source_url: original.source_url }),
     ...(new_folder_id !== undefined && { parent_folder_id: new_folder_id }),
+    ...labelsField(original.labels),
   };
   getRecipeYmap(doc).set(newRecipeId, copy);
   return copy;
@@ -447,6 +467,7 @@ export function mergeRecipes(
     created_at: Math.min(...recipes.map((r) => r.created_at)),
     updated_at: now,
     ...(new_folder_id !== undefined && { parent_folder_id: new_folder_id }),
+    ...labelsField(recipes.flatMap((r) => r.labels ?? [])),
   };
 
   const map = getRecipeYmap(doc);
@@ -458,4 +479,36 @@ export function mergeRecipes(
   });
 
   return merged;
+}
+
+/** Takes a label off every recipe that carries it (used when the label is deleted). */
+export function removeLabelFromAllRecipes(doc: Y.Doc, labelId: KitchenwareLabelId): void {
+  replaceLabelInAllRecipes(doc, [labelId], undefined);
+}
+
+/**
+ * Rewrites every recipe that carries any of `oldLabelIds` to carry `newLabelId` instead (or, with
+ * no `newLabelId`, to carry none of them). Used when labels are merged or deleted.
+ */
+export function replaceLabelInAllRecipes(
+  doc: Y.Doc,
+  oldLabelIds: readonly KitchenwareLabelId[],
+  newLabelId: KitchenwareLabelId | undefined,
+): void {
+  const oldSet = new Set<string>(oldLabelIds);
+  const map = getRecipeYmap(doc);
+  doc.transact(() => {
+    map.forEach((value, id) => {
+      const recipe = validateStored(loadId(RecipeId, id), value);
+      if (isInvalid(recipe)) return;
+      const labels = recipe.labels ?? [];
+      if (!labels.some((l) => oldSet.has(l))) return;
+      const kept = labels.filter((l) => !oldSet.has(l));
+      const { labels: _dropped, ...rest } = recipe;
+      map.set(id, {
+        ...rest,
+        ...labelsField(newLabelId === undefined ? kept : [...kept, newLabelId]),
+      });
+    });
+  });
 }

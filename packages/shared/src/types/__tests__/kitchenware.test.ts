@@ -11,6 +11,7 @@ import {
   isContainer,
   isEquipment,
   isIngredient,
+  isRecipeOnlyLabel,
   KitchenwareKind,
   type Kitchenware,
   type KitchenwareLabelId,
@@ -113,5 +114,18 @@ describe("Kitchenware constructors", () => {
       labels: new Set(),
     });
     expect(result instanceof type.errors).toBe(false);
+  });
+});
+
+describe("isRecipeOnlyLabel", () => {
+  it("is true only for a label used on nothing but recipes", () => {
+    expect(isRecipeOnlyLabel({ kinds: new Set(["recipe"]) })).toBe(true);
+    expect(isRecipeOnlyLabel({ kinds: new Set(["recipe", "ingredient"]) })).toBe(false);
+    expect(isRecipeOnlyLabel({ kinds: new Set(["ingredient"]) })).toBe(false);
+    expect(isRecipeOnlyLabel({ kinds: new Set() })).toBe(false);
+  });
+
+  it("treats recipe as a label kind", () => {
+    expect(is(KitchenwareKind, "recipe")).toBe(true);
   });
 });

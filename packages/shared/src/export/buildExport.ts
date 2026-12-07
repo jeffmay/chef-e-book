@@ -330,6 +330,43 @@ export function buildRecipeExport(
     missing,
   );
 
+  // The labels the recipes carry, added to the ones the kitchenware brought. A label that names
+  // nothing (or fails its schema) is dropped from the recipe and recorded, never left dangling.
+  const labelsById = indexById(source.labels);
+  const exportedLabels = new Map<KitchenwareLabelId, KitchenwareLabel>(
+    kitchenware.labels.map((l) => [l.id, l]),
+  );
+  const recipeLabelIds = (recipe: Recipe): KitchenwareLabelId[] => {
+    const kept: KitchenwareLabelId[] = [];
+    for (const labelId of recipe.labels ?? []) {
+      let label = exportedLabels.get(labelId);
+      if (label === undefined) {
+        const found = labelsById.get(labelId);
+        if (found !== undefined) {
+          label = validOrSkip(
+            LabelSchema,
+            { ...found, kinds: [...found.kinds] },
+            `label "${found.name}"`,
+          );
+          if (label !== undefined) exportedLabels.set(labelId, label);
+        }
+      }
+      if (label === undefined) {
+        missing.add({
+          kind: "label",
+          id: labelId,
+          referenced_by: { kind: "recipe", id: recipe.id },
+        });
+      } else if (!kept.includes(labelId)) kept.push(labelId);
+    }
+    return kept;
+  };
+  const labelledRecipes = recipes.map((recipe) => {
+    const { labels: _original, ...rest } = recipe;
+    const labels = recipeLabelIds(recipe);
+    return labels.length > 0 ? { ...rest, labels } : rest;
+  });
+
   // The folders the recipes sit in, with every ancestor.
   const folderIds = new Set<RecipeFolderId>();
   function includeFolderChain(startId: RecipeFolderId, referrer: Referrer) {
@@ -346,13 +383,13 @@ export function buildRecipeExport(
       id = folder.parent_folder_id;
     }
   }
-  for (const recipe of recipes) {
+  for (const recipe of labelledRecipes) {
     if (recipe.parent_folder_id !== undefined) {
       includeFolderChain(recipe.parent_folder_id, { kind: "recipe", id: recipe.id });
     }
   }
 
-  const includedIds = new Set<string>([...recipes.map((r) => r.id), ...folderIds]);
+  const includedIds = new Set<string>([...labelledRecipes.map((r) => r.id), ...folderIds]);
   const recipeFolders: RecipeFolder[] = [];
   for (const id of folderIds) {
     const folder = foldersById.get(id);
@@ -370,7 +407,7 @@ export function buildRecipeExport(
   }
 
   // A recipe whose folder is not in the book keeps no dangling pointer.
-  const exportedRecipes = recipes.map((recipe) => {
+  const exportedRecipes = labelledRecipes.map((recipe) => {
     const { parent_folder_id, ...rest } = recipe;
     return parent_folder_id !== undefined && folderIds.has(parent_folder_id) ? recipe : rest;
   });
@@ -378,6 +415,7 @@ export function buildRecipeExport(
   return {
     ...header(info),
     ...kitchenware,
+    labels: [...exportedLabels.values()].sort(byNameThenId),
     recipe_folders: recipeFolders.sort(byNameThenId),
     recipes: exportedRecipes.sort(
       (a, b) => a.title.localeCompare(b.title) || a.id.localeCompare(b.id),

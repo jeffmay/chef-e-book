@@ -393,6 +393,21 @@ describe("IngredientsTable — multi-select filter (labels)", () => {
   });
 });
 
+describe("IngredientsTable — recipe labels", () => {
+  it("does not offer a label that only recipes use in the label filter", async () => {
+    const recipeLabel: KitchenwareLabel = {
+      id: fixedId(KitchenwareLabelId, "cuisine"),
+      name: "cuisine:chinese",
+      kinds: new Set(["recipe"]),
+    };
+    setup([DAIRY, BUTTER, FLOUR, CHEESE], [FAT_LABEL, recipeLabel]);
+    await screen.findByText("Flour");
+    await userEvent.click(screen.getByLabelText("Filter by labels"));
+    expect(screen.getByRole("checkbox", { name: "fat" })).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: "cuisine:chinese" })).not.toBeInTheDocument();
+  });
+});
+
 describe("IngredientsTable — sorting", () => {
   it("sorts by name ascending on first click", async () => {
     setup([FLOUR, CHEESE]);

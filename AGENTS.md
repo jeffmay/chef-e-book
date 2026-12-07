@@ -52,6 +52,12 @@ graphify update .     # Update the /graphify-out directory after changes
 
 The app is running at http://localhost:5173, and you can use the Playwright MCP to access it.
 
+Turn a scraped recipe dataset into a file the Import button reads (see [Recipe Ingest](#recipe-ingest-packagessharedsrcingest)). Name the files; there is no default glob, so a generated `_folder.json` can never be read back in:
+
+```
+npm run parse:datasets -- datasets/recipes_sample_20261124.csv   # writes datasets/recipes_sample_20261124_folder.json
+```
+
 ## Rules
 
 - ALWAYS use relative paths over absolute paths to avoid needing to prompt me for access.
@@ -217,9 +223,11 @@ Ingredient, container, and label names are matched through a **name key** stored
 
 - `id`: `ItemLabelId` (branded nanoid, 7 chars)
 - `name`: string — unique by `labelNameKey` (case-insensitive, not singularized)
-- `kinds`: `ReadonlySet<ItemKind>` — which item types this label applies to
+- `kinds`: `ReadonlySet<KitchenwareKind>` — which kinds of thing this label has been used on: `"ingredient"`, `"container"`, `"equipment"` or `"recipe"`
 
-Labels are stored in the `"labels"` Yjs map on the document root. Deleting a label cascades to remove it from all ingredient label sets (via Yjs observer in `use_label_store`). Merging replaces multiple old IDs with a single new ID transactionally.
+Labels are stored in the `"labels"` Yjs map on the document root. Deleting a label cascades to remove it from all ingredient label sets and all recipes (in the same transaction as the delete in `useLabelStore`, with the Yjs observer there as a backstop for deletions that arrive from elsewhere). Merging replaces multiple old IDs with a single new ID transactionally, on ingredients and recipes alike.
+
+**`key:value` labels.** Recipe labels are `key:value` pairs — `cuisine:chinese`, `category:condiment`, `country:brazil`, `diet_type:vegetarian` — stored as an ordinary label whose **name** is the pair (split on the first `:`). It is a naming convention, not a schema field: `keyValueLabelName(key, value)` / `parseKeyValueLabelName(name)` (`packages/shared/src/names/keyValueLabel.ts`) are the single source for it, so uniqueness (`labelNameKey`), export, import and the label table all work unchanged, and a recipe can carry several labels with the same key (`category:dinner` and `category:lunch`). A name with no colon (an older label like "dairy") is simply not a `key:value` label. `isRecipeOnlyLabel` marks labels only ever used on recipes; the ingredient label pickers leave them out.
 
 #### Ingredient
 
@@ -251,6 +259,7 @@ Labels are stored in the `"labels"` Yjs map on the document root. Deleting a lab
 - `subtitle?`: string
 - `source_url?`: string (URL format)
 - `parent_folder_id?`: `RecipeFolderId`
+- `labels?`: `KitchenwareLabelId[]` — labels of kind `"recipe"` (see `key:value` labels). Omitted when empty. A save that leaves `labels` out keeps the recipe's labels; an empty array clears them. `copyRecipe` copies them and `mergeRecipes` unions them
 - `versions`: `RecipeVersion[]` (append-only)
 - `created_at`: timestamp
 - `updated_at`: timestamp
@@ -342,10 +351,27 @@ An "Import" button on the recipes page and the ingredients page opens `ImportMod
 - **Overwrite option** (`overwrite_kitchenware`, a checkbox on the preview step, off by default, shown when the file has ingredients or containers): a matched _ingredient_ or _container_ (by id or name key) is replaced by the file's version of its **name, labels and parent** — and an ingredient's **default amount** — keeping the book's id so every recipe reference stays valid. Rows say `update`, the summary says "overwritten", and it is part of the same single undo step (`ingredients_to_update` / `containers_to_update` hold the whole replaced entries). Labels are replaced by the file's (mapped onto the book's same-named labels, new ones created). The file's name is not applied if another entry of that kind already holds the name key, and a file parent is not applied if it would make a loop in the book (each is a warning); a file entry with no parent leaves the book's parent alone. **Labels themselves and recipes are never overwritten** — a label only gains kinds, and a recipe has its own merge choice. Two file entries that match the same ingredient or container overwrite it once. Equipment has no store, so there is nothing to overwrite.
 - **Recipes** match by id, else by title within the destination folder (never against the file's other recipes). A match is `merge_version` (append the file's latest version, described `Imported from <source> on <date>`, unless the book already has that content in **any** version), `keep_both` (a new recipe, all ids regenerated), or `skip`; `on_match` is the default and the preview lets each matched recipe be overridden (`recipe_actions`). References inside imported versions are rewritten with `remapVersionReferences`.
 - **Folders:** `retain` recreates the file's tree under the destination, merging into a same-named folder (or the same id) instead of duplicating; `flatten` puts every recipe straight in the destination. The destination is the chosen folder, plus an optional new folder created inside it as part of the same import.
+- **Recipe labels** travel with the recipe: a recipe's `labels` are exported (the labels they name go in the file's `labels`; one that names nothing is dropped from the copy and recorded in `missing_references`), and an import maps them onto the book's same-named labels (`labelNameKey`) or creates them, adding the `"recipe"` kind to a label that already exists. A recipe that is merged into an existing one (`merge_version`) keeps the book's labels; local wins.
 - **Folders are matched like labels, not ingredients.** Folders and recipe titles are matched by `labelNameKey` (case and spacing ignored, nothing singularized), so "Dessert" and "Desserts" stay two folders. A missing reference in an imported recipe (an ingredient or container in neither the file nor the book) means the _file_ is incomplete, and the warning says so.
 - **Sizes and labels.** `readImportFile` takes the file's byte size (`File.size`); its `text.length` default undercounts non-ASCII text, so callers that have the file pass its size. `source_label` is not truncated: the version description is meant to hold a long description.
 - **One undo step.** `applyImportPlan` is a single transaction, and `useBookImport` runs it through `undo.runAsStep` (`runAsUndoStep`), so one Undo takes back exactly the import. All failure paths belong in planning: a Yjs transaction does not roll back if it throws. Imports are never written with `SETUP_ORIGIN` — they are user edits.
 - Tests that need another book mock `storage/bookSource.ts` and put a registry in `localStorage`; tests that upload use `userEvent.upload` with a `File` built from `serializeRecipeBookExport`.
+
+### Recipe Ingest (`packages/shared/src/ingest/`)
+
+Turns recipes from any source into the `RecipeBookExport` the Import button already reads, which then does the matching against the user's book. It is built to be reused: the CSV dataset reader is one thin adapter, and a future "import a recipe by URL" is another that produces the same intermediate type. It is environment-neutral (no `node:fs` or `node:crypto`), so it runs in the browser as well as the CLI.
+
+- **`RecipeCandidate`** (`recipeCandidate.ts`) is the source-neutral shape every adapter produces: `title`, `source_url?`, `description?`, `ingredient_lines: RawIngredientLine[]` (only `raw` is required, so a scraper with just text still fits), `steps`, `labels: {key, value}[]`, `total_seconds?`, `published_at?`, `notes?` (author, yield, source).
+- **Building blocks**, each usable on its own (for importing just ingredients, or just section items):
+  - `ingestIngredientLines(lines, catalog, { idSeed, normalizer? })` → ingredient section rows + the lines that need review; `KitchenwareCatalog` dedupes ingredients by `ingredientNameKey`, takes the first amount as an ingredient's default, and can be **seeded with a book's ingredients** so a by-URL import reuses them.
+  - `buildIntroSection` / `buildIngredientsSection` / `buildDirectionsSection` (steps are plain `TextBlock`s, not `Instruction`s: an instruction is a short verb, and turning a sentence into one is a job for a sentence parser).
+  - `LabelCatalog` turns `{key, value}` pairs into deduped `"recipe"` labels.
+  - `assembleRecipeExport(candidates, { source_label, folder_name?, now, normalizer?, existing? })` builds the whole file (one version per recipe, `parent_folder_id` set when a folder is named) and an `IngestReport` (counts, labels per key, `needs_review` lines, warnings). It never throws: an unusable candidate is skipped with a warning.
+  - Helpers: `decodeHtmlEntities`, `parseIsoDurationSeconds`, `decimalToFraction` (float noise such as `0.33333334326744` becomes 1/3), `mapSourceUnit` (settles `ounce` by the source's `metric_unit`: `g` is `oz`, `ml` is `fl_oz`).
+- **The ingredient normalizer is the seam for better normalizing**: `IngredientNormalizer = (line) => { name, amount?, note?, needs_review? }`. `baselineIngredientNormalizer` only fills gaps (an empty name comes from the unit word — `"4 eggs"` is `egg` — or the raw line; a unit word that is not a unit, such as `clove`, is kept as a note) and flags what it guessed. It is synchronous on purpose: a slower approach (a classifier, a language model) runs ahead of time, keeps its answers in a lookup, and is wrapped as a normalizer, with nothing else changing.
+- **Ids are stable** (`stableId(companion, seed)` in `types/ids.ts`: a pure-JS hash, same seed → same id): an ingredient's id comes from its name key, a label's from its name, a recipe's from its `source_url` (else title). The same input gives the same file apart from `exported_at`, and importing it twice writes nothing the second time.
+- **Dataset adapter** (`ingest/dataset/`): `parseRecipeDataset(csvText, options)` reads a `recipes_*.csv` with `papaparse`; `RecipeDatasetRow` validates a row (`\N` and blank cells removed first; the JSON columns are decoded as part of validation); `datasetRowToCandidate` builds the labels `category`, `cuisine`, `country` and `diet_type` (comma-separated values each become a label, kept as found: cleaning junk values like `cuisine:dessert` is a later pass). A bad row is skipped with a warning naming its CSV row. Nutrition, keywords, region and images are not kept; the model has no field for them.
+- **CLI**: `scripts/parseRecipeDatasets.ts` (`npm run parse:datasets -- <file.csv> ...`, run with `jiti`) writes `<name>_folder.json` beside each CSV: one folder named after the file (underscores become spaces) holding every recipe, plus the ingredients and labels they use. It re-reads the result with `parseRecipeBookExport` before writing, so a file the app would refuse is never written, and prints the report. It takes only explicit `.csv` paths.
 
 ### Book Settings
 
@@ -410,6 +436,7 @@ Recursive tree structure for organizing recipes. Stored flat in `"recipe_folders
 - Edit name and description
 - Required `title` and version `description` fields show a `*` indicator and the shared field-error styling when empty
 - Choose/create a parent folder with `RecipeFolderSelector` (`TreeSelect` + a "New subfolder" checkbox that requires a name; the editor creates the folder then selects it)
+- Edit the recipe's `key:value` labels with `RecipeLabelsField` (`components/recipe_labels_field/`, built on `LabelEditor` with its `isValidNewName` option so only `key:value` names can be created, plus an `InfoTip`). Chips are sorted, which keeps a key's values together, and names are normalized (`Country: Brazil` becomes `country:brazil`). The form holds label **names**, and only once they have been edited (`form.labels` is `undefined` until then, so a save that never touched them leaves them alone and the book's labels may load after the recipe); saving turns them into labels with `findOrCreate(name, {"recipe"})` **inside the same transaction as the recipe save**, so one Undo takes back the recipe and any label it created
 - Add sections with an optional header (hidden until a `+ Add Section Header` button is clicked, which reveals and focuses the input). The header is an inline editor confirmed with ↩/✔︎, reopened from the header row's "✎", and collapses to its heading text; ↩ restores the header the section had when the editor opened, dropping it entirely when it was added in that pass
 - Add/edit ingredients (with measurement editor); each ingredient row in a section shows its own measurement value next to the name (independent of the aggregate Ingredients list). A collapsed row leads with "✎" and floats "✕" in its upper-right corner; the editor drops "✎" and adds ↩/✔︎, applies name and amount changes as they are made, and reverts the whole row on ↩
 - Add/edit containers (bowl, steamer, pot, foil) containing nested ingredients; the container header is an inline editor confirmed with ↩/✔︎ and collapsing to a "**Bowl** — dry ingredients (ordered)" summary (type in bold), while its nested ingredient rows stay visible and commit immediately. The header lays its labelled "Type" select, name field, and ↩/✔︎ out in a row (stacked in a column below 600px); the name field stays hidden behind a "+ Name" button until the container has one, and an `InfoTip` next to the "ordered" checkbox explains that it "Annotates that the ingredients should be added in the specified order"
