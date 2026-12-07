@@ -25,6 +25,10 @@ export function keyValueLabelName(key: string, value: string): string {
  * Reads a label name as `key:value`, splitting on the first `:`. Returns `undefined` for a name
  * that is not one (no separator, or an empty key or value), so labels made before the convention
  * — "dairy", "baking" — are simply not key:value labels rather than an error.
+ *
+ * Both halves are normalized with `labelNameKey` (NFKC, lowercase, collapsed whitespace), so case
+ * and spacing never distinguish two labels. Accents are **not** folded: `cuisine:café` and
+ * `cuisine:cafe` are different labels, as they are for every other label name.
  */
 export function parseKeyValueLabelName(name: string): KeyValueLabel | undefined {
   const normalized = labelNameKey(name);
