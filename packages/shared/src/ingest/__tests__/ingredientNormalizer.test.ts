@@ -80,6 +80,75 @@ describe("baselineIngredientNormalizer", () => {
     ).toBe("confectioners' sugar");
   });
 
+  describe("a package size stuck to the front of the name", () => {
+    const named = (raw: string, name: string, quantity = 1) =>
+      baselineIngredientNormalizer({ raw, name, quantity });
+
+    it.each([
+      [
+        "1 (1 ounce) squares semisweet chocolate, chopped",
+        "1 ounce) squares semisweet chocolate, chopped",
+        "semisweet chocolate, chopped",
+        "1 ounce squares",
+      ],
+      [
+        "1 (14 ounce) can sweetened condensed milk",
+        "14 ounce) can sweetened condensed milk",
+        "sweetened condensed milk",
+        "14 ounce can",
+      ],
+      [
+        "1 (8 ounce) package cream cheese, softened",
+        "8 ounce) package cream cheese, softened",
+        "cream cheese, softened",
+        "8 ounce package",
+      ],
+      [
+        "2 (15 ounce) cans boiling chicken broth",
+        "15 ounce) cans boiling chicken broth",
+        "boiling chicken broth",
+        "15 ounce cans",
+      ],
+      [
+        "1 (5.25 ounce) package frozen vegetarian bacon strips, thawed",
+        "5.25 ounce) package frozen vegetarian bacon strips, thawed",
+        "frozen vegetarian bacon strips, thawed",
+        "5.25 ounce package",
+      ],
+      [
+        "12 (2 inch) unbaked tart shells",
+        "2 inch) unbaked tart shells",
+        "unbaked tart shells",
+        "2 inch",
+      ],
+    ])("%s", (raw, source, name, note) => {
+      const result = named(raw, source);
+      expect(result.name).toBe(name);
+      expect(result.note).toBe(note);
+      expect(result.needs_review).toBeUndefined();
+    });
+
+    it("keeps the count as the amount", () => {
+      const result = named("2 (15 ounce) cans boiling chicken broth", "15 ounce) cans broth", 2);
+      expect(result.amount?.value).toEqual({ numerator: 2, denominator: 1 });
+    });
+
+    it("closes a parenthesis the source cut off", () => {
+      expect(
+        named(
+          "4 (8 ounce) filet mignon (beef tenderloin)",
+          "8 ounce) filet mignon (beef tenderloin",
+        ).name,
+      ).toBe("filet mignon (beef tenderloin)");
+    });
+
+    it("leaves an ordinary name alone", () => {
+      const result = named("1 clove garlic (minced)", "garlic (minced)");
+      expect(result.name).toBe("garlic (minced)");
+      expect(result.note).toBeUndefined();
+    });
+  });
+
   it("settles ounces by the metric unit", () => {
     const weight = baselineIngredientNormalizer({
       raw: "8 ounces ginger",

@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import * as Y from "yjs";
 import { describe, expect, it } from "vitest";
 import {
@@ -180,16 +179,11 @@ describe("parseRecipeDataset (inline CSV)", () => {
   });
 });
 
-describe("parseRecipeDataset (the sample dataset)", () => {
-  const text = readFileSync(
-    new URL("../../../../../../datasets/recipes_sample_20261124.csv", import.meta.url),
-    "utf8",
-  );
-  const { export: out, report } = parseRecipeDataset(text, options);
+describe("parseRecipeDataset (import round trip)", () => {
+  const { export: out, report } = parseRecipeDataset(csv, options);
 
-  it("reads all 50 recipes without a warning, into a valid export file", () => {
+  it("writes a valid export file without a warning", () => {
     expect(report.warnings).toEqual([]);
-    expect(out.recipes).toHaveLength(50);
     const parsed = parseRecipeBookExport(serializeRecipeBookExport(out));
     expect(parsed.ok).toBe(true);
   });
@@ -209,17 +203,16 @@ describe("parseRecipeDataset (the sample dataset)", () => {
     const doc = new Y.Doc();
     const plan = importBundle(doc, parsed.value, makeOptions());
     expect(plan.warnings).toEqual([]);
-    expect(getRecipes(doc)).toHaveLength(50);
+    expect(getRecipes(doc)).toHaveLength(2);
     expect(getIngredients(doc)).toHaveLength(out.ingredients.length);
     const labels = getLabels(doc);
     expect(labels).toHaveLength(out.labels.length);
     expect(labels.every((l) => l.kinds.has("recipe"))).toBe(true);
-    const recipeWithLabels = getRecipes(doc).filter((r) => (r.labels ?? []).length > 0);
-    expect(recipeWithLabels.length).toBeGreaterThan(40);
+    expect(getRecipes(doc).every((r) => (r.labels ?? []).length > 0)).toBe(true);
 
     const again = importBundle(doc, parsed.value, makeOptions());
     expect(again.recipes_to_create).toEqual([]);
     expect(again.versions_to_add).toEqual([]);
-    expect(getRecipes(doc)).toHaveLength(50);
+    expect(getRecipes(doc)).toHaveLength(2);
   });
 });

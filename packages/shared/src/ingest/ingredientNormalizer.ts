@@ -38,10 +38,45 @@ function stripAmountAndUnit(raw: string): string {
   return rest;
 }
 
+const CONTAINER_WORDS =
+  "cans?|packages?|pkgs?|jars?|containers?|bottles?|boxe?s?|cartons?|bags?|packets?|envelopes?|pouch(?:es)?|tubs?|tins?|sticks?|bars?|squares?";
+
+/**
+ * A package size the source's parser left stuck to the front of a name. For `1 (14 ounce) can
+ * sweetened condensed milk` it hands back `14 ounce) can sweetened condensed milk`: the size
+ * (`14 ounce`, with its opening parenthesis lost), then the container word (`can`), then the name.
+ */
+const PACKAGE_PREFIX = new RegExp(
+  `^(\\d+(?:\\.\\d+)?(?:\\s*(?:to|-)\\s*\\d+(?:\\.\\d+)?)?\\s*[a-z. ]*?)\\)\\s*(?:(${CONTAINER_WORDS})\\b\\s*(?:of\\s+)?)?`,
+  "i",
+);
+
+/** Closes a parenthesis the source's parser cut off: `filet mignon (beef tenderloin` gains a `)`. */
+function closeParentheses(name: string): string {
+  const open = (name.match(/\(/g) ?? []).length;
+  const close = (name.match(/\)/g) ?? []).length;
+  return open > close ? name + ")".repeat(open - close) : name;
+}
+
+/**
+ * Splits a leading package size off a name: `8 ounce) package cream cheese, softened` is the name
+ * `cream cheese, softened` and the note `8 ounce package`. A name without one is returned as is.
+ */
+function splitPackage(name: string): { name: string; note?: string } {
+  const match = PACKAGE_PREFIX.exec(name);
+  if (match === null) return { name: closeParentheses(name) };
+  const rest = name.slice(match[0].length).trim();
+  if (rest === "") return { name: closeParentheses(name) };
+  const size = (match[1] ?? "").replace(/\s+/g, " ").trim();
+  const note = [size, match[2]?.toLowerCase()].filter((part) => part !== undefined && part !== "");
+  return { name: closeParentheses(rest), note: note.join(" ") };
+}
+
 /**
  * The plain normalizer: it trusts the source and only fills gaps.
  *
- * - The source's parsed `name` is used as written (entities decoded). It does **not** split off
+ * - The source's parsed `name` is used as written (entities decoded), apart from a package size
+ *   stuck to its front (`14 ounce) can …`), which moves to the note. It does **not** split off
  *   prep notes, merge synonyms or fix spelling; that is the job of a smarter normalizer.
  * - An empty name is recovered from the unit word (`4 eggs` has unit `egg` and no name, so the
  *   name is `egg`) or else from the raw line with its amount and unit stripped, and flagged.
@@ -72,6 +107,11 @@ export const baselineIngredientNormalizer: IngredientNormalizer = (line) => {
     name = raw;
     reviewReason = "no name could be found; the raw line is used";
   }
+
+  const packaged = splitPackage(name);
+  name = packaged.name;
+  if (packaged.note !== undefined)
+    note = note === undefined ? packaged.note : `${packaged.note}; ${note}`;
 
   const quantity = line.quantity === undefined ? undefined : decimalToFraction(line.quantity);
   const amount: Measurement | undefined =

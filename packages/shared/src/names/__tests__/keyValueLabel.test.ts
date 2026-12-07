@@ -24,9 +24,9 @@ describe("parseKeyValueLabelName", () => {
     expect(parseKeyValueLabelName("Note: a:b")).toEqual({ key: "note", value: "a:b" });
   });
 
-  it("does not fold accents, matching every other label name", () => {
-    expect(parseKeyValueLabelName("cuisine:café")).toEqual({ key: "cuisine", value: "café" });
-    expect(keyValueLabelName("cuisine", "café")).not.toBe(keyValueLabelName("cuisine", "cafe"));
+  it("folds accents, matching every other label name", () => {
+    expect(parseKeyValueLabelName("Cuisine:Café")).toEqual({ key: "cuisine", value: "cafe" });
+    expect(keyValueLabelName("cuisine", "café")).toBe(keyValueLabelName("cuisine", "cafe"));
   });
 
   it("round-trips what keyValueLabelName makes", () => {

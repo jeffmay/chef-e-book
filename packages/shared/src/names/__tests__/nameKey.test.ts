@@ -2,8 +2,16 @@ import { describe, expect, it } from "vitest";
 import { ingredientNameKey, labelNameKey, NAME_KEY_VERSION } from "../nameKey.ts";
 
 describe("NAME_KEY_VERSION", () => {
-  it("starts at 1", () => {
-    expect(NAME_KEY_VERSION).toBe(1);
+  it("is 2: version 2 folded accents in label keys", () => {
+    expect(NAME_KEY_VERSION).toBe(2);
+  });
+});
+
+describe("labelNameKey accents", () => {
+  it("folds accents and keeps case, spacing and plurals as before", () => {
+    expect(labelNameKey("Café")).toBe("cafe");
+    expect(labelNameKey("  Crème   Brûlée ")).toBe("creme brulee");
+    expect(labelNameKey("Spices")).not.toBe(labelNameKey("Spice"));
   });
 });
 
@@ -25,7 +33,7 @@ describe("ingredientNameKey", () => {
     expect(ingredientNameKey("ﬁg")).toBe("fig");
   });
 
-  it("does not fold accents", () => {
+  it("does not fold accents (only label keys do)", () => {
     expect(ingredientNameKey("Jalapeño")).not.toBe(ingredientNameKey("Jalapeno"));
   });
 
