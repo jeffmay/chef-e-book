@@ -4,10 +4,11 @@ import { assertDefined, assertNotValidationError } from "../../assertions/index.
 import { fixedId, randomId } from "../../types/ids.ts";
 import { IngredientId } from "../../types/kitchenware.ts";
 import type { Measurement } from "../../types/measurement.ts";
-import { RecipeVersionId, SectionItemId, isIngredientItem } from "../../types/recipe.ts";
+import { RecipeId, RecipeVersionId, SectionItemId, isIngredientItem } from "../../types/recipe.ts";
 import {
   DEFAULT_VERSION_DESCRIPTION,
   createRecipe,
+  deleteRecipeVersions,
   getRecipe,
   saveRecipe,
 } from "../recipeStore.ts";
@@ -114,5 +115,111 @@ describe("recipe version time fields", () => {
     assertDefined(latest);
     expect(latest.estimated_time_seconds).toBeUndefined();
     expect(latest.seconds_per_ingredient).toBeUndefined();
+  });
+});
+
+describe("deleteRecipeVersions", () => {
+  /** A recipe with versions v1..vN, newest last. */
+  function recipeWithVersions(title: string, count: number) {
+    const recipe = createRecipe(doc, { title, description: "v1" });
+    for (let n = 2; n <= count; n += 1) {
+      saveRecipe(doc, recipe.id, {
+        title,
+        version: {
+          id: randomId(RecipeVersionId),
+          recipe_id: recipe.id,
+          description: `v${n}`,
+          ingredients: [],
+          sections: [],
+          created_at: Date.now(),
+        },
+        create_new_version: true,
+      });
+    }
+    const stored = getRecipe(doc, recipe.id);
+    assertNotValidationError(stored);
+    return stored;
+  }
+
+  function descriptions(recipeId: RecipeId): string[] {
+    const stored = getRecipe(doc, recipeId);
+    assertNotValidationError(stored);
+    return stored.versions.map((v) => v.description);
+  }
+
+  it("removes just the named versions and keeps the others in order", () => {
+    const recipe = recipeWithVersions("Pancakes", 3);
+    const [first, second] = recipe.versions;
+    assertDefined(first);
+    assertDefined(second);
+
+    const deleted = deleteRecipeVersions(doc, [{ recipe_id: recipe.id, version_id: second.id }]);
+
+    expect(deleted).toBe(1);
+    expect(descriptions(recipe.id)).toEqual(["v1", "v3"]);
+  });
+
+  it("deletes versions of several recipes in one transaction", () => {
+    const a = recipeWithVersions("A", 2);
+    const b = recipeWithVersions("B", 2);
+    let transactions = 0;
+    doc.on("afterTransaction", () => (transactions += 1));
+
+    const deleted = deleteRecipeVersions(doc, [
+      { recipe_id: a.id, version_id: a.versions[0]!.id },
+      { recipe_id: b.id, version_id: b.versions[1]!.id },
+    ]);
+
+    expect(deleted).toBe(2);
+    expect(transactions).toBe(1);
+    expect(descriptions(a.id)).toEqual(["v2"]);
+    expect(descriptions(b.id)).toEqual(["v1"]);
+  });
+
+  it("may leave a recipe with no versions, and keeps the recipe", () => {
+    const recipe = recipeWithVersions("Pancakes", 2);
+    deleteRecipeVersions(
+      doc,
+      recipe.versions.map((v) => ({ recipe_id: recipe.id, version_id: v.id })),
+    );
+    expect(descriptions(recipe.id)).toEqual([]);
+    expect(getRecipe(doc, recipe.id)).toMatchObject({ title: "Pancakes" });
+  });
+
+  it("stamps updated_at on a recipe that lost a version, and only on that recipe", () => {
+    const changed = recipeWithVersions("Changed", 2);
+    const untouched = recipeWithVersions("Untouched", 2);
+
+    deleteRecipeVersions(doc, [{ recipe_id: changed.id, version_id: changed.versions[0]!.id }], 42);
+
+    expect(getRecipe(doc, changed.id)).toMatchObject({ updated_at: 42 });
+    expect(getRecipe(doc, untouched.id)).toMatchObject({ updated_at: untouched.updated_at });
+  });
+
+  it("keeps everything else about the recipe", () => {
+    const recipe = recipeWithVersions("Pancakes", 2);
+    deleteRecipeVersions(doc, [{ recipe_id: recipe.id, version_id: recipe.versions[0]!.id }]);
+    expect(getRecipe(doc, recipe.id)).toMatchObject({
+      id: recipe.id,
+      title: "Pancakes",
+      created_at: recipe.created_at,
+    });
+  });
+
+  it("skips unknown recipes and versions without writing anything", () => {
+    const recipe = recipeWithVersions("Pancakes", 2);
+    let transactionsWithChanges = 0;
+    doc.on("afterTransaction", (tx) => {
+      if (tx.changed.size > 0) transactionsWithChanges += 1;
+    });
+
+    const deleted = deleteRecipeVersions(doc, [
+      { recipe_id: fixedId(RecipeId, "ghost"), version_id: fixedId(RecipeVersionId, "ghost") },
+      { recipe_id: recipe.id, version_id: fixedId(RecipeVersionId, "ghost") },
+    ]);
+
+    expect(deleted).toBe(0);
+    expect(transactionsWithChanges).toBe(0);
+    expect(descriptions(recipe.id)).toEqual(["v1", "v2"]);
   });
 });

@@ -432,6 +432,42 @@ export function deleteRecipes(doc: Y.Doc, ids: readonly RecipeId[]): void {
   });
 }
 
+/** One version of one recipe, as selected for deletion. */
+export type RecipeVersionRef = { recipe_id: RecipeId; version_id: RecipeVersionId };
+
+/**
+ * Deletes individual versions, in one transaction, stamping `updated_at` on each recipe that
+ * loses one. A recipe may be left with no versions (it is still a valid recipe, and a new version
+ * can be saved onto it). Refs to a recipe or version that no longer exists are skipped.
+ * @returns the number of versions actually deleted.
+ */
+export function deleteRecipeVersions(
+  doc: Y.Doc,
+  refs: ReadonlyDeep<RecipeVersionRef[]>,
+  now: number = Date.now(),
+): number {
+  const doomedByRecipe = new Map<RecipeId, Set<RecipeVersionId>>();
+  for (const { recipe_id, version_id } of refs) {
+    const doomed = doomedByRecipe.get(recipe_id) ?? new Set<RecipeVersionId>();
+    doomed.add(version_id);
+    doomedByRecipe.set(recipe_id, doomed);
+  }
+
+  const map = getRecipeYmap(doc);
+  let deleted = 0;
+  doc.transact(() => {
+    for (const [recipe_id, doomed] of doomedByRecipe) {
+      const recipe = getRecipe(doc, recipe_id);
+      if (isInvalid(recipe)) continue;
+      const versions = recipe.versions.filter((v) => !doomed.has(v.id));
+      if (versions.length === recipe.versions.length) continue;
+      deleted += recipe.versions.length - versions.length;
+      map.set(recipe_id, { ...recipe, versions, updated_at: now });
+    }
+  });
+  return deleted;
+}
+
 export function mergeRecipes(
   doc: Y.Doc,
   recipe_ids: readonly RecipeId[],

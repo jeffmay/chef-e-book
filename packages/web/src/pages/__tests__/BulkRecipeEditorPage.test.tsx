@@ -8,8 +8,11 @@ import {
   DEFAULT_VERSION_DESCRIPTION,
   deleteRecipe,
   getSessions,
+  randomId,
+  RecipeVersionId,
+  saveRecipe,
 } from "@recipe-book/shared";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createElement, type ReactNode } from "react";
 import { MemoryRouter } from "react-router";
@@ -337,6 +340,175 @@ describe("BulkRecipeEditorPage — delete", () => {
     await userEvent.click(screen.getByRole("button", { name: "Cancel delete" }));
     expect(screen.getByText("Burgers")).toBeInTheDocument();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+});
+
+/** A recipe whose versions are described `descriptions[0]`, `descriptions[1]`, … (oldest first). */
+function createRecipeWithVersions(title: string, descriptions: readonly string[]) {
+  const [first = DEFAULT_VERSION_DESCRIPTION, ...later] = descriptions;
+  const recipe = createRecipe(bookDoc, { title, description: first });
+  for (const description of later) {
+    saveRecipe(bookDoc, recipe.id, {
+      title,
+      version: {
+        id: randomId(RecipeVersionId),
+        recipe_id: recipe.id,
+        description,
+        ingredients: [],
+        sections: [],
+        created_at: Date.now(),
+      },
+      create_new_version: true,
+    });
+  }
+  return recipe;
+}
+
+function versionDescriptions(title: string): string[] {
+  const recipe = getRecipes(bookDoc).find((r) => r.title === title);
+  return recipe?.versions.map((v) => v.description) ?? [];
+}
+
+describe("BulkRecipeEditorPage — delete versions", () => {
+  it("gives every version row a checkbox that opens the bulk bar", async () => {
+    createRecipeWithVersions("Cake", ["Draft", "Final"]);
+    setup();
+    await flushAsyncEffects();
+    expect(screen.queryByRole("region", { name: "Recipe bulk actions" })).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("checkbox", { name: "Select version Draft of Cake" }));
+    expect(screen.getByRole("region", { name: "Recipe bulk actions" })).toBeInTheDocument();
+    expect(screen.getByText("1 version selected")).toBeInTheDocument();
+    // No recipe is selected, so there is nothing to export or merge.
+    expect(screen.queryByText(/^\d+ selected$/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Export selected recipes" })).toBeNull();
+  });
+
+  it("deletes only the ticked version on confirm", async () => {
+    createRecipeWithVersions("Cake", ["Draft", "Final"]);
+    setup();
+    await flushAsyncEffects();
+
+    await userEvent.click(screen.getByRole("checkbox", { name: "Select version Draft of Cake" }));
+    await userEvent.click(screen.getByRole("button", { name: "Delete selected versions" }));
+    const dialog = screen.getByRole("dialog", { name: "Confirm delete versions" });
+    expect(within(dialog).getByText("Delete 1 version?")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Confirm delete" }));
+
+    expect(versionDescriptions("Cake")).toEqual(["Final"]);
+    expect(screen.queryByText("Draft")).not.toBeInTheDocument();
+    expect(screen.getByText("Final")).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Recipe bulk actions" })).not.toBeInTheDocument();
+  });
+
+  it("keeps the versions when the confirmation is cancelled", async () => {
+    createRecipeWithVersions("Cake", ["Draft", "Final"]);
+    setup();
+    await flushAsyncEffects();
+
+    await userEvent.click(screen.getByRole("checkbox", { name: "Select version Draft of Cake" }));
+    await userEvent.click(screen.getByRole("button", { name: "Delete selected versions" }));
+    await userEvent.click(screen.getByRole("button", { name: "Cancel delete" }));
+
+    expect(versionDescriptions("Cake")).toEqual(["Draft", "Final"]);
+    expect(screen.getByText("1 version selected")).toBeInTheDocument();
+  });
+
+  it("deletes versions of several recipes at once", async () => {
+    createRecipeWithVersions("Cake", ["Draft", "Final"]);
+    createRecipeWithVersions("Pie", ["Draft", "Final"]);
+    setup();
+    await flushAsyncEffects();
+
+    await userEvent.click(screen.getByRole("checkbox", { name: "Select version Draft of Cake" }));
+    await userEvent.click(screen.getByRole("checkbox", { name: "Select version Final of Pie" }));
+    expect(screen.getByText("2 versions selected")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Delete selected versions" }));
+    await userEvent.click(screen.getByRole("button", { name: "Confirm delete" }));
+
+    expect(versionDescriptions("Cake")).toEqual(["Final"]);
+    expect(versionDescriptions("Pie")).toEqual(["Draft"]);
+  });
+
+  it("warns when a recipe would be left with no versions, and keeps the recipe", async () => {
+    createRecipeWithVersions("Cake", ["Draft", "Final"]);
+    setup();
+    await flushAsyncEffects();
+
+    await userEvent.click(screen.getByRole("checkbox", { name: "Select version Draft of Cake" }));
+    await userEvent.click(screen.getByRole("checkbox", { name: "Select version Final of Cake" }));
+    await userEvent.click(screen.getByRole("button", { name: "Delete selected versions" }));
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText(/1 recipe will be left with no versions/)).toBeInTheDocument();
+    expect(within(dialog).getByText("Cake")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Confirm delete" }));
+
+    expect(getRecipes(bookDoc).map((r) => r.title)).toEqual(["Cake"]);
+    expect(versionDescriptions("Cake")).toEqual([]);
+  });
+
+  it("does not warn when some versions remain", async () => {
+    createRecipeWithVersions("Cake", ["Draft", "Final"]);
+    setup();
+    await flushAsyncEffects();
+    await userEvent.click(screen.getByRole("checkbox", { name: "Select version Draft of Cake" }));
+    await userEvent.click(screen.getByRole("button", { name: "Delete selected versions" }));
+    expect(screen.queryByText(/left with no versions/)).not.toBeInTheDocument();
+  });
+
+  it("shows a ticked recipe's versions as ticked and locked, since they go with it", async () => {
+    createRecipeWithVersions("Cake", ["Draft", "Final"]);
+    setup();
+    await flushAsyncEffects();
+
+    await userEvent.click(screen.getByRole("checkbox", { name: "Select recipe Cake" }));
+    const draft = screen.getByRole("checkbox", { name: "Select version Draft of Cake" });
+    expect(draft).toBeChecked();
+    expect(draft).toBeDisabled();
+  });
+
+  it("deletes a ticked recipe and a ticked version of another recipe together", async () => {
+    createRecipeWithVersions("Cake", ["Draft", "Final"]);
+    createRecipeWithVersions("Pie", ["Draft", "Final"]);
+    setup();
+    await flushAsyncEffects();
+
+    await userEvent.click(screen.getByRole("checkbox", { name: "Select recipe Cake" }));
+    await userEvent.click(screen.getByRole("checkbox", { name: "Select version Draft of Pie" }));
+    expect(screen.getByText("1 selected")).toBeInTheDocument();
+    expect(screen.getByText("1 version selected")).toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Delete selected recipes and versions" }),
+    );
+    expect(screen.getByText("Delete 1 recipe and 1 version?")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Confirm delete" }));
+
+    expect(getRecipes(bookDoc).map((r) => r.title)).toEqual(["Pie"]);
+    expect(versionDescriptions("Pie")).toEqual(["Final"]);
+  });
+
+  it("does not count the versions of a ticked recipe as separate deletions", async () => {
+    createRecipeWithVersions("Cake", ["Draft", "Final"]);
+    setup();
+    await flushAsyncEffects();
+
+    await userEvent.click(screen.getByRole("checkbox", { name: "Select version Draft of Cake" }));
+    await userEvent.click(screen.getByRole("checkbox", { name: "Select recipe Cake" }));
+    expect(screen.queryByText(/versions? selected/)).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Delete selected recipes" }));
+    expect(screen.getByText("Delete 1 recipe?")).toBeInTheDocument();
+  });
+
+  it("clearing the selection clears ticked versions too", async () => {
+    createRecipeWithVersions("Cake", ["Draft", "Final"]);
+    setup();
+    await flushAsyncEffects();
+    await userEvent.click(screen.getByRole("checkbox", { name: "Select version Draft of Cake" }));
+    await userEvent.click(screen.getByRole("button", { name: "Clear" }));
+    expect(screen.queryByRole("region", { name: "Recipe bulk actions" })).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("checkbox", { name: "Select version Draft of Cake" }),
+    ).not.toBeChecked();
   });
 });
 
