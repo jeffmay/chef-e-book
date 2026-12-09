@@ -15,6 +15,7 @@ export function makeBundle(parts: Partial<RecipeBookExport> = {}): RecipeBookExp
     ingredients: [],
     containers: [],
     labels: [],
+    recipe_labels: [],
     recipe_folders: [],
     recipes: [],
     missing_references: [],

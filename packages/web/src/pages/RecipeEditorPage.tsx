@@ -4,7 +4,6 @@ import {
   collectIngredientItems,
   computeTopIngredients,
   DEFAULT_VERSION_DESCRIPTION,
-  type KitchenwareKind,
   loadId,
   randomId,
   type Recipe,
@@ -26,7 +25,7 @@ import { RecipeVersionEditor } from "../components/recipe_editor/RecipeVersionEd
 import { RecipeFolderSelector } from "../components/recipe_folder/RecipeFolderSelector.tsx";
 import { RecipeLabelsField } from "../components/recipe_labels_field/RecipeLabelsField.tsx";
 import { useBookDoc } from "../contexts/docContext.ts";
-import { useLabelStore } from "../hooks/useLabelStore.ts";
+import { useRecipeLabelStore } from "../hooks/useRecipeLabelStore.ts";
 import { useRecipeFolderStore } from "../hooks/useRecipeFolderStore.ts";
 import { latestVersion, useRecipeStore } from "../hooks/useRecipeStore.ts";
 import { useStartSession } from "../hooks/useStartSession.ts";
@@ -189,9 +188,6 @@ function CopyRecipeDialog({ recipe, flatFolders, onCopy, onCancel }: CopyRecipeD
   );
 }
 
-/** What a label made from this editor is for. */
-const recipeLabelKinds: ReadonlySet<KitchenwareKind> = new Set(["recipe"]);
-
 // ---------------------------------------------------------------------------
 // EditorState
 // ---------------------------------------------------------------------------
@@ -270,7 +266,7 @@ export function RecipeEditor({
   const startSession = useStartSession();
   const navigate = useNavigate();
   const { doc } = useBookDoc();
-  const { labels: bookLabels, findOrCreate: findOrCreateLabel } = useLabelStore();
+  const { recipeLabels: bookLabels, findOrCreateByName: findOrCreateLabel } = useRecipeLabelStore();
   const [form, setForm] = useState<ReadonlyDeep<EditorState>>(() =>
     makeInitialState(recipe, versionId, initialFolderId),
   );
@@ -351,7 +347,10 @@ export function RecipeEditor({
 
   function writeRecipe(sections: ReadonlyDeep<Section[]>) {
     const computedIngredients = computeTopIngredients(sections);
-    const labelIds = form.labels?.map((name) => findOrCreateLabel(name, recipeLabelKinds));
+    const labelIds = form.labels?.flatMap((name) => {
+      const id = findOrCreateLabel(name);
+      return id === undefined ? [] : [id];
+    });
 
     if (recipe === null) {
       const created = create({
@@ -411,10 +410,7 @@ export function RecipeEditor({
       }),
     [form.labels, recipe?.labels, labelNameById],
   );
-  const recipeLabelOptions = useMemo(
-    () => bookLabels.filter((l) => l.kinds.has("recipe")).map((l) => l.name),
-    [bookLabels],
-  );
+  const recipeLabelOptions = useMemo(() => bookLabels.map((l) => l.name), [bookLabels]);
 
   const missingAmountCount = useMemo(
     () => collectIngredientItems(form.sections).filter((i) => i.customAmount == null).length,

@@ -56,7 +56,7 @@ describe("assembleRecipeExport", () => {
       collectIngredientItems(version?.sections ?? []).map((i) => i.ingredient_id),
     );
     expect(recipe?.labels).toHaveLength(3);
-    expect(out.labels.map((l) => l.name)).toEqual([
+    expect(out.recipe_labels.map((l) => l.name)).toEqual([
       "category:dinner",
       "category:soup",
       "cuisine:american",

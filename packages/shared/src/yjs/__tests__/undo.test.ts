@@ -66,7 +66,7 @@ afterEach(() => {
 describe("getBookUndoScope", () => {
   it("covers the ingredients list and the recipes tree, but not the session maps", () => {
     const scope = getBookUndoScope(doc);
-    expect(scope).toHaveLength(7);
+    expect(scope).toHaveLength(8);
     expect(scope).not.toContain(getSessionYmap(doc));
   });
 });

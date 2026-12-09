@@ -1,6 +1,5 @@
 import {
   IngredientId,
-  isRecipeOnlyLabel,
   loadId,
   unitType,
   validateAndPassthrough,
@@ -254,14 +253,7 @@ export function IngredientsTable({
   }, []);
 
   // Labels made for recipes (`cuisine:chinese`) are not offered on ingredients.
-  const allLabelNames = useMemo(
-    () =>
-      labels
-        .filter((l) => !isRecipeOnlyLabel(l))
-        .map((l) => l.name)
-        .sort(),
-    [labels],
-  );
+  const allLabelNames = useMemo(() => labels.map((l) => l.name).sort(), [labels]);
 
   const filteredIngredients = useMemo(() => {
     if (!external_label_filter || external_label_filter.label_ids.length === 0) {

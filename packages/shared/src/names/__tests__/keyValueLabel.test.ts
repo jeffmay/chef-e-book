@@ -1,20 +1,20 @@
 import { describe, expect, it } from "vitest";
-import { keyValueLabelName, parseKeyValueLabelName } from "../keyValueLabel.ts";
+import { recipeLabelName, parseKeyValueLabelName } from "../keyValueLabel.ts";
 
-describe("keyValueLabelName", () => {
+describe("recipeLabelName", () => {
   it("joins a normalized key and value", () => {
-    expect(keyValueLabelName("Cuisine", "  Chinese ")).toBe("cuisine:chinese");
-    expect(keyValueLabelName("diet_type", "Gluten  Free")).toBe("diet_type:gluten free");
+    expect(recipeLabelName("Cuisine", "  Chinese ")).toBe("cuisine:chinese");
+    expect(recipeLabelName("diet_type", "Gluten  Free")).toBe("diet_type:gluten free");
   });
 
   it("refuses an empty half or a key with a colon", () => {
-    expect(() => keyValueLabelName("", "x")).toThrow();
-    expect(() => keyValueLabelName("x", " ")).toThrow();
-    expect(() => keyValueLabelName("a:b", "x")).toThrow();
+    expect(() => recipeLabelName("", "x")).toThrow();
+    expect(() => recipeLabelName("x", " ")).toThrow();
+    expect(() => recipeLabelName("a:b", "x")).toThrow();
   });
 
   it("allows a colon in the value", () => {
-    expect(keyValueLabelName("note", "a:b")).toBe("note:a:b");
+    expect(recipeLabelName("note", "a:b")).toBe("note:a:b");
   });
 });
 
@@ -26,11 +26,11 @@ describe("parseKeyValueLabelName", () => {
 
   it("folds accents, matching every other label name", () => {
     expect(parseKeyValueLabelName("Cuisine:Café")).toEqual({ key: "cuisine", value: "cafe" });
-    expect(keyValueLabelName("cuisine", "café")).toBe(keyValueLabelName("cuisine", "cafe"));
+    expect(recipeLabelName("cuisine", "café")).toBe(recipeLabelName("cuisine", "cafe"));
   });
 
-  it("round-trips what keyValueLabelName makes", () => {
-    const name = keyValueLabelName("category", "Side Dish");
+  it("round-trips what recipeLabelName makes", () => {
+    const name = recipeLabelName("category", "Side Dish");
     expect(parseKeyValueLabelName(name)).toEqual({ key: "category", value: "side dish" });
   });
 

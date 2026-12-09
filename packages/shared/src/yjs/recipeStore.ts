@@ -2,12 +2,8 @@ import { type } from "arktype";
 import type * as Y from "yjs";
 import { Companion } from "../types/companion.ts";
 import { loadId, randomId } from "../types/ids.ts";
-import {
-  ContainerId,
-  EquipmentId,
-  IngredientId,
-  KitchenwareLabelId,
-} from "../types/kitchenware.ts";
+import { ContainerId, EquipmentId, IngredientId } from "../types/kitchenware.ts";
+import { RecipeLabelId } from "../types/recipeLabel.ts";
 import type { Measurement } from "../types/measurement.ts";
 import {
   type ContainerItem,
@@ -47,7 +43,7 @@ const StoredRecipe = Companion(
     "subtitle?": "string",
     "source_url?": "string",
     "parent_folder_id?": RecipeFolderId.type,
-    "labels?": KitchenwareLabelId.type.array(),
+    "labels?": RecipeLabelId.type.array(),
     versions: "unknown[]",
     created_at: "number.epoch",
     updated_at: "number.epoch",
@@ -236,8 +232,8 @@ function validateStored(id: RecipeId, raw: unknown): Recipe | ValidationError {
 }
 
 /** `labels` as stored: omitted when empty, so a recipe without labels looks like it always did. */
-function labelsField(labels: readonly KitchenwareLabelId[] | undefined): {
-  labels?: KitchenwareLabelId[];
+function labelsField(labels: readonly RecipeLabelId[] | undefined): {
+  labels?: RecipeLabelId[];
 } {
   return labels !== undefined && labels.length > 0 ? { labels: [...new Set(labels)] } : {};
 }
@@ -268,7 +264,7 @@ export type CreateRecipeInput = {
   subtitle?: string;
   source_url?: string;
   parent_folder_id?: RecipeFolderId;
-  labels?: KitchenwareLabelId[];
+  labels?: RecipeLabelId[];
   description?: string;
   // created_by: string;
 };
@@ -308,7 +304,7 @@ export type SaveRecipeInput = {
   source_url?: string;
   parent_folder_id?: RecipeFolderId;
   /** Omitted: the recipe keeps its labels. An empty array clears them. */
-  labels?: KitchenwareLabelId[];
+  labels?: RecipeLabelId[];
   /** The current active version to save. */
   version: RecipeVersion;
   /** When true, adds the version as a new entry instead of replacing the latest. */
@@ -482,7 +478,7 @@ export function mergeRecipes(
 }
 
 /** Takes a label off every recipe that carries it (used when the label is deleted). */
-export function removeLabelFromAllRecipes(doc: Y.Doc, labelId: KitchenwareLabelId): void {
+export function removeLabelFromAllRecipes(doc: Y.Doc, labelId: RecipeLabelId): void {
   replaceLabelInAllRecipes(doc, [labelId], undefined);
 }
 
@@ -492,8 +488,8 @@ export function removeLabelFromAllRecipes(doc: Y.Doc, labelId: KitchenwareLabelI
  */
 export function replaceLabelInAllRecipes(
   doc: Y.Doc,
-  oldLabelIds: readonly KitchenwareLabelId[],
-  newLabelId: KitchenwareLabelId | undefined,
+  oldLabelIds: readonly RecipeLabelId[],
+  newLabelId: RecipeLabelId | undefined,
 ): void {
   const oldSet = new Set<string>(oldLabelIds);
   const map = getRecipeYmap(doc);

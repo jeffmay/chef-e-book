@@ -7,7 +7,8 @@ import {
 } from "../export/recipeBookExport.ts";
 import { parseKeyValueLabelName } from "../names/keyValueLabel.ts";
 import { stableId } from "../types/ids.ts";
-import type { Ingredient, KitchenwareLabel, KitchenwareLabelId } from "../types/kitchenware.ts";
+import type { Ingredient } from "../types/kitchenware.ts";
+import type { RecipeLabel, RecipeLabelId } from "../types/recipeLabel.ts";
 import {
   type IngredientItem,
   Recipe,
@@ -21,7 +22,7 @@ import {
 import { type RecipeFolder, RecipeFolderId } from "../types/recipeFolder.ts";
 import type { IngredientNormalizer } from "./ingredientNormalizer.ts";
 import { KitchenwareCatalog, ingestIngredientLines } from "./kitchenwareCatalog.ts";
-import { LabelCatalog } from "./labelCatalog.ts";
+import { RecipeLabelCatalog } from "./labelCatalog.ts";
 import { RecipeCandidate } from "./recipeCandidate.ts";
 import {
   buildDirectionsSection,
@@ -39,7 +40,7 @@ export type AssembleOptions = ReadonlyDeep<{
   /** Defaults to `baselineIngredientNormalizer`. */
   normalizer?: IngredientNormalizer;
   /** What the destination book already has, so its ids are reused instead of new ones made. */
-  existing?: { ingredients?: Ingredient[]; labels?: KitchenwareLabel[] };
+  existing?: { ingredients?: Ingredient[]; recipe_labels?: RecipeLabel[] };
 }>;
 
 /** What an ingest run did, including everything a person may want to double-check. */
@@ -73,7 +74,7 @@ export function assembleRecipeExport(
   options: AssembleOptions,
 ): AssembleResult {
   const ingredients = new KitchenwareCatalog(options.existing?.ingredients);
-  const labels = new LabelCatalog(options.existing?.labels);
+  const labels = new RecipeLabelCatalog(options.existing?.recipe_labels);
   const warnings: string[] = [];
   const needsReview: IngestReport["needs_review"] = [];
   let ingredientLines = 0;
@@ -112,7 +113,7 @@ export function assembleRecipeExport(
       needsReview.push({ recipe: checked.title, ...entry });
     }
 
-    const labelIds: KitchenwareLabelId[] = [];
+    const labelIds: RecipeLabelId[] = [];
     for (const pair of checked.labels) {
       const id = labels.idFor(pair);
       if (id === undefined) warnings.push(`"${checked.title}": ignored an empty label.`);
@@ -181,7 +182,8 @@ export function assembleRecipeExport(
       exported_at: options.now,
       ingredients: usedIngredients,
       containers: [],
-      labels: usedLabels,
+      labels: [],
+      recipe_labels: usedLabels,
       recipe_folders: folder === undefined ? [] : [folder],
       recipes: recipes.sort((a, b) => a.title.localeCompare(b.title) || a.id.localeCompare(b.id)),
       missing_references: [],

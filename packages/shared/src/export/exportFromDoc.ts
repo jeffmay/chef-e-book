@@ -5,6 +5,7 @@ import { getBookMeta } from "../yjs/bookMetaStore.ts";
 import { getContainers } from "../yjs/containerStore.ts";
 import { getIngredients } from "../yjs/ingredientStore.ts";
 import { getLabels } from "../yjs/labelStore.ts";
+import { getRecipeLabels } from "../yjs/recipeLabelStore.ts";
 import { getRecipeFoldersFlat } from "../yjs/recipeFolderStore.ts";
 import { getRecipes } from "../yjs/recipeStore.ts";
 import {
@@ -21,6 +22,7 @@ export function readExportSource(doc: Y.Doc): ExportSource {
     ingredients: getIngredients(doc),
     containers: getContainers(doc),
     labels: getLabels(doc),
+    recipe_labels: getRecipeLabels(doc),
     recipe_folders: getRecipeFoldersFlat(doc),
     recipes: getRecipes(doc),
   };
@@ -81,11 +83,18 @@ export function summarizeExport(book: RecipeBookExport): ExportSummary {
       : `Exported ${parts.join(" and ")}.`;
 
   const warnings: string[] = [];
-  for (const kind of ["recipe", "ingredient", "container", "label", "folder"] as const) {
+  for (const kind of [
+    "recipe",
+    "ingredient",
+    "container",
+    "label",
+    "recipe_label",
+    "folder",
+  ] as const) {
     const n = new Set(book.missing_references.filter((m) => m.kind === kind).map((m) => m.id)).size;
     if (n > 0) {
       warnings.push(
-        `${count(n, kind)} could not be found in this book and ${n === 1 ? "was" : "were"} left out of the file.`,
+        `${count(n, kind.replace("_", " "))} could not be found in this book and ${n === 1 ? "was" : "were"} left out of the file.`,
       );
     }
   }

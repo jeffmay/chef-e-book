@@ -1,12 +1,12 @@
 import * as Y from "yjs";
 import { describe, expect, it } from "vitest";
 import { buildRecipeExport } from "../../export/buildExport.ts";
-import { emptySource, label, recipe, version } from "../../export/__tests__/fixtures.ts";
+import { emptySource, recipe, version } from "../../export/__tests__/fixtures.ts";
 import { makeBundle, makeOptions } from "../../import/__tests__/importFixtures.ts";
 import { planImport } from "../../import/importPlan.ts";
 import { fixedId } from "../../types/ids.ts";
-import { KitchenwareLabelId } from "../../types/kitchenware.ts";
 import { RecipeId } from "../../types/recipe.ts";
+import { makeRecipeLabel, RecipeLabelId } from "../../types/recipeLabel.ts";
 import { isInvalid } from "../validation.ts";
 import {
   copyRecipe,
@@ -18,13 +18,15 @@ import {
   saveRecipe,
 } from "../recipeStore.ts";
 
-const CUISINE = fixedId(KitchenwareLabelId, "cuisine-cn");
-const DINNER = fixedId(KitchenwareLabelId, "cat-dinner");
-const LUNCH = fixedId(KitchenwareLabelId, "cat-lunch");
-const GONE = fixedId(KitchenwareLabelId, "gone");
+const CUISINE = fixedId(RecipeLabelId, "cuisine-cn");
+const DINNER = fixedId(RecipeLabelId, "cat-dinner");
+const LUNCH = fixedId(RecipeLabelId, "cat-lunch");
+const GONE = fixedId(RecipeLabelId, "gone");
 
-const recipeKinds = new Set(["recipe" as const]);
-const recipeLabel = (id: KitchenwareLabelId, name: string) => ({ id, name, kinds: recipeKinds });
+const recipeLabel = (id: RecipeLabelId, name: string) => {
+  const [key = "", value = ""] = name.split(":");
+  return makeRecipeLabel(id, key, value);
+};
 
 function readRecipe(doc: Y.Doc, id: RecipeId) {
   const found = getRecipe(doc, id);
@@ -81,7 +83,7 @@ describe("recipe labels in the recipe store", () => {
 
   it("replaces merged labels with the new one, once", () => {
     const doc = new Y.Doc();
-    const merged = fixedId(KitchenwareLabelId, "merged");
+    const merged = fixedId(RecipeLabelId, "merged");
     const a = createRecipe(doc, { title: "A", labels: [DINNER, LUNCH] });
     const b = createRecipe(doc, { title: "B", labels: [CUISINE] });
     replaceLabelInAllRecipes(doc, [DINNER, LUNCH], merged);
@@ -92,7 +94,7 @@ describe("recipe labels in the recipe store", () => {
 
 describe("recipe labels in export", () => {
   const id = fixedId(RecipeId, "r1");
-  const withLabels = (labels: KitchenwareLabelId[]) => ({
+  const withLabels = (labels: RecipeLabelId[]) => ({
     ...recipe("r1", "Soup", [version("v1", id, [])]),
     labels,
   });
@@ -101,11 +103,12 @@ describe("recipe labels in export", () => {
   it("includes the labels a recipe carries, with the recipe pointing at them", () => {
     const source = {
       ...emptySource(),
-      labels: [recipeLabel(DINNER, "category:dinner"), recipeLabel(LUNCH, "category:lunch")],
+      recipe_labels: [recipeLabel(DINNER, "category:dinner"), recipeLabel(LUNCH, "category:lunch")],
       recipes: [withLabels([DINNER])],
     };
     const out = buildRecipeExport(source, [id], info);
-    expect(out.labels.map((l) => l.id)).toEqual([DINNER]);
+    expect(out.recipe_labels.map((l) => l.id)).toEqual([DINNER]);
+    expect(out.labels).toEqual([]);
     expect(out.recipes[0]?.labels).toEqual([DINNER]);
     expect(out.missing_references).toEqual([]);
   });
@@ -113,29 +116,19 @@ describe("recipe labels in export", () => {
   it("drops a label that names nothing and records it once", () => {
     const source = {
       ...emptySource(),
-      labels: [recipeLabel(DINNER, "category:dinner")],
+      recipe_labels: [recipeLabel(DINNER, "category:dinner")],
       recipes: [withLabels([DINNER, GONE])],
     };
     const out = buildRecipeExport(source, [id], info);
     expect(out.recipes[0]?.labels).toEqual([DINNER]);
     expect(out.missing_references).toEqual([
-      { kind: "label", id: GONE, referenced_by: { kind: "recipe", id } },
+      { kind: "recipe_label", id: GONE, referenced_by: { kind: "recipe", id } },
     ]);
   });
 
   it("writes no labels field when a recipe has none", () => {
     const source = { ...emptySource(), recipes: [recipe("r1", "Soup", [version("v1", id, [])])] };
     expect(buildRecipeExport(source, [id], info).recipes[0]).not.toHaveProperty("labels");
-  });
-
-  it("does not repeat a label an ingredient and a recipe share", () => {
-    const shared = label(DINNER, "shared");
-    const source = {
-      ...emptySource(),
-      labels: [shared],
-      recipes: [withLabels([DINNER])],
-    };
-    expect(buildRecipeExport(source, [id], info).labels).toHaveLength(1);
   });
 });
 
@@ -147,26 +140,36 @@ describe("recipe labels in import", () => {
     const plan = planImport(
       emptySource(),
       makeBundle({
-        labels: [recipeLabel(DINNER, "category:dinner"), recipeLabel(LUNCH, "category:lunch")],
+        recipe_labels: [
+          recipeLabel(DINNER, "category:dinner"),
+          recipeLabel(LUNCH, "category:lunch"),
+        ],
         recipes: [incoming],
       }),
       makeOptions(),
     );
-    expect(plan.labels_to_create.map((l) => l.name)).toEqual(["category:dinner", "category:lunch"]);
+    expect(plan.labels_to_create).toEqual([]);
+    expect(plan.recipe_labels_to_create.map((l) => l.name)).toEqual([
+      "category:dinner",
+      "category:lunch",
+    ]);
     expect(plan.recipes_to_create[0]?.labels).toEqual([DINNER, LUNCH]);
   });
 
   it("maps onto the book's same-named label, whatever its id", () => {
-    const local = recipeLabel(fixedId(KitchenwareLabelId, "local"), "Category:Dinner");
+    const local = recipeLabel(fixedId(RecipeLabelId, "local"), "Category:Dinner");
     const plan = planImport(
-      { ...emptySource(), labels: [local] },
+      { ...emptySource(), recipe_labels: [local] },
       makeBundle({
-        labels: [recipeLabel(DINNER, "category:dinner"), recipeLabel(LUNCH, "category:lunch")],
+        recipe_labels: [
+          recipeLabel(DINNER, "category:dinner"),
+          recipeLabel(LUNCH, "category:lunch"),
+        ],
         recipes: [incoming],
       }),
       makeOptions(),
     );
-    expect(plan.labels_to_create.map((l) => l.name)).toEqual(["category:lunch"]);
+    expect(plan.recipe_labels_to_create.map((l) => l.name)).toEqual(["category:lunch"]);
     expect(plan.recipes_to_create[0]?.labels).toEqual([local.id, LUNCH]);
   });
 });

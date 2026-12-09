@@ -3,7 +3,6 @@ import {
   describeNameClash,
   findOrCreateLabel,
   IngredientId,
-  isRecipeOnlyLabel,
   loadId,
   type Measurement,
 } from "@recipe-book/shared";
@@ -207,7 +206,7 @@ export function BulkIngredientEditorPage() {
             <span className="field-row-label">Labels</span>
             <LabelEditor
               selectedLabelNames={addForm.labels}
-              allLabelNames={labels.filter((l) => !isRecipeOnlyLabel(l)).map((l) => l.name)}
+              allLabelNames={labels.map((l) => l.name)}
               ariaLabel="New ingredient labels"
               placeholder="Add labels…"
               onChange={(names) => setAddForm((f) => ({ ...f, labels: names }))}

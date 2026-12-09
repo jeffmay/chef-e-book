@@ -2,6 +2,7 @@ import { type } from "arktype";
 import { Companion } from "../types/companion.ts";
 import { Container, Ingredient, KitchenwareLabel } from "../types/kitchenware.ts";
 import { Recipe } from "../types/recipe.ts";
+import { RecipeLabel } from "../types/recipeLabel.ts";
 import { RecipeBookId } from "../types/recipeBook.ts";
 import { RecipeFolder } from "../types/recipeFolder.ts";
 
@@ -18,7 +19,7 @@ export const EXPORT_FORMAT_VERSION = 1;
 export const MissingReference = Companion(
   "MissingReference",
   type({
-    kind: "'ingredient' | 'container' | 'label' | 'folder' | 'recipe'",
+    kind: "'ingredient' | 'container' | 'label' | 'recipe_label' | 'folder' | 'recipe'",
     id: "string",
     referenced_by: {
       kind: "'selection' | 'recipe' | 'ingredient' | 'container' | 'folder'",
@@ -54,6 +55,8 @@ export const RecipeBookExport = Companion(
     ingredients: Ingredient.type.array(),
     containers: Container.type.array(),
     labels: KitchenwareLabel.type.array(),
+    /** The `key:value` labels on the recipes. Absent in a file that has none. */
+    recipe_labels: RecipeLabel.type.array().default(() => []),
     recipe_folders: RecipeFolder.type.array(),
     recipes: Recipe.type.array(),
     missing_references: MissingReference.type.array(),

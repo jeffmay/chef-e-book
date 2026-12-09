@@ -28,7 +28,7 @@ export const DAIRY_ID = fixedId(KitchenwareLabelId, "dairy");
 export const BAKING_ID = fixedId(KitchenwareLabelId, "baking");
 
 export function label(id: KitchenwareLabelId, name: string): KitchenwareLabel {
-  return { id, name, kinds: new Set(["ingredient" as const]) };
+  return { label_type: "kitchenware", id, name, kinds: new Set(["ingredient" as const]) };
 }
 
 export function ingredient(
@@ -120,5 +120,12 @@ export function folder(
 }
 
 export function emptySource(): ExportSource {
-  return { ingredients: [], containers: [], labels: [], recipe_folders: [], recipes: [] };
+  return {
+    ingredients: [],
+    containers: [],
+    labels: [],
+    recipe_labels: [],
+    recipe_folders: [],
+    recipes: [],
+  };
 }

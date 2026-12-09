@@ -2,6 +2,7 @@ import { type } from "arktype";
 import { Companion, extend } from "./companion.ts";
 import { EnumCompanion } from "./enums.ts";
 import { IdCompanion } from "./ids.ts";
+import { LabelBase } from "./label.ts";
 import { Measurement } from "./measurement.ts";
 import { setOf } from "./sets.ts";
 
@@ -16,15 +17,11 @@ export const KitchenwareId = extend(IdCompanion("KitchenwareId", KitchenwareIdLe
   };
 });
 
-/**
- * What a label can be attached to. Despite the name, `"recipe"` is here too: labels are one shared
- * vocabulary, and a label records which kinds of thing it has been used on.
- */
+/** What a kitchenware label can be attached to; a label records which kinds it has been used on. */
 export const KitchenwareKind = EnumCompanion("KitchenwareKind", [
   "ingredient",
   "container",
   "equipment",
-  "recipe",
 ]);
 export type KitchenwareKind = typeof KitchenwareKind.type.infer;
 
@@ -34,23 +31,17 @@ export type KitchenwareLabelId = typeof KitchenwareLabelId.type.infer;
 export const KitchenwareLabel = Companion(
   "KitchenwareLabel",
   type({
+    "...": LabelBase.type,
+    /**
+     * Tells this apart from a `RecipeLabel`. Defaults when absent, so labels stored or exported
+     * before the type existed still read.
+     */
+    label_type: "'kitchenware' = 'kitchenware'",
     id: KitchenwareLabelId.type,
-    name: "string",
     kinds: setOf(KitchenwareKind.type),
   }),
 );
 export type KitchenwareLabel = typeof KitchenwareLabel.type.infer;
-
-/**
- * A label that has only ever been used on recipes (`category:dessert`). The ingredient and
- * container label pickers leave these out, so a book with many recipe labels does not bury the
- * handful of ingredient labels.
- */
-export function isRecipeOnlyLabel(label: {
-  readonly kinds: ReadonlySet<KitchenwareKind>;
-}): boolean {
-  return label.kinds.size === 1 && label.kinds.has("recipe");
-}
 
 export const IngredientId = IdCompanion("IngredientId", KitchenwareIdLength);
 export type IngredientId = typeof IngredientId.type.infer;

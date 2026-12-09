@@ -91,11 +91,13 @@ const CHEESE = {
 } as const satisfies Ingredient;
 
 const FAT_LABEL = {
+  label_type: "kitchenware",
   id: fixedId(KitchenwareLabelId, "fat"),
   name: "fat",
   kinds: new Set<KitchenwareKind>(["ingredient"]),
 } as const satisfies KitchenwareLabel;
 const SOLID_LABEL = {
+  label_type: "kitchenware",
   id: fixedId(KitchenwareLabelId, "sol"),
   name: "solid",
   kinds: new Set<KitchenwareKind>(["ingredient"]),
@@ -390,21 +392,6 @@ describe("IngredientsTable — multi-select filter (labels)", () => {
     expect(screen.getAllByText("Dairy").length).toBeGreaterThan(0);
     expect(screen.queryByText("Flour")).not.toBeInTheDocument();
     expect(screen.queryByText("Cheese")).not.toBeInTheDocument();
-  });
-});
-
-describe("IngredientsTable — recipe labels", () => {
-  it("does not offer a label that only recipes use in the label filter", async () => {
-    const recipeLabel: KitchenwareLabel = {
-      id: fixedId(KitchenwareLabelId, "cuisine"),
-      name: "cuisine:chinese",
-      kinds: new Set(["recipe"]),
-    };
-    setup([DAIRY, BUTTER, FLOUR, CHEESE], [FAT_LABEL, recipeLabel]);
-    await screen.findByText("Flour");
-    await userEvent.click(screen.getByLabelText("Filter by labels"));
-    expect(screen.getByRole("checkbox", { name: "fat" })).toBeInTheDocument();
-    expect(screen.queryByRole("checkbox", { name: "cuisine:chinese" })).not.toBeInTheDocument();
   });
 });
 

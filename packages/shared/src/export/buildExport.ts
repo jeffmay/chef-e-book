@@ -17,6 +17,11 @@ import {
   type SectionItem,
   Recipe as RecipeSchema,
 } from "../types/recipe.ts";
+import {
+  type RecipeLabel,
+  type RecipeLabelId,
+  RecipeLabel as RecipeLabelSchema,
+} from "../types/recipeLabel.ts";
 import type { RecipeBookId } from "../types/recipeBook.ts";
 import { type RecipeFolder, type RecipeFolderId } from "../types/recipeFolder.ts";
 import { collectIngredientItems, collectInstructions } from "../types/sections.ts";
@@ -33,6 +38,7 @@ export type ExportSource = ReadonlyDeep<{
   ingredients: Ingredient[];
   containers: Container[];
   labels: KitchenwareLabel[];
+  recipe_labels: RecipeLabel[];
   recipe_folders: Array<Omit<RecipeFolder, "children">>;
   recipes: Recipe[];
 }>;
@@ -273,6 +279,7 @@ export function buildIngredientExport(
     ...header(info),
     ...kitchenware,
     containers: [],
+    recipe_labels: [],
     recipe_folders: [],
     recipes: [],
     missing_references: missing.list,
@@ -330,30 +337,24 @@ export function buildRecipeExport(
     missing,
   );
 
-  // The labels the recipes carry, added to the ones the kitchenware brought. A label that names
-  // nothing (or fails its schema) is dropped from the recipe and recorded, never left dangling.
-  const labelsById = indexById(source.labels);
-  const exportedLabels = new Map<KitchenwareLabelId, KitchenwareLabel>(
-    kitchenware.labels.map((l) => [l.id, l]),
-  );
-  const recipeLabelIds = (recipe: Recipe): KitchenwareLabelId[] => {
-    const kept: KitchenwareLabelId[] = [];
+  // The `key:value` labels the recipes carry. A label that names nothing (or fails its schema) is
+  // dropped from the recipe and recorded, never left dangling.
+  const recipeLabelsById = indexById(source.recipe_labels);
+  const exportedRecipeLabels = new Map<RecipeLabelId, RecipeLabel>();
+  const recipeLabelIds = (recipe: Recipe): RecipeLabelId[] => {
+    const kept: RecipeLabelId[] = [];
     for (const labelId of recipe.labels ?? []) {
-      let label = exportedLabels.get(labelId);
+      let label = exportedRecipeLabels.get(labelId);
       if (label === undefined) {
-        const found = labelsById.get(labelId);
+        const found = recipeLabelsById.get(labelId);
         if (found !== undefined) {
-          label = validOrSkip(
-            LabelSchema,
-            { ...found, kinds: [...found.kinds] },
-            `label "${found.name}"`,
-          );
-          if (label !== undefined) exportedLabels.set(labelId, label);
+          label = validOrSkip(RecipeLabelSchema, found, `recipe label "${found.name}"`);
+          if (label !== undefined) exportedRecipeLabels.set(labelId, label);
         }
       }
       if (label === undefined) {
         missing.add({
-          kind: "label",
+          kind: "recipe_label",
           id: labelId,
           referenced_by: { kind: "recipe", id: recipe.id },
         });
@@ -415,7 +416,7 @@ export function buildRecipeExport(
   return {
     ...header(info),
     ...kitchenware,
-    labels: [...exportedLabels.values()].sort(byNameThenId),
+    recipe_labels: [...exportedRecipeLabels.values()].sort(byNameThenId),
     recipe_folders: recipeFolders.sort(byNameThenId),
     recipes: exportedRecipes.sort(
       (a, b) => a.title.localeCompare(b.title) || a.id.localeCompare(b.id),

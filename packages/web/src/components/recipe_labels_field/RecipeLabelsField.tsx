@@ -1,4 +1,4 @@
-import { keyValueLabelName, parseKeyValueLabelName } from "@recipe-book/shared";
+import { parseKeyValueLabelName, recipeLabelName } from "@recipe-book/shared";
 import { useMemo } from "react";
 import type { ReadonlyDeep } from "type-fest";
 import { InfoTip } from "../info_tip/InfoTip.tsx";
@@ -8,7 +8,7 @@ import "./RecipeLabelsField.css";
 export type RecipeLabelsFieldProps = ReadonlyDeep<{
   /** The names of the labels on the recipe, each `key:value`. */
   value: string[];
-  /** The name of every label the book already has that can go on a recipe. */
+  /** The name of every recipe label the book already has. */
   allLabelNames: string[];
   onChange: (names: string[]) => void;
 }>;
@@ -23,7 +23,7 @@ function canonicalNames(names: readonly string[]): string[] {
   const canonical = new Set<string>();
   for (const name of names) {
     const parsed = parseKeyValueLabelName(name);
-    if (parsed !== undefined) canonical.add(keyValueLabelName(parsed.key, parsed.value));
+    if (parsed !== undefined) canonical.add(recipeLabelName(parsed.key, parsed.value));
   }
   return [...canonical].sort();
 }

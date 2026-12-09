@@ -6,21 +6,25 @@ import type { ReadonlyDeep } from "type-fest";
 
 // Label fixtures
 const FAT_LABEL: ReadonlyDeep<KitchenwareLabel> = {
+  label_type: "kitchenware",
   id: fixedId(KitchenwareLabelId, "fat"),
   name: "fat",
   kinds: new Set<KitchenwareKind>(["ingredient"]),
 };
 const SOLID_LABEL: ReadonlyDeep<KitchenwareLabel> = {
+  label_type: "kitchenware",
   id: fixedId(KitchenwareLabelId, "solid"),
   name: "solid",
   kinds: new Set<KitchenwareKind>(["ingredient"]),
 };
 const LIQUID_LABEL: ReadonlyDeep<KitchenwareLabel> = {
+  label_type: "kitchenware",
   id: fixedId(KitchenwareLabelId, "liquid"),
   name: "liquid",
   kinds: new Set<KitchenwareKind>(["ingredient"]),
 };
 const BAKING_LABEL: ReadonlyDeep<KitchenwareLabel> = {
+  label_type: "kitchenware",
   id: fixedId(KitchenwareLabelId, "baking"),
   name: "baking",
   kinds: new Set<KitchenwareKind>(["ingredient"]),

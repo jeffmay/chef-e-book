@@ -6,14 +6,14 @@ export type KeyValueLabel = { key: string; value: string };
 const SEPARATOR = ":";
 
 /**
- * The name of a `key:value` label, e.g. `keyValueLabelName("Cuisine", " Chinese ")` is
+ * The name of a `key:value` label, e.g. `recipeLabelName("Cuisine", " Chinese ")` is
  * `"cuisine:chinese"`.
  *
  * Both halves are trimmed, normalized and lowercased the way every label name is matched
  * (`labelNameKey`), so the name a parser writes and the name a person types agree. The key may not
  * contain the separator; a value may (`note:a:b` is key `note`, value `a:b`).
  */
-export function keyValueLabelName(key: string, value: string): string {
+export function recipeLabelName(key: string, value: string): string {
   const k = labelNameKey(key);
   const v = labelNameKey(value);
   if (k === "" || v === "") throw new Error("A key:value label needs both a key and a value.");

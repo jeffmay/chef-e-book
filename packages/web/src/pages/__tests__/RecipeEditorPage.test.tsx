@@ -1,11 +1,12 @@
 import type { Ingredient, Measurement, Recipe, RecipeFolder, Section } from "@recipe-book/shared";
 import {
-  addLabel,
   assertNotValidationError,
   ContainerId,
   createRecipe,
+  findOrCreateRecipeLabelByName,
   getLabels,
-  getLabelsYmap,
+  getRecipeLabels,
+  getRecipeLabelsYmap,
   getRecipeYmap,
   createRecipeFolder,
   DEFAULT_VERSION_DESCRIPTION,
@@ -1130,10 +1131,8 @@ describe("RecipeEditor — saving with rows still being edited", () => {
 });
 
 describe("RecipeEditor — labels", () => {
-  const recipeKinds = new Set(["recipe" as const]);
-
   function setupWithLabels(labelNames: string[]) {
-    const ids = labelNames.map((name) => addLabel(bookDoc, name, recipeKinds));
+    const ids = labelNames.map((name) => findOrCreateRecipeLabelByName(bookDoc, name)!);
     const recipe = createRecipe(bookDoc, {
       title: "Congee",
       labels: ids,
@@ -1179,8 +1178,9 @@ describe("RecipeEditor — labels", () => {
     await userEvent.click(await screen.findByText(/^Create "/));
     await userEvent.click(screen.getByRole("button", { name: "Save recipe" }));
 
-    const created = getLabels(bookDoc).find((l) => l.name === "country:brazil");
-    expect(created?.kinds).toEqual(recipeKinds);
+    const created = getRecipeLabels(bookDoc).find((l) => l.name === "country:brazil");
+    expect(created).toMatchObject({ label_type: "recipe", key: "country", value: "brazil" });
+    expect(getLabels(bookDoc).map((l) => l.name)).not.toContain("country:brazil");
     expect(storedLabels(recipe.id)).toEqual([ids[0], created?.id]);
   });
 
@@ -1195,14 +1195,14 @@ describe("RecipeEditor — labels", () => {
   it("takes back the recipe and the label it created with one Undo", async () => {
     const { recipe, ids } = setupWithLabels(["category:dinner"]);
     await flushAsyncEffects();
-    const undo = new Y.UndoManager([getRecipeYmap(bookDoc), getLabelsYmap(bookDoc)]);
+    const undo = new Y.UndoManager([getRecipeYmap(bookDoc), getRecipeLabelsYmap(bookDoc)]);
     await userEvent.type(screen.getByRole("combobox", { name: "Recipe labels" }), "cuisine:thai");
     await userEvent.click(await screen.findByText(/^Create "/));
     await userEvent.click(screen.getByRole("button", { name: "Save recipe" }));
-    expect(getLabels(bookDoc).map((l) => l.name)).toContain("cuisine:thai");
+    expect(getRecipeLabels(bookDoc).map((l) => l.name)).toContain("cuisine:thai");
 
     act(() => undo.undo());
-    expect(getLabels(bookDoc).map((l) => l.name)).not.toContain("cuisine:thai");
+    expect(getRecipeLabels(bookDoc).map((l) => l.name)).not.toContain("cuisine:thai");
     expect(storedLabels(recipe.id)).toEqual(ids);
   });
 });

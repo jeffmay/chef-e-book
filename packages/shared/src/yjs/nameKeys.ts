@@ -4,6 +4,7 @@ import { getNameKeyVersion, setNameKeyVersion } from "./bookMetaStore.ts";
 import { rekeyContainers } from "./containerStore.ts";
 import { rekeyIngredients } from "./ingredientStore.ts";
 import { rekeyLabels } from "./labelStore.ts";
+import { rekeyRecipeLabels } from "./recipeLabelStore.ts";
 import { SETUP_ORIGIN } from "./origins.ts";
 
 /** What `rekeyBookNames` found and did. */
@@ -16,7 +17,7 @@ export type RekeyOutcome =
   | "newer";
 
 /**
- * Brings the stored `name_key` of every ingredient, container, and label up to the current rules.
+ * Brings the stored `name_key` of every ingredient, container, label, and recipe label up to the current rules.
  *
  * Books from before name keys existed have none, and a future change to the rules (a bump of
  * `NAME_KEY_VERSION`) leaves every book with stale ones. Each book records the version its keys
@@ -40,6 +41,7 @@ export function rekeyBookNames(doc: Y.Doc): RekeyOutcome {
     rekeyIngredients(doc);
     rekeyContainers(doc);
     rekeyLabels(doc);
+    rekeyRecipeLabels(doc);
     setNameKeyVersion(doc, NAME_KEY_VERSION);
   }, SETUP_ORIGIN);
   return "rekeyed";

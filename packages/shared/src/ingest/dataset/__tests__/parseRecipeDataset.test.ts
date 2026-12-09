@@ -8,6 +8,7 @@ import { importBundle } from "../../../import/applyImport.ts";
 import { makeOptions } from "../../../import/__tests__/importFixtures.ts";
 import { getIngredients } from "../../../yjs/ingredientStore.ts";
 import { getLabels } from "../../../yjs/labelStore.ts";
+import { getRecipeLabels } from "../../../yjs/recipeLabelStore.ts";
 import { getRecipes } from "../../../yjs/recipeStore.ts";
 import { parseRecipeDataset } from "../parseRecipeDataset.ts";
 
@@ -103,7 +104,7 @@ describe("parseRecipeDataset (inline CSV)", () => {
   });
 
   it("makes key:value labels, several per key, and shares them", () => {
-    expect(out.labels.map((l) => l.name)).toEqual([
+    expect(out.recipe_labels.map((l) => l.name)).toEqual([
       "category:condiment",
       "category:side dish",
       "country:japan",
@@ -205,9 +206,8 @@ describe("parseRecipeDataset (import round trip)", () => {
     expect(plan.warnings).toEqual([]);
     expect(getRecipes(doc)).toHaveLength(2);
     expect(getIngredients(doc)).toHaveLength(out.ingredients.length);
-    const labels = getLabels(doc);
-    expect(labels).toHaveLength(out.labels.length);
-    expect(labels.every((l) => l.kinds.has("recipe"))).toBe(true);
+    expect(getLabels(doc)).toEqual([]);
+    expect(getRecipeLabels(doc)).toHaveLength(out.recipe_labels.length);
     expect(getRecipes(doc).every((r) => (r.labels ?? []).length > 0)).toBe(true);
 
     const again = importBundle(doc, parsed.value, makeOptions());
