@@ -252,6 +252,7 @@ export function IngredientsTable({
     return () => timers.forEach((t) => clearTimeout(t));
   }, []);
 
+  // Labels made for recipes (`cuisine:chinese`) are not offered on ingredients.
   const allLabelNames = useMemo(() => labels.map((l) => l.name).sort(), [labels]);
 
   const filteredIngredients = useMemo(() => {

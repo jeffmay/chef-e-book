@@ -36,7 +36,7 @@ function validateLabel(id: string, raw: unknown): KitchenwareLabel | ValidationE
   if (isInvalid(result)) return result;
   const labelId = validate(KitchenwareLabelId, id);
   if (isInvalid(labelId)) return labelId;
-  return { id: labelId, name: result.name, kinds: result.kinds };
+  return { label_type: "kitchenware", id: labelId, name: result.name, kinds: result.kinds };
 }
 
 /** Every write goes through here, so the stored `name_key` is always derived from the name. */
@@ -64,7 +64,7 @@ export function addLabel(
   kinds: ReadonlySet<KitchenwareKind>,
 ): KitchenwareLabelId {
   const id = randomId(KitchenwareLabelId);
-  getLabelsYmap(doc).set(id, toStored({ id, name, kinds }));
+  getLabelsYmap(doc).set(id, toStored({ label_type: "kitchenware", id, name, kinds }));
   return id;
 }
 

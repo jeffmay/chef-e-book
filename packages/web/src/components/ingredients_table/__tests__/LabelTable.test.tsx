@@ -13,18 +13,21 @@ import { LabelTable } from "../LabelTable.tsx";
 const KIND_INGREDIENT: Set<KitchenwareKind> = new Set(["ingredient"]);
 
 const FAT = {
+  label_type: "kitchenware",
   id: fixedId(KitchenwareLabelId, "fat"),
   name: "fat",
   kinds: KIND_INGREDIENT,
 } as const satisfies KitchenwareLabel;
 
 const SOLID = {
+  label_type: "kitchenware",
   id: fixedId(KitchenwareLabelId, "solid"),
   name: "solid",
   kinds: KIND_INGREDIENT,
 } as const satisfies KitchenwareLabel;
 
 const BAKING = {
+  label_type: "kitchenware",
   id: fixedId(KitchenwareLabelId, "baking"),
   name: "baking",
   kinds: KIND_INGREDIENT,

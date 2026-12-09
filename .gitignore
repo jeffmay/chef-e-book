@@ -5,6 +5,9 @@ node_modules/
 /.pnp
 .pnp.js
 
+# raw datasets are kept in private cloud storage
+/datasets/
+
 # saved documents
 /data
 /*/data

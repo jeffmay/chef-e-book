@@ -3,6 +3,11 @@ import {
   assertNotValidationError,
   ContainerId,
   createRecipe,
+  findOrCreateRecipeLabelByName,
+  getLabels,
+  getRecipeLabels,
+  getRecipeLabelsYmap,
+  getRecipeYmap,
   createRecipeFolder,
   DEFAULT_VERSION_DESCRIPTION,
   getRecipe,
@@ -15,7 +20,7 @@ import {
   saveRecipe,
   SectionItemId,
 } from "@recipe-book/shared";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { TreeNode } from "primereact/treenode";
 import { createElement, type ReactNode } from "react";
@@ -1122,5 +1127,82 @@ describe("RecipeEditor — saving with rows still being edited", () => {
       { kind: "container", descriptor: "dry ingredients" },
       { kind: "instruction", instruction: "Whisk" },
     ]);
+  });
+});
+
+describe("RecipeEditor — labels", () => {
+  function setupWithLabels(labelNames: string[]) {
+    const ids = labelNames.map((name) => findOrCreateRecipeLabelByName(bookDoc, name)!);
+    const recipe = createRecipe(bookDoc, {
+      title: "Congee",
+      labels: ids,
+      description: DEFAULT_VERSION_DESCRIPTION,
+    });
+    const onSave = vi.fn();
+    render(<RecipeEditor recipe={recipe} onSave={onSave} onCancel={vi.fn()} />, {
+      wrapper: makeWrapper(bookDoc),
+    });
+    return { recipe, ids, onSave };
+  }
+
+  const chipTexts = () =>
+    Array.from(document.querySelectorAll(".label-editor__multi-value__label")).map(
+      (el) => el.textContent,
+    );
+  const storedLabels = (recipeId: Recipe["id"]) => {
+    const recipe = getRecipe(bookDoc, recipeId);
+    assertNotValidationError(recipe);
+    return recipe.labels;
+  };
+
+  it("shows the labels the recipe has, several to a key", async () => {
+    setupWithLabels(["category:dinner", "category:lunch", "cuisine:chinese"]);
+    await flushAsyncEffects();
+    expect(chipTexts()).toEqual(["category:dinner", "category:lunch", "cuisine:chinese"]);
+  });
+
+  it("keeps a recipe's labels when it is saved without touching them", async () => {
+    const { recipe, ids } = setupWithLabels(["category:dinner"]);
+    await flushAsyncEffects();
+    await userEvent.click(screen.getByRole("button", { name: "Save recipe" }));
+    expect(storedLabels(recipe.id)).toEqual(ids);
+  });
+
+  it("saves a new key:value label as a recipe label, reusing none that exists", async () => {
+    const { recipe, ids } = setupWithLabels(["category:dinner"]);
+    await flushAsyncEffects();
+    await userEvent.type(
+      screen.getByRole("combobox", { name: "Recipe labels" }),
+      "Country: Brazil",
+    );
+    await userEvent.click(await screen.findByText(/^Create "/));
+    await userEvent.click(screen.getByRole("button", { name: "Save recipe" }));
+
+    const created = getRecipeLabels(bookDoc).find((l) => l.name === "country:brazil");
+    expect(created).toMatchObject({ label_type: "recipe", key: "country", value: "brazil" });
+    expect(getLabels(bookDoc).map((l) => l.name)).not.toContain("country:brazil");
+    expect(storedLabels(recipe.id)).toEqual([ids[0], created?.id]);
+  });
+
+  it("clears the labels when they are all removed", async () => {
+    const { recipe } = setupWithLabels(["category:dinner"]);
+    await flushAsyncEffects();
+    await userEvent.click(screen.getByRole("button", { name: /Remove/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Save recipe" }));
+    expect(storedLabels(recipe.id)).toBeUndefined();
+  });
+
+  it("takes back the recipe and the label it created with one Undo", async () => {
+    const { recipe, ids } = setupWithLabels(["category:dinner"]);
+    await flushAsyncEffects();
+    const undo = new Y.UndoManager([getRecipeYmap(bookDoc), getRecipeLabelsYmap(bookDoc)]);
+    await userEvent.type(screen.getByRole("combobox", { name: "Recipe labels" }), "cuisine:thai");
+    await userEvent.click(await screen.findByText(/^Create "/));
+    await userEvent.click(screen.getByRole("button", { name: "Save recipe" }));
+    expect(getRecipeLabels(bookDoc).map((l) => l.name)).toContain("cuisine:thai");
+
+    act(() => undo.undo());
+    expect(getRecipeLabels(bookDoc).map((l) => l.name)).not.toContain("cuisine:thai");
+    expect(storedLabels(recipe.id)).toEqual(ids);
   });
 });

@@ -6,6 +6,7 @@ import type { ReadonlyDeep } from "type-fest";
 import { addContainer } from "../yjs/containerStore.ts";
 import { addIngredient } from "../yjs/ingredientStore.ts";
 import { putLabel, setLabelKinds } from "../yjs/labelStore.ts";
+import { putRecipeLabel } from "../yjs/recipeLabelStore.ts";
 import { putRecipeFolder } from "../yjs/recipeFolderStore.ts";
 import { addRecipe, appendRecipeVersion } from "../yjs/recipeStore.ts";
 import { runAsUndoStep } from "../yjs/undo.ts";
@@ -33,6 +34,7 @@ export function applyImportPlan(doc: Y.Doc, plan: ImportPlan, undoManager?: Y.Un
   const write = () => {
     for (const label of plan.labels_to_create) putLabel(doc, label);
     for (const update of plan.label_kind_updates) setLabelKinds(doc, update.id, update.kinds);
+    for (const label of plan.recipe_labels_to_create) putRecipeLabel(doc, label);
     for (const ingredient of plan.ingredients_to_create) addIngredient(doc, ingredient);
     // Overwrites replace the whole entry under its own id; its name key follows its name.
     for (const ingredient of plan.ingredients_to_update) addIngredient(doc, ingredient);
@@ -101,6 +103,7 @@ export function restrictBundleToIngredients(
     labels: bundle.labels
       .filter((l) => used.has(l.id))
       .map((l) => ({ ...l, kinds: new Set(l.kinds) })),
+    recipe_labels: [],
     recipe_folders: [],
     recipes: [],
     missing_references: bundle.missing_references.map((m) => ({
@@ -168,6 +171,7 @@ export function summarizeImportPlan(
   add(n("container", "update"), (a) => `${count(a, "container")} overwritten`);
   add(n("folder", "create"), (a) => `${count(a, "folder")} created`);
   add(n("label", "create"), (a) => `${count(a, "label")} added`);
+  add(n("recipe_label", "create"), (a) => `${count(a, "recipe label")} added`);
   add(n("ingredient", "reuse") + n("container", "reuse"), (a) => `${a} reused`);
 
   const prefix = tense === "preview" ? "This will import: " : "Imported: ";

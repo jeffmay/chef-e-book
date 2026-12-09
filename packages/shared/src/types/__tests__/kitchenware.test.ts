@@ -66,6 +66,10 @@ describe("ItemKind schema", () => {
     expect(is(KitchenwareKind, "equipment")).toBe(true);
   });
 
+  it("no longer includes recipes: recipe labels are their own type", () => {
+    expect(is(KitchenwareKind, "recipe")).toBe(false);
+  });
+
   it("rejects invalid kinds", () => {
     expect(is(KitchenwareKind, "widget")).toBe(false);
     expect(is(KitchenwareKind, "")).toBe(false);

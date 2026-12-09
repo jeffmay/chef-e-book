@@ -16,6 +16,7 @@ import {
 } from "../types/kitchenware.ts";
 import { type Recipe, RecipeId, type RecipeVersion, RecipeVersionId } from "../types/recipe.ts";
 import type { Measurement } from "../types/measurement.ts";
+import { type RecipeLabel, RecipeLabelId } from "../types/recipeLabel.ts";
 import { type RecipeFolder, RecipeFolderId } from "../types/recipeFolder.ts";
 import { remapVersionReferences } from "../types/sections.ts";
 
@@ -45,7 +46,13 @@ export type ImportOptions = ReadonlyDeep<{
   now: number;
 }>;
 
-export type ImportEntity = "ingredient" | "container" | "label" | "folder" | "recipe";
+export type ImportEntity =
+  | "ingredient"
+  | "container"
+  | "label"
+  | "recipe_label"
+  | "folder"
+  | "recipe";
 
 export type ImportAction =
   /** A new entry will be written. */
@@ -77,6 +84,8 @@ export type ImportPlan = {
   labels_to_create: KitchenwareLabel[];
   /** Existing labels that gain kinds from the file. */
   label_kind_updates: Array<{ id: KitchenwareLabelId; kinds: Set<KitchenwareKind> }>;
+  /** New `key:value` recipe labels. An existing one is reused untouched: it has nothing to gain. */
+  recipe_labels_to_create: RecipeLabel[];
   ingredients_to_create: Ingredient[];
   /** Ingredients the book already has, whole, as they will be after being overwritten. */
   ingredients_to_update: Ingredient[];
@@ -97,6 +106,7 @@ export function isEmptyImportPlan(plan: ReadonlyDeep<ImportPlan>): boolean {
   return (
     plan.labels_to_create.length === 0 &&
     plan.label_kind_updates.length === 0 &&
+    plan.recipe_labels_to_create.length === 0 &&
     plan.ingredients_to_create.length === 0 &&
     plan.ingredients_to_update.length === 0 &&
     plan.containers_to_create.length === 0 &&
@@ -113,6 +123,23 @@ export function isEmptyImportPlan(plan: ReadonlyDeep<ImportPlan>): boolean {
 
 const byNameThenId = <T extends { readonly id: string; readonly name: string }>(a: T, b: T) =>
   a.name.localeCompare(b.name) || a.id.localeCompare(b.id);
+
+/**
+ * A recipe's `labels` field, each id mapped onto the book's label by `resolve`. A label the file
+ * carries but the book cannot resolve is dropped (it was already in the file's `labels`, so this
+ * only happens for a damaged file); no field is written when none are left.
+ */
+function recipeLabelsField(
+  labels: ReadonlyDeep<RecipeLabelId[]> | undefined,
+  resolve: (id: RecipeLabelId) => RecipeLabelId | undefined,
+): { labels?: RecipeLabelId[] } {
+  const resolved = new Set<RecipeLabelId>();
+  for (const id of labels ?? []) {
+    const mapped = resolve(id);
+    if (mapped !== undefined) resolved.add(mapped);
+  }
+  return resolved.size > 0 ? { labels: [...resolved] } : {};
+}
 
 export function copyMeasurement(m: ReadonlyDeep<Measurement>): Measurement {
   return {
@@ -244,6 +271,7 @@ export function planImport(
   const plan: ImportPlan = {
     labels_to_create: [],
     label_kind_updates: [],
+    recipe_labels_to_create: [],
     ingredients_to_create: [],
     ingredients_to_update: [],
     containers_to_create: [],
@@ -299,7 +327,12 @@ export function planImport(
       continue;
     }
     const id = labelIds.claim(incoming.id);
-    createdLabels.set(id, { id, name: incoming.name, kinds: new Set(incoming.kinds) });
+    createdLabels.set(id, {
+      label_type: "kitchenware",
+      id,
+      name: incoming.name,
+      kinds: new Set(incoming.kinds),
+    });
     createdLabelByKey.set(key, id);
     labelMap.set(incoming.id, id);
     plan.rows.push({
@@ -314,6 +347,58 @@ export function planImport(
   plan.label_kind_updates = [...kindUpdates].map(([id, kinds]) => ({ id, kinds }));
   const resolveLabel = (id: KitchenwareLabelId): KitchenwareLabelId | undefined =>
     labelMap.get(id) ?? (labelsById.has(id) ? id : undefined);
+
+  // ----- recipe labels ----------------------------------------------------------------------
+  // Matched by id, else by the name key of `key:value`; a match is reused untouched.
+  const recipeLabelsInBook = new Map(target.recipe_labels.map((l) => [l.id, l]));
+  const recipeLabelIndex = buildNameIndex(
+    target.recipe_labels.map((l) => ({ id: l.id, key: labelNameKey(l.name) })),
+  );
+  const recipeLabelIds = new IdAllocator<RecipeLabelId>(
+    () => randomId(RecipeLabelId),
+    recipeLabelsInBook.keys(),
+  );
+  const recipeLabelMap = new Map<string, RecipeLabelId>();
+  const createdRecipeLabels = new Map<RecipeLabelId, RecipeLabel>();
+  const createdRecipeLabelByKey = new Map<string, RecipeLabelId>();
+  for (const incoming of [...bundle.recipe_labels].sort(byNameThenId)) {
+    const key = labelNameKey(incoming.name);
+    const matched =
+      recipeLabelsInBook.get(incoming.id)?.id ??
+      findNameClash(recipeLabelIndex, key) ??
+      createdRecipeLabelByKey.get(key);
+    if (matched !== undefined) {
+      recipeLabelMap.set(incoming.id, matched);
+      plan.rows.push({
+        entity: "recipe_label",
+        action: "reuse",
+        name: incoming.name,
+        reason: "The book already has this recipe label.",
+        incoming_id: incoming.id,
+      });
+      continue;
+    }
+    const id = recipeLabelIds.claim(incoming.id);
+    createdRecipeLabels.set(id, {
+      label_type: "recipe",
+      id,
+      name: incoming.name,
+      key: incoming.key,
+      value: incoming.value,
+    });
+    createdRecipeLabelByKey.set(key, id);
+    recipeLabelMap.set(incoming.id, id);
+    plan.rows.push({
+      entity: "recipe_label",
+      action: "create",
+      name: incoming.name,
+      reason: "New recipe label.",
+      incoming_id: incoming.id,
+    });
+  }
+  plan.recipe_labels_to_create = [...createdRecipeLabels.values()];
+  const resolveRecipeLabel = (id: RecipeLabelId): RecipeLabelId | undefined =>
+    recipeLabelMap.get(id) ?? (recipeLabelsInBook.has(id) ? id : undefined);
 
   // ----- ingredients and containers ---------------------------------------------------------
   function planKitchenware<
@@ -816,6 +901,7 @@ export function planImport(
       ...(incoming.subtitle !== undefined && { subtitle: incoming.subtitle }),
       ...(incoming.source_url !== undefined && { source_url: incoming.source_url }),
       ...(destination !== undefined && { parent_folder_id: destination }),
+      ...recipeLabelsField(incoming.labels, resolveRecipeLabel),
       versions: incoming.versions.map((version) => ({
         ...remapped(incoming, version),
         id: keepBoth ? versionIds.fresh() : versionIds.claim(version.id),

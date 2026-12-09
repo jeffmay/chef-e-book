@@ -4,6 +4,7 @@ import { getBookSettingsYmap } from "./bookSettingsStore.ts";
 import { getContainerYmap } from "./containerStore.ts";
 import { getIngredientYmap } from "./ingredientStore.ts";
 import { getLabelsYmap } from "./labelStore.ts";
+import { getRecipeLabelsYmap } from "./recipeLabelStore.ts";
 import { getRecipeFolderYmap } from "./recipeFolderStore.ts";
 import { getRecipeYmap } from "./recipeStore.ts";
 
@@ -23,6 +24,7 @@ export function getBookUndoScope(doc: Y.Doc): Y.Map<unknown>[] {
     getIngredientYmap(doc),
     getContainerYmap(doc),
     getLabelsYmap(doc),
+    getRecipeLabelsYmap(doc),
     getRecipeYmap(doc),
     getRecipeFolderYmap(doc),
     getBookSettingsYmap(doc),

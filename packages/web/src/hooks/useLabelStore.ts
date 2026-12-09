@@ -6,7 +6,8 @@ import {
   getLabels,
   getLabelsYmap,
   putLabel,
-  type KitchenwareKind,
+  is,
+  KitchenwareKind,
   type KitchenwareLabel,
   KitchenwareLabelId,
   type NameClash,
@@ -49,7 +50,7 @@ export function useLabelStore(): LabelStore {
   useEffect(() => {
     const map = getLabelsYmap(doc);
     const handler = (event: Y.YMapEvent<unknown>) => {
-      // Cascade deletions to all ingredient label sets
+      // Cascade deletions to all ingredient label lists
       event.changes.keys.forEach((change, key) => {
         if (change.action === "delete") {
           removeLabelFromAllIngredients(doc, loadId(KitchenwareLabelId, key));
@@ -80,12 +81,14 @@ export function useLabelStore(): LabelStore {
       renameLabelInDoc(doc, id, name);
     },
     deleteLabels(ids) {
-      // Deleting a label also takes it off every ingredient. Doing both in one transaction makes
-      // them one undo step; the observer above still does the same clean-up for deletions that
-      // arrive from elsewhere, and finds nothing left to do here.
+      // Deleting a label also takes it off every ingredient. Doing all of it in one
+      // transaction makes them one undo step; the observer above still does the same clean-up for
+      // deletions that arrive from elsewhere, and finds nothing left to do here.
       doc.transact(() => {
         deleteLabelsInDoc(doc, ids);
-        for (const id of ids) removeLabelFromAllIngredients(doc, id);
+        for (const id of ids) {
+          removeLabelFromAllIngredients(doc, id);
+        }
       });
     },
     mergeLabels(idsToMerge, newName) {
@@ -104,9 +107,7 @@ export function useLabelStore(): LabelStore {
           const kinds = obj["kinds"];
           if (Array.isArray(kinds)) {
             for (const k of kinds) {
-              if (k === "ingredient" || k === "container" || k === "equipment") {
-                mergedKinds.add(k);
-              }
+              if (is(KitchenwareKind, k)) mergedKinds.add(k);
             }
           }
         }
@@ -114,7 +115,7 @@ export function useLabelStore(): LabelStore {
 
       doc.transact(() => {
         // Create new merged label
-        putLabel(doc, { id: newId, name: newName, kinds: mergedKinds });
+        putLabel(doc, { label_type: "kitchenware", id: newId, name: newName, kinds: mergedKinds });
         // Update all ingredient references before deleting old labels
         replaceLabelInAllIngredients(doc, idsToMerge, newId);
         // Delete old labels (cascade delete observer is a no-op since refs are already updated)

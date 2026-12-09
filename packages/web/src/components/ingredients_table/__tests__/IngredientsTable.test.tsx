@@ -91,11 +91,13 @@ const CHEESE = {
 } as const satisfies Ingredient;
 
 const FAT_LABEL = {
+  label_type: "kitchenware",
   id: fixedId(KitchenwareLabelId, "fat"),
   name: "fat",
   kinds: new Set<KitchenwareKind>(["ingredient"]),
 } as const satisfies KitchenwareLabel;
 const SOLID_LABEL = {
+  label_type: "kitchenware",
   id: fixedId(KitchenwareLabelId, "sol"),
   name: "solid",
   kinds: new Set<KitchenwareKind>(["ingredient"]),

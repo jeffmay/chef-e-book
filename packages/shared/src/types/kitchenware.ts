@@ -2,6 +2,7 @@ import { type } from "arktype";
 import { Companion, extend } from "./companion.ts";
 import { EnumCompanion } from "./enums.ts";
 import { IdCompanion } from "./ids.ts";
+import { LabelBase } from "./label.ts";
 import { Measurement } from "./measurement.ts";
 import { setOf } from "./sets.ts";
 
@@ -16,6 +17,7 @@ export const KitchenwareId = extend(IdCompanion("KitchenwareId", KitchenwareIdLe
   };
 });
 
+/** What a kitchenware label can be attached to; a label records which kinds it has been used on. */
 export const KitchenwareKind = EnumCompanion("KitchenwareKind", [
   "ingredient",
   "container",
@@ -29,8 +31,13 @@ export type KitchenwareLabelId = typeof KitchenwareLabelId.type.infer;
 export const KitchenwareLabel = Companion(
   "KitchenwareLabel",
   type({
+    "...": LabelBase.type,
+    /**
+     * Tells this apart from a `RecipeLabel`. Defaults when absent, so labels stored or exported
+     * before the type existed still read.
+     */
+    label_type: "'kitchenware' = 'kitchenware'",
     id: KitchenwareLabelId.type,
-    name: "string",
     kinds: setOf(KitchenwareKind.type),
   }),
 );

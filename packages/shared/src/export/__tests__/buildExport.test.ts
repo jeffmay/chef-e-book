@@ -85,6 +85,7 @@ function source(overrides: Partial<ExportSource> = {}): ExportSource {
     ingredients: [CHEESE, SHREDDED, CHEDDAR, FLOUR, EGG, SUGAR, UNUSED],
     containers: [BOWL, UNUSED_POT],
     labels: [label(DAIRY_ID, "dairy"), label(BAKING_ID, "baking")],
+    recipe_labels: [],
     recipe_folders: [
       { ...DESSERTS, manual_order: [CAKES.id, PIE_ID, fixedId(RecipeId, "elsewhere")] },
       CAKES,

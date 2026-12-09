@@ -6,6 +6,8 @@ import {
   serializeRecipeBookExport,
   type RecipeBookExport,
 } from "../recipeBookExport.ts";
+import { fixedId } from "../../types/ids.ts";
+import { makeRecipeLabel, RecipeLabelId } from "../../types/recipeLabel.ts";
 import { BAKING_ID, ingredient, label } from "./fixtures.ts";
 
 const VALID: RecipeBookExport = {
@@ -15,6 +17,7 @@ const VALID: RecipeBookExport = {
   ingredients: [ingredient("flour", "Flour", { labels: new Set([BAKING_ID]) })],
   containers: [],
   labels: [label(BAKING_ID, "baking")],
+  recipe_labels: [],
   recipe_folders: [],
   recipes: [],
   missing_references: [],
@@ -39,6 +42,28 @@ describe("parseRecipeBookExport", () => {
     const result = parseRecipeBookExport(serializeRecipeBookExport(VALID));
     expect(result).toEqual({ ok: true, value: VALID });
     if (result.ok) expect(result.value.ingredients[0]?.labels).toBeInstanceOf(Set);
+  });
+
+  it("reads a file with no recipe_labels and labels without a label_type", () => {
+    const old = JSON.parse(serializeRecipeBookExport(VALID));
+    delete old.recipe_labels;
+    delete old.labels[0].label_type;
+    const result = parseRecipeBookExport(text(old));
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.recipe_labels).toEqual([]);
+    expect(result.value.labels[0]?.label_type).toBe("kitchenware");
+  });
+
+  it("round-trips recipe labels", () => {
+    const withLabel: RecipeBookExport = {
+      ...VALID,
+      recipe_labels: [makeRecipeLabel(fixedId(RecipeLabelId, "cn"), "cuisine", "chinese")],
+    };
+    expect(parseRecipeBookExport(serializeRecipeBookExport(withLabel))).toEqual({
+      ok: true,
+      value: withLabel,
+    });
   });
 
   it("says when the file is not JSON", () => {
