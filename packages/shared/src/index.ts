@@ -25,6 +25,7 @@ export * from "./yjs/labelStore.ts";
 export * from "./yjs/recipeLabelStore.ts";
 export * from "./yjs/recipeStore.ts";
 export * from "./yjs/recipeFolderStore.ts";
+export * from "./yjs/recipeFolderDeletion.ts";
 export * from "./yjs/sessionStore.ts";
 export * from "./yjs/bookSettingsStore.ts";
 export * from "./yjs/bookMetaStore.ts";

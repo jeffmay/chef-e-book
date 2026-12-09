@@ -5,6 +5,7 @@ import type { Measurement } from "./measurement.ts";
 import {
   type IngredientItem,
   type Instruction,
+  type Recipe,
   type RecipeIngredient,
   RecipeIngredientId,
   type RecipeVersion,
@@ -263,4 +264,35 @@ export function remapVersionReferences(
     }),
     created_at: version.created_at,
   };
+}
+
+/**
+ * Every ingredient a version refers to: its top-level list, the ingredient rows in its sections
+ * (also inside containers and sub-sections), and the ingredients its instructions act on.
+ */
+export function versionIngredientIds(version: ReadonlyDeep<RecipeVersion>): Set<IngredientId> {
+  const ids = new Set<IngredientId>();
+  for (const row of version.ingredients) ids.add(row.ingredient_id);
+  for (const item of collectIngredientItems(version.sections)) ids.add(item.ingredient_id);
+  for (const instruction of collectInstructions(version.sections)) {
+    for (const id of instruction.ingredient_ids ?? []) ids.add(id);
+  }
+  return ids;
+}
+
+/**
+ * The recipes that have any version (not only the latest) referring to one of `ingredientIds`,
+ * in the order given. Used to say what deleting those ingredients would leave pointing at nothing.
+ */
+export function findRecipesUsingIngredients<R extends ReadonlyDeep<Recipe>>(
+  recipes: readonly R[],
+  ingredientIds: readonly IngredientId[],
+): R[] {
+  const wanted = new Set<IngredientId>(ingredientIds);
+  if (wanted.size === 0) return [];
+  return recipes.filter((recipe) =>
+    recipe.versions.some((version) =>
+      [...versionIngredientIds(version)].some((id) => wanted.has(id)),
+    ),
+  );
 }

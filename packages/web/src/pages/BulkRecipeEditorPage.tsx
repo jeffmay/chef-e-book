@@ -4,17 +4,28 @@ import type {
   RecipeFolderId,
   RecipeId,
   RecipeVersion,
+  RecipeVersionId,
+  RecipeVersionRef,
 } from "@recipe-book/shared";
 import { useId, Fragment, type FormEvent, useLayoutEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { AcceptOrCancelEditor } from "../components/accept_or_cancel_editor/AcceptOrCancelEditor.tsx";
 import { ButtonMenu } from "../components/button_menu/ButtonMenu.tsx";
+import {
+  DEFAULT_FOLDER_DELETE_CHOICE,
+  FolderDeleteChoices,
+  folderContentsOf,
+  type FolderDeleteChoice,
+} from "../components/folder_delete_choices/FolderDeleteChoices.tsx";
 import { ExportNotice } from "../components/export_notice/ExportNotice.tsx";
 import { ImportModal } from "../components/import_modal/ImportModal.tsx";
 import { Modal } from "../components/modal/Modal.tsx";
+import { RecipeLabelTable } from "../components/recipe_label_table/RecipeLabelTable.tsx";
 import { useBookExport } from "../hooks/useBookExport.ts";
 import { useLocalViewState } from "../hooks/useLocalViewState.ts";
 import { useMobileView } from "../hooks/useMobileView.ts";
+import { useBookDoc } from "../contexts/docContext.ts";
+import { useRecipeLabelStore } from "../hooks/useRecipeLabelStore.ts";
 import { useRecipeFolderStore } from "../hooks/useRecipeFolderStore.ts";
 import { latestVersion, useRecipeStore } from "../hooks/useRecipeStore.ts";
 import { useStartSession } from "../hooks/useStartSession.ts";
@@ -199,11 +210,20 @@ function buildRows(
 // Component
 // ---------------------------------------------------------------------------
 
+/** "a", "a and b", "a, b and c". */
+function joinWords(words: readonly string[]): string {
+  if (words.length <= 1) return words.join("");
+  return `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;
+}
+
 export function BulkRecipeEditorPage() {
   const navigate = useNavigate();
-  const { recipes, removeAll, merge } = useRecipeStore();
+  const { doc } = useBookDoc();
+  const { recipes, removeRecipesAndVersions, merge } = useRecipeStore();
   const { exportRecipesFile, summary: exportSummary, dismissSummary } = useBookExport();
-  const { folders, createFolder, updateFolder } = useRecipeFolderStore();
+  const { folders, flatFolders, createFolder, updateFolder, deleteFolders } =
+    useRecipeFolderStore();
+  const { recipeLabels, deleteRecipeLabels } = useRecipeLabelStore();
   const startSession = useStartSession();
   const isMobileView = useMobileView();
 
@@ -220,6 +240,19 @@ export function BulkRecipeEditorPage() {
 
   const [showImport, setShowImport] = useState(false);
   const [selectedRecipeIds, setSelectedRecipeIds] = useState<ReadonlySet<RecipeId>>(new Set());
+  // Versions ticked on their own rows. A version of a ticked recipe is implied by the recipe and
+  // goes with it, so only versions of recipes that are not ticked are deleted on their own.
+  const [selectedVersionIds, setSelectedVersionIds] = useState<ReadonlySet<RecipeVersionId>>(
+    new Set(),
+  );
+  // Folders ticked on their own rows. What happens to what is inside them is chosen in the
+  // delete confirmation (`folderDeleteChoice`).
+  const [selectedFolderIds, setSelectedFolderIds] = useState<ReadonlySet<RecipeFolderId>>(
+    new Set(),
+  );
+  const [folderDeleteChoice, setFolderDeleteChoice] = useState<FolderDeleteChoice>(
+    DEFAULT_FOLDER_DELETE_CHOICE,
+  );
   const [showMergeForm, setShowMergeForm] = useState(false);
   const [mergeName, setMergeName] = useState("");
   const [mergeError, setMergeError] = useState<string | null>(null);
@@ -253,8 +286,42 @@ export function BulkRecipeEditorPage() {
 
   const selectedArray = [...selectedRecipeIds];
   const someSelected = selectedArray.length > 0;
+  const selectedVersionRefs: RecipeVersionRef[] = recipes
+    .filter((r) => !selectedRecipeIds.has(r.id))
+    .flatMap((r) =>
+      r.versions
+        .filter((v) => selectedVersionIds.has(v.id))
+        .map((v) => ({ recipe_id: r.id, version_id: v.id })),
+    );
+  const someVersionsSelected = selectedVersionRefs.length > 0;
+  // Recipes that would be left with no versions at all (they stay, empty, and can be saved onto).
+  const emptiedRecipeTitles = recipes
+    .filter((r) => {
+      const doomed = selectedVersionRefs.filter((ref) => ref.recipe_id === r.id).length;
+      return doomed > 0 && doomed === r.versions.length;
+    })
+    .map((r) => r.title);
   const allSelected = recipes.length > 0 && recipes.every((r) => selectedRecipeIds.has(r.id));
   const someRecipesSelected = recipes.some((r) => selectedRecipeIds.has(r.id));
+
+  // Folders that still exist (one deleted elsewhere drops out of the selection by itself).
+  const selectedFolderArray = flatFolders
+    .filter((f) => selectedFolderIds.has(f.id))
+    .map((f) => f.id);
+  const someFoldersSelected = selectedFolderArray.length > 0;
+  // Recipes deleted on their own go first, so what the folders do to their contents leaves them out.
+  const recipesLeftForFolders = recipes.filter((r) => !selectedRecipeIds.has(r.id));
+
+  // What the Delete button and its confirmation call the selection.
+  const deleteParts = [
+    someSelected && { noun: "recipe", count: selectedArray.length },
+    someVersionsSelected && { noun: "version", count: selectedVersionRefs.length },
+    someFoldersSelected && { noun: "folder", count: selectedFolderArray.length },
+  ].filter((part) => part !== false);
+  const deleteNoun = joinWords(deleteParts.map((part) => `${part.noun}s`));
+  const deleteSummary = joinWords(
+    deleteParts.map((part) => `${part.count} ${part.noun}${part.count !== 1 ? "s" : ""}`),
+  );
 
   function toggleFolder(id: RecipeFolderId): void {
     setViewState((prev) => toggleFolderCollapsed(prev, id));
@@ -273,6 +340,24 @@ export function BulkRecipeEditorPage() {
     });
   }
 
+  function toggleFolderSelect(id: RecipeFolderId): void {
+    setSelectedFolderIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function toggleVersionSelect(id: RecipeVersionId): void {
+    setSelectedVersionIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
   function toggleAll(): void {
     if (allSelected) {
       setSelectedRecipeIds(new Set());
@@ -283,18 +368,29 @@ export function BulkRecipeEditorPage() {
 
   function clearSelection(): void {
     setSelectedRecipeIds(new Set());
+    setSelectedVersionIds(new Set());
+    setSelectedFolderIds(new Set());
     setShowMergeForm(false);
     setMergeName("");
     setMergeError(null);
   }
 
   function handleDeleteConfirm(): void {
-    removeAll(selectedArray);
+    // One transaction, so one Undo brings everything back. Recipes and versions go first, so
+    // moving a folder's contents never rewrites a recipe that is about to be deleted.
+    doc.transact(() => {
+      removeRecipesAndVersions(selectedArray, selectedVersionRefs);
+      if (someFoldersSelected) {
+        deleteFolders(selectedFolderArray, folderContentsOf(folderDeleteChoice));
+      }
+    });
     clearSelection();
+    setFolderDeleteChoice(DEFAULT_FOLDER_DELETE_CHOICE);
     setShowDeleteConfirm(false);
   }
 
   function handleDeleteCancel(): void {
+    setFolderDeleteChoice(DEFAULT_FOLDER_DELETE_CHOICE);
     setShowDeleteConfirm(false);
     deleteBtnRef.current?.focus();
   }
@@ -412,27 +508,45 @@ export function BulkRecipeEditorPage() {
       </div>
       {showImport && <ImportModal scope="recipes" onClose={() => setShowImport(false)} />}
 
+      <RecipeLabelTable labels={recipeLabels} recipes={recipes} onDelete={deleteRecipeLabels} />
+
       {/* Bulk action bar */}
-      {someSelected && (
+      {(someSelected || someVersionsSelected || someFoldersSelected) && (
         <div className="bulk-recipe-editor-bulk-bar" role="region" aria-label="Recipe bulk actions">
           <button type="button" className="bulk-recipe-editor-bulk-clear" onClick={clearSelection}>
             Clear
           </button>
-          <span className="bulk-recipe-editor-bulk-count">{selectedArray.length} selected</span>
-          <button
-            type="button"
-            className="bulk-recipe-editor-bulk-btn"
-            onClick={() => exportRecipesFile(selectedArray)}
-            aria-label="Export selected recipes"
-          >
-            Export
-          </button>
+          {someSelected && (
+            <span className="bulk-recipe-editor-bulk-count">{selectedArray.length} selected</span>
+          )}
+          {someFoldersSelected && (
+            <span className="bulk-recipe-editor-bulk-count">
+              {selectedFolderArray.length} folder{selectedFolderArray.length !== 1 ? "s" : ""}{" "}
+              selected
+            </span>
+          )}
+          {someVersionsSelected && (
+            <span className="bulk-recipe-editor-bulk-count">
+              {selectedVersionRefs.length} version{selectedVersionRefs.length !== 1 ? "s" : ""}{" "}
+              selected
+            </span>
+          )}
+          {someSelected && (
+            <button
+              type="button"
+              className="bulk-recipe-editor-bulk-btn"
+              onClick={() => exportRecipesFile(selectedArray)}
+              aria-label="Export selected recipes"
+            >
+              Export
+            </button>
+          )}
           <button
             ref={deleteBtnRef}
             type="button"
             className="bulk-recipe-editor-bulk-btn"
             onClick={() => setShowDeleteConfirm(true)}
-            aria-label="Delete selected recipes"
+            aria-label={`Delete selected ${deleteNoun}`}
           >
             Delete
           </button>
@@ -507,8 +621,8 @@ export function BulkRecipeEditorPage() {
       {/* Delete confirm dialog */}
       {showDeleteConfirm && (
         <Modal
-          title={`Delete ${selectedArray.length} recipe${selectedArray.length !== 1 ? "s" : ""}?`}
-          ariaLabel="Confirm delete recipes"
+          title={`Delete ${deleteSummary}?`}
+          ariaLabel={`Confirm delete ${deleteNoun}`}
           buttons={{
             cancel: {
               text: "↩ Cancel",
@@ -529,7 +643,32 @@ export function BulkRecipeEditorPage() {
             return true;
           }}
         >
-          <p className="bulk-recipe-editor-delete-subtitle">This action cannot be undone.</p>
+          <p className="bulk-recipe-editor-delete-subtitle">
+            You can bring it back with Undo until you close this book.
+          </p>
+          {someFoldersSelected && (
+            <FolderDeleteChoices
+              folderIds={selectedFolderArray}
+              flatFolders={flatFolders}
+              folderTree={folders}
+              recipes={recipesLeftForFolders}
+              value={folderDeleteChoice}
+              onChange={setFolderDeleteChoice}
+            />
+          )}
+          {emptiedRecipeTitles.length > 0 && (
+            <>
+              <p className="bulk-recipe-editor-delete-subtitle">
+                {emptiedRecipeTitles.length} recipe{emptiedRecipeTitles.length !== 1 ? "s" : ""}{" "}
+                will be left with no versions:
+              </p>
+              <ul className="bulk-recipe-editor-delete-list">
+                {emptiedRecipeTitles.map((title, index) => (
+                  <li key={`${index}-${title}`}>{title}</li>
+                ))}
+              </ul>
+            </>
+          )}
         </Modal>
       )}
 
@@ -624,8 +763,18 @@ export function BulkRecipeEditorPage() {
                     creatingFolder.kind === "creating" && creatingFolder.parentId === folder.id;
                   return (
                     <Fragment key={`folder-${folder.id}`}>
-                      <tr className="bulk-recipe-editor-row bulk-recipe-editor-row--folder">
-                        <td className="bulk-recipe-editor-td bulk-recipe-editor-td--select" />
+                      <tr
+                        className={`bulk-recipe-editor-row bulk-recipe-editor-row--folder${selectedFolderIds.has(folder.id) ? " bulk-recipe-editor-row--selected" : ""}`}
+                      >
+                        <td className="bulk-recipe-editor-td bulk-recipe-editor-td--select">
+                          <input
+                            type="checkbox"
+                            checked={selectedFolderIds.has(folder.id)}
+                            onChange={() => toggleFolderSelect(folder.id)}
+                            id={`bulk-recipe-editor-select-folder-${folder.id}`}
+                            aria-label={`Select folder ${folder.name}`}
+                          />
+                        </td>
                         <td
                           className="bulk-recipe-editor-td bulk-recipe-editor-td--name"
                           data-depth={depth}
@@ -837,12 +986,25 @@ export function BulkRecipeEditorPage() {
 
                 // version row
                 const { version, recipeId, depth } = row;
+                const versionLabel = version.description || "Untitled version";
+                const recipeTitle = recipes.find((r) => r.id === recipeId)?.title ?? "";
+                const recipeSelected = selectedRecipeIds.has(recipeId);
+                const versionSelected = recipeSelected || selectedVersionIds.has(version.id);
                 return (
                   <tr
                     key={`version-${version.id}`}
-                    className="bulk-recipe-editor-row bulk-recipe-editor-row--version"
+                    className={`bulk-recipe-editor-row bulk-recipe-editor-row--version${versionSelected ? " bulk-recipe-editor-row--selected" : ""}`}
                   >
-                    <td className="bulk-recipe-editor-td bulk-recipe-editor-td--select" />
+                    <td className="bulk-recipe-editor-td bulk-recipe-editor-td--select">
+                      <input
+                        type="checkbox"
+                        checked={versionSelected}
+                        disabled={recipeSelected}
+                        onChange={() => toggleVersionSelect(version.id)}
+                        id={`bulk-recipe-editor-select-version-${version.id}`}
+                        aria-label={`Select version ${versionLabel} of ${recipeTitle}`}
+                      />
+                    </td>
                     <td
                       className="bulk-recipe-editor-td bulk-recipe-editor-td--name"
                       data-depth={depth}

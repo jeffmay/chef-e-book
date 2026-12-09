@@ -409,6 +409,7 @@
 }
 
 .ingredients-table-bulk-export,
+.ingredients-table-bulk-delete,
 .ingredients-table-bulk-clear {
   background: none;
   border: var(--border-width) solid var(--color-border);
@@ -419,7 +420,8 @@
   color: var(--color-fg);
 }
 
-.ingredients-table-bulk-export:hover {
+.ingredients-table-bulk-export:hover,
+.ingredients-table-bulk-delete:hover {
   background: var(--color-fg);
   color: var(--color-bg);
 }
@@ -524,4 +526,19 @@
   .ingredients-table-wrapper .ingredients-table-col--parent {
     display: none;
   }
+}
+
+/* ---- Delete confirmation ---- */
+.ingredients-table-delete-subtitle {
+  margin: 0 0 var(--spacing-xs);
+  color: var(--color-muted);
+  font-size: 0.9em;
+}
+
+.ingredients-table-delete-list {
+  margin: 0 0 var(--spacing-sm);
+  padding-left: 1.5em;
+  max-height: 12em;
+  overflow-y: auto;
+  font-size: 0.9em;
 }

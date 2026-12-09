@@ -2,6 +2,7 @@ import type { KitchenwareKind, KitchenwareLabelId } from "@recipe-book/shared";
 import {
   describeNameClash,
   findOrCreateLabel,
+  findRecipesUsingIngredients,
   IngredientId,
   loadId,
   type Measurement,
@@ -20,6 +21,7 @@ import { useBookDoc } from "../contexts/docContext.ts";
 import { useBookExport } from "../hooks/useBookExport.ts";
 import { useIngredientStore } from "../hooks/useIngredientStore.ts";
 import { useLabelStore } from "../hooks/useLabelStore.ts";
+import { useRecipeStore } from "../hooks/useRecipeStore.ts";
 import "./BulkIngredientEditorPage.css";
 
 const ingredientKinds: ReadonlySet<KitchenwareKind> = new Set(["ingredient"]);
@@ -62,11 +64,14 @@ export function BulkIngredientEditorPage() {
     createIngredient,
     renameIngredient,
     addLabels,
+    deleteIngredients,
     removeLabels,
     setLabels,
     setMeasurementValue,
     setParent,
   } = useIngredientStore();
+
+  const { recipes } = useRecipeStore();
 
   const {
     labels,
@@ -298,6 +303,8 @@ export function BulkIngredientEditorPage() {
         nameError={ingredientNameError}
         duplicateIds={duplicateIds}
         onExport={exportIngredientsFile}
+        onDelete={deleteIngredients}
+        recipesUsing={(ids) => findRecipesUsingIngredients(recipes, ids).map((r) => r.title)}
         onRename={renameIngredient}
         onSetMeasurementValue={(id, value) => setMeasurementValue([id], value)}
         onSetLabels={handleSetLabels}

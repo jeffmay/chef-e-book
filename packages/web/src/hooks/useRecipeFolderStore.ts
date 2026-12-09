@@ -4,11 +4,14 @@ import {
   type RecipeFolderId,
   createRecipeFolder,
   deleteRecipeFolder,
+  deleteRecipeFolders,
+  type FolderContents,
   getRecipeFolderYmap,
   getRecipeFolders,
   getRecipeFoldersFlat,
   updateRecipeFolder,
 } from "@recipe-book/shared";
+import type { ReadonlyDeep } from "type-fest";
 import { useBookDoc } from "../contexts/docContext.ts";
 
 export interface RecipeFolderStore {
@@ -17,6 +20,14 @@ export interface RecipeFolderStore {
   createFolder: (name: string, parentId?: RecipeFolderId) => RecipeFolder;
   updateFolder: (folder: RecipeFolder) => void;
   deleteFolder: (id: RecipeFolderId) => void;
+  /**
+   * Deletes folders in one transaction (one undo step), moving or deleting what is inside them.
+   * Returns how many folders and recipes were deleted.
+   */
+  deleteFolders: (
+    ids: readonly RecipeFolderId[],
+    contents: ReadonlyDeep<FolderContents>,
+  ) => { folders: number; recipes: number };
 }
 
 export function useRecipeFolderStore(): RecipeFolderStore {
@@ -44,5 +55,6 @@ export function useRecipeFolderStore(): RecipeFolderStore {
     createFolder: (name, parentId) => createRecipeFolder(doc, name, parentId),
     updateFolder: (folder) => updateRecipeFolder(doc, folder),
     deleteFolder: (id) => deleteRecipeFolder(doc, id),
+    deleteFolders: (ids, contents) => deleteRecipeFolders(doc, ids, contents),
   };
 }

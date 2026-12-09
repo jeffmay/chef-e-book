@@ -1,0 +1,44 @@
+.folder-delete-choices-fieldset {
+  margin: var(--spacing-sm) 0 0;
+  padding: var(--spacing-xs) var(--spacing-sm);
+  border: var(--border-width) solid var(--color-border);
+}
+
+.folder-delete-choices-legend {
+  font-weight: bold;
+  padding: 0 var(--spacing-xs);
+}
+
+.folder-delete-choices-choice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-xs);
+  margin: var(--spacing-xs) 0;
+}
+
+.folder-delete-choices-destination {
+  max-width: 100%;
+  font-family: var(--font-body);
+  background: var(--color-bg);
+  color: var(--color-fg);
+  border: var(--border-width) solid var(--color-border);
+}
+
+.folder-delete-choices-note {
+  margin: 0 0 var(--spacing-xs);
+  font-size: 0.9em;
+}
+
+.folder-delete-choices-warning {
+  border-left: 1vw solid var(--color-border);
+  padding-left: var(--spacing-sm);
+}
+
+.folder-delete-choices-list {
+  margin: 0 0 var(--spacing-sm);
+  padding-left: 1.5em;
+  max-height: 12em;
+  overflow-y: auto;
+  font-size: 0.9em;
+}

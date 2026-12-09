@@ -3,6 +3,7 @@ import {
   addIngredient,
   addLabelsToIngredients,
   buildNameIndex,
+  deleteIngredients as deleteIngredientsInDoc,
   duplicateIds,
   findIngredientNameClash,
   findOrCreateLabel,
@@ -45,6 +46,11 @@ export interface IngredientStore {
   createIngredient: (input: ReadonlyDeep<NewIngredientInput>) => IngredientId;
   /** @throws NameClashError if another ingredient already holds the name. */
   renameIngredient: (id: IngredientId, name: string) => void;
+  /**
+   * Deletes the ingredients in one transaction (one undo step). Their children move up to the
+   * nearest surviving parent; recipes that refer to them are left as they are.
+   */
+  deleteIngredients: (ids: readonly IngredientId[]) => void;
   addLabels: (ids: readonly IngredientId[], labelIds: readonly KitchenwareLabelId[]) => void;
   removeLabels: (ids: readonly IngredientId[], labelIds: readonly KitchenwareLabelId[]) => void;
   setLabels: (id: IngredientId, labelIds: readonly KitchenwareLabelId[]) => void;
@@ -102,6 +108,9 @@ export function useIngredientStore(): IngredientStore {
       const clash = findIngredientNameClash(doc, name, id);
       if (clash !== undefined) throw new NameClashError("ingredient", clash);
       renameIngredientInDoc(doc, id, name);
+    },
+    deleteIngredients(ids) {
+      deleteIngredientsInDoc(doc, ids);
     },
     addLabels(ids, label_ids) {
       addLabelsToIngredients(doc, ids, label_ids);

@@ -4,10 +4,12 @@ import {
   type CreateRecipeInput,
   type Recipe,
   type RecipeId,
+  type RecipeVersionRef,
   type SaveRecipeInput,
   copyRecipe,
   createRecipe,
   deleteRecipe,
+  deleteRecipeVersions,
   deleteRecipes,
   getRecipe,
   getRecipeYmap,
@@ -26,6 +28,13 @@ export interface RecipeStore {
   copy: (recipeId: RecipeId, newTitle: string, newFolderId?: RecipeFolderId) => Recipe;
   remove: (recipeId: RecipeId) => void;
   removeAll: (recipeIds: readonly RecipeId[]) => void;
+  /** Deletes single versions (a recipe may be left with none), in one transaction. */
+  removeVersions: (refs: ReadonlyDeep<RecipeVersionRef[]>) => void;
+  /** Deletes whole recipes and single versions of other recipes as one undo step. */
+  removeRecipesAndVersions: (
+    recipeIds: readonly RecipeId[],
+    refs: ReadonlyDeep<RecipeVersionRef[]>,
+  ) => void;
   merge: (recipeIds: readonly RecipeId[], newTitle: string, newFolderId?: RecipeFolderId) => Recipe;
 }
 
@@ -56,6 +65,15 @@ export function useRecipeStore(): RecipeStore {
       copyRecipe(doc, recipeId, newTitle, newFolderId /* userName */),
     remove: (recipeId) => deleteRecipe(doc, recipeId),
     removeAll: (recipeIds) => deleteRecipes(doc, recipeIds),
+    removeVersions: (refs) => {
+      deleteRecipeVersions(doc, refs);
+    },
+    removeRecipesAndVersions: (recipeIds, refs) => {
+      doc.transact(() => {
+        deleteRecipes(doc, recipeIds);
+        deleteRecipeVersions(doc, refs);
+      });
+    },
     merge: (recipeIds, newTitle, newFolderId) =>
       mergeRecipes(doc, recipeIds, newTitle, newFolderId),
   };

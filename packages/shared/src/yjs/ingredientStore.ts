@@ -181,6 +181,42 @@ export function addLabelsToIngredients(
   });
 }
 
+/**
+ * Deletes ingredients in one transaction. An ingredient left behind whose parent is deleted moves
+ * up to its nearest surviving ancestor (or becomes a root), so the tree never points at nothing.
+ * Recipes are left alone: their references to a deleted ingredient are tolerated as missing.
+ */
+export function deleteIngredients(doc: Y.Doc, ids: readonly IngredientId[]): void {
+  const doomed = new Set<string>(ids);
+  if (doomed.size === 0) return;
+  const map = getIngredientYmap(doc);
+  const parentOf = new Map<string, IngredientId | undefined>(
+    getIngredients(doc).map((i) => [i.id, i.parent_id]),
+  );
+
+  /** The closest ancestor of `start` that is not being deleted. */
+  function survivingAncestor(start: IngredientId | undefined): IngredientId | undefined {
+    const seen = new Set<string>();
+    let current = start;
+    while (current !== undefined && doomed.has(current) && !seen.has(current)) {
+      seen.add(current);
+      current = parentOf.get(current);
+    }
+    return current !== undefined && doomed.has(current) ? undefined : current;
+  }
+
+  doc.transact(() => {
+    for (const ingredient of getIngredients(doc)) {
+      if (doomed.has(ingredient.id)) continue;
+      if (ingredient.parent_id === undefined || !doomed.has(ingredient.parent_id)) continue;
+      const { parent_id: _removed, ...rest } = ingredient;
+      const parent_id = survivingAncestor(ingredient.parent_id);
+      map.set(ingredient.id, toStored({ ...rest, ...(parent_id !== undefined && { parent_id }) }));
+    }
+    for (const id of doomed) map.delete(id);
+  });
+}
+
 export function removeLabelsFromIngredients(
   doc: Y.Doc,
   ids: readonly IngredientId[],

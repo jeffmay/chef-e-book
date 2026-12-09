@@ -102,6 +102,14 @@
   color: var(--color-muted);
 }
 
+.bulk-recipe-editor-delete-list {
+  margin: 0 0 var(--spacing-sm);
+  padding-left: 1.5em;
+  max-height: 12em;
+  overflow-y: auto;
+  font-size: 0.9em;
+}
+
 /* ============================================================
    Tree table
    ============================================================ */
