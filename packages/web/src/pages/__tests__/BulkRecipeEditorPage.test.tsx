@@ -335,6 +335,16 @@ describe("BulkRecipeEditorPage — delete", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
+  it("tells the user the delete can be undone, not that it cannot", async () => {
+    createRecipe(bookDoc, { title: "Burgers", description: DEFAULT_VERSION_DESCRIPTION });
+    setup();
+    await userEvent.click(screen.getByRole("checkbox", { name: "Select recipe Burgers" }));
+    await userEvent.click(screen.getByRole("button", { name: "Delete selected recipes" }));
+    const dialog = screen.getByRole("dialog", { name: "Confirm delete recipes" });
+    expect(within(dialog).getByText(/bring it back with Undo/)).toBeInTheDocument();
+    expect(within(dialog).queryByText(/cannot be undone/)).not.toBeInTheDocument();
+  });
+
   it("cancelling delete keeps the recipe", async () => {
     createRecipe(bookDoc, { title: "Burgers", description: DEFAULT_VERSION_DESCRIPTION });
     setup();

@@ -643,7 +643,9 @@ export function BulkRecipeEditorPage() {
             return true;
           }}
         >
-          <p className="bulk-recipe-editor-delete-subtitle">This action cannot be undone.</p>
+          <p className="bulk-recipe-editor-delete-subtitle">
+            You can bring it back with Undo until you close this book.
+          </p>
           {someFoldersSelected && (
             <FolderDeleteChoices
               folderIds={selectedFolderArray}
