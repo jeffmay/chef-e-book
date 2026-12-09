@@ -7,7 +7,9 @@ import {
   createRecipeFolder,
   DEFAULT_VERSION_DESCRIPTION,
   deleteRecipe,
+  getRecipeLabels,
   getSessions,
+  findOrCreateRecipeLabelByName,
   randomId,
   RecipeVersionId,
   saveRecipe,
@@ -509,6 +511,78 @@ describe("BulkRecipeEditorPage — delete versions", () => {
     expect(
       screen.getByRole("checkbox", { name: "Select version Draft of Cake" }),
     ).not.toBeChecked();
+  });
+});
+
+describe("BulkRecipeEditorPage — delete recipe labels", () => {
+  function createLabelledRecipes() {
+    const dinner = findOrCreateRecipeLabelByName(bookDoc, "category:dinner");
+    const lunch = findOrCreateRecipeLabelByName(bookDoc, "category:lunch");
+    if (dinner === undefined || lunch === undefined) throw new Error("labels not created");
+    createRecipe(bookDoc, { title: "Stew", description: "v1", labels: [dinner, lunch] });
+    createRecipe(bookDoc, { title: "Soup", description: "v1", labels: [dinner] });
+    return { dinner, lunch };
+  }
+
+  async function tickLabel(name: string) {
+    await userEvent.click(screen.getByRole("checkbox", { name: `Select recipe label ${name}` }));
+  }
+
+  it("shows no recipe label panel while the book has none", async () => {
+    createRecipe(bookDoc, { title: "Toast", description: "v1" });
+    setup();
+    await flushAsyncEffects();
+    expect(screen.queryByRole("button", { name: /Recipe labels/ })).not.toBeInTheDocument();
+  });
+
+  it("deletes the chosen label and takes it off every recipe that carries it", async () => {
+    const { lunch } = createLabelledRecipes();
+    setup();
+    await flushAsyncEffects();
+
+    await userEvent.click(screen.getByRole("button", { name: /Recipe labels/ }));
+    await tickLabel("category:dinner");
+    await userEvent.click(screen.getByRole("button", { name: "Delete selected recipe labels" }));
+    const dialog = screen.getByRole("dialog", { name: "Confirm delete recipe labels" });
+    expect(within(dialog).getByText(/2 recipes will lose this label/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Confirm delete" }));
+
+    expect(getRecipeLabels(bookDoc).map((l) => l.id)).toEqual([lunch]);
+    const labelsByTitle = Object.fromEntries(getRecipes(bookDoc).map((r) => [r.title, r.labels]));
+    expect(labelsByTitle["Stew"]).toEqual([lunch]);
+    expect(labelsByTitle["Soup"]).toBeUndefined();
+    expect(getRecipes(bookDoc).map((r) => r.title)).toEqual(
+      expect.arrayContaining(["Stew", "Soup"]),
+    );
+    expect(
+      screen.queryByRole("checkbox", { name: "Select recipe label category:dinner" }),
+    ).toBeNull();
+  });
+
+  it("leaves the labels and recipes alone when the confirmation is cancelled", async () => {
+    createLabelledRecipes();
+    setup();
+    await flushAsyncEffects();
+
+    await userEvent.click(screen.getByRole("button", { name: /Recipe labels/ }));
+    await tickLabel("category:dinner");
+    await userEvent.click(screen.getByRole("button", { name: "Delete selected recipe labels" }));
+    await userEvent.click(screen.getByRole("button", { name: "Cancel delete" }));
+
+    expect(getRecipeLabels(bookDoc)).toHaveLength(2);
+    expect(getRecipes(bookDoc).find((r) => r.title === "Soup")?.labels).toHaveLength(1);
+  });
+
+  it("does not disturb the recipe selection and its bulk bar", async () => {
+    createLabelledRecipes();
+    setup();
+    await flushAsyncEffects();
+    await userEvent.click(screen.getByRole("checkbox", { name: "Select recipe Stew" }));
+    await userEvent.click(screen.getByRole("button", { name: /Recipe labels/ }));
+    await tickLabel("category:lunch");
+
+    expect(screen.getByRole("region", { name: "Recipe bulk actions" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Recipe label bulk actions" })).toBeInTheDocument();
   });
 });
 

@@ -1,0 +1,135 @@
+.recipe-label-table-section {
+  margin-bottom: var(--spacing-md);
+}
+
+.recipe-label-table-toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  background: none;
+  border: var(--border-width) solid var(--color-border);
+  padding: var(--spacing-xs) var(--spacing-sm);
+  font-size: 1em;
+  font-family: var(--font-display);
+  font-weight: bold;
+  cursor: pointer;
+  color: var(--color-fg);
+  width: 100%;
+  text-align: left;
+}
+
+.recipe-label-table-toggle:hover {
+  background: var(--color-fg);
+  color: var(--color-bg);
+}
+
+.recipe-label-table-toggle-icon {
+  font-size: 0.7em;
+}
+
+.recipe-label-table-count {
+  font-size: 0.8em;
+  font-weight: normal;
+  margin-left: auto;
+}
+
+.recipe-label-table-panel {
+  border: var(--border-width) solid var(--color-border);
+  border-top: none;
+}
+
+/* Bulk action bar */
+.recipe-label-table-bulk-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-xs) var(--spacing-sm);
+  background: var(--background-subtle);
+  border-bottom: var(--border-width) solid var(--color-border);
+  font-size: 0.9em;
+}
+
+.recipe-label-table-bulk-count {
+  font-weight: bold;
+  white-space: nowrap;
+}
+
+.recipe-label-table-bulk-btn {
+  background: none;
+  border: var(--border-width) solid var(--color-border);
+  padding: 1px 0.5em;
+  cursor: pointer;
+  font-family: var(--font-body);
+  color: var(--color-fg);
+  white-space: nowrap;
+}
+
+.recipe-label-table-bulk-btn:hover {
+  background: var(--color-fg);
+  color: var(--color-bg);
+}
+
+/* Delete confirmation dialog */
+.recipe-label-table-delete-subtitle {
+  margin: 0 0 var(--spacing-xs);
+  font-size: 0.9em;
+}
+
+.recipe-label-table-delete-list {
+  margin: 0 0 var(--spacing-sm);
+  padding-left: 1.5em;
+  max-height: 12em;
+  overflow-y: auto;
+  font-size: 0.9em;
+}
+
+/* Table */
+.recipe-label-table-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.95em;
+}
+
+.recipe-label-table-th {
+  border: var(--border-width) solid var(--color-border);
+  padding: var(--spacing-xs) var(--spacing-sm);
+  text-align: left;
+  background: var(--color-fg);
+  color: var(--color-bg);
+  white-space: nowrap;
+  font-weight: bold;
+}
+
+.recipe-label-table-th--select {
+  width: 2em;
+  text-align: center;
+}
+
+.recipe-label-table-th--recipes,
+.recipe-label-table-td--recipes {
+  text-align: right;
+}
+
+.recipe-label-table-td {
+  border: var(--border-width) solid var(--color-border);
+  padding: var(--spacing-xs) var(--spacing-sm);
+  vertical-align: middle;
+  overflow-wrap: anywhere;
+}
+
+.recipe-label-table-td--select {
+  width: 2em;
+  text-align: center;
+  padding: 0;
+}
+
+.recipe-label-table-td--select input[type="checkbox"] {
+  cursor: pointer;
+  width: 1em;
+  height: 1em;
+}
+
+.recipe-label-table-row--selected > .recipe-label-table-td {
+  background: var(--background-subtle);
+}

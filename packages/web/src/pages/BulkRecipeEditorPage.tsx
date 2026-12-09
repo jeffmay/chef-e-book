@@ -14,9 +14,11 @@ import { ButtonMenu } from "../components/button_menu/ButtonMenu.tsx";
 import { ExportNotice } from "../components/export_notice/ExportNotice.tsx";
 import { ImportModal } from "../components/import_modal/ImportModal.tsx";
 import { Modal } from "../components/modal/Modal.tsx";
+import { RecipeLabelTable } from "../components/recipe_label_table/RecipeLabelTable.tsx";
 import { useBookExport } from "../hooks/useBookExport.ts";
 import { useLocalViewState } from "../hooks/useLocalViewState.ts";
 import { useMobileView } from "../hooks/useMobileView.ts";
+import { useRecipeLabelStore } from "../hooks/useRecipeLabelStore.ts";
 import { useRecipeFolderStore } from "../hooks/useRecipeFolderStore.ts";
 import { latestVersion, useRecipeStore } from "../hooks/useRecipeStore.ts";
 import { useStartSession } from "../hooks/useStartSession.ts";
@@ -206,6 +208,7 @@ export function BulkRecipeEditorPage() {
   const { recipes, removeRecipesAndVersions, merge } = useRecipeStore();
   const { exportRecipesFile, summary: exportSummary, dismissSummary } = useBookExport();
   const { folders, createFolder, updateFolder } = useRecipeFolderStore();
+  const { recipeLabels, deleteRecipeLabels } = useRecipeLabelStore();
   const startSession = useStartSession();
   const isMobileView = useMobileView();
 
@@ -457,6 +460,8 @@ export function BulkRecipeEditorPage() {
         </button>
       </div>
       {showImport && <ImportModal scope="recipes" onClose={() => setShowImport(false)} />}
+
+      <RecipeLabelTable labels={recipeLabels} recipes={recipes} onDelete={deleteRecipeLabels} />
 
       {/* Bulk action bar */}
       {(someSelected || someVersionsSelected) && (
