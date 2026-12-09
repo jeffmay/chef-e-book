@@ -13,6 +13,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { TreeNode } from "primereact/treenode";
 import type { TreeSelectChangeEvent } from "primereact/treeselect";
+import type { ComponentProps } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { IngredientsTable } from "../IngredientsTable.tsx";
 
@@ -115,9 +116,11 @@ const onBulkSetParent = vi.fn();
 function setup(
   ingredients: Ingredient[] = [DAIRY, BUTTER, FLOUR, CHEESE],
   labels: KitchenwareLabel[] = [],
+  extra: Partial<ComponentProps<typeof IngredientsTable>> = {},
 ) {
   return render(
     <IngredientsTable
+      {...extra}
       ingredients={ingredients}
       labels={labels}
       onRename={onRename}
@@ -926,5 +929,103 @@ describe("IngredientsTable — export", () => {
     expect(
       screen.queryByRole("button", { name: "Export selected ingredients" }),
     ).not.toBeInTheDocument();
+  });
+});
+
+describe("IngredientsTable — bulk delete", () => {
+  const onDelete = vi.fn();
+
+  async function select(...names: string[]) {
+    for (const name of names) {
+      const row = (await screen.findByRole("button", { name: `Edit name for ${name}` })).closest(
+        "tr",
+      )!;
+      await userEvent.click(within(row).getAllByRole("checkbox")[0]!);
+    }
+  }
+
+  it("offers no Delete button unless onDelete is given", async () => {
+    setup([FLOUR, CHEESE]);
+    await select("Flour");
+    expect(screen.queryByRole("button", { name: "Delete selected ingredients" })).toBeNull();
+  });
+
+  it("asks for confirmation and deletes nothing until it is given", async () => {
+    setup([FLOUR, CHEESE], [], { onDelete });
+    await select("Flour", "Cheese");
+    await userEvent.click(screen.getByRole("button", { name: "Delete selected ingredients" }));
+
+    expect(screen.getByRole("dialog", { name: "Confirm delete ingredients" })).toBeInTheDocument();
+    expect(screen.getByText("Delete 2 ingredients?")).toBeInTheDocument();
+    expect(onDelete).not.toHaveBeenCalled();
+  });
+
+  it("deletes the selected ingredients on confirm, then clears the selection", async () => {
+    setup([FLOUR, CHEESE], [], { onDelete });
+    await select("Flour", "Cheese");
+    await userEvent.click(screen.getByRole("button", { name: "Delete selected ingredients" }));
+    await userEvent.click(screen.getByRole("button", { name: "Confirm delete" }));
+
+    expect(onDelete).toHaveBeenCalledOnce();
+    expect([...(onDelete.mock.calls[0]?.[0] ?? [])].sort()).toEqual([CHEESE.id, FLOUR.id].sort());
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Bulk actions" })).not.toBeInTheDocument();
+  });
+
+  it("deletes nothing on cancel and returns focus to the Delete button", async () => {
+    setup([FLOUR, CHEESE], [], { onDelete });
+    await select("Flour");
+    const deleteButton = screen.getByRole("button", { name: "Delete selected ingredients" });
+    await userEvent.click(deleteButton);
+    await userEvent.click(screen.getByRole("button", { name: "Cancel delete" }));
+
+    expect(onDelete).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(deleteButton).toHaveFocus();
+    expect(screen.getByText("1 selected")).toBeInTheDocument();
+  });
+
+  it("lists the recipes that use the selected ingredients", async () => {
+    const recipesUsing = vi.fn(() => ["Bread", "Pancakes"]);
+    setup([FLOUR, CHEESE], [], { onDelete, recipesUsing });
+    await select("Flour");
+    await userEvent.click(screen.getByRole("button", { name: "Delete selected ingredients" }));
+
+    expect(recipesUsing).toHaveBeenLastCalledWith([FLOUR.id]);
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText(/2 recipes use this ingredient/)).toBeInTheDocument();
+    expect(within(dialog).getByText("Bread")).toBeInTheDocument();
+    expect(within(dialog).getByText("Pancakes")).toBeInTheDocument();
+  });
+
+  it("says when no recipe uses them", async () => {
+    setup([FLOUR, CHEESE], [], { onDelete, recipesUsing: () => [] });
+    await select("Flour");
+    await userEvent.click(screen.getByRole("button", { name: "Delete selected ingredients" }));
+    expect(screen.getByText("No recipes use these ingredients.")).toBeInTheDocument();
+  });
+
+  it("says that ingredients nested under a deleted one move up", async () => {
+    // A label filter can hide a parent's children, so they are not ticked with it.
+    const bakingDairy: Ingredient = {
+      ...DAIRY,
+      labels: new Set([fixedId(KitchenwareLabelId, "bak")]),
+    };
+    setup([bakingDairy, BUTTER], [], {
+      onDelete,
+      external_label_filter: { label_ids: [fixedId(KitchenwareLabelId, "bak")], mode: "any" },
+    });
+    await select("Dairy");
+    await userEvent.click(screen.getByRole("button", { name: "Delete selected ingredients" }));
+    expect(screen.getByText(/1 ingredient nested under it moves up/)).toBeInTheDocument();
+  });
+
+  it("closes the dialog on Escape without deleting", async () => {
+    setup([FLOUR, CHEESE], [], { onDelete });
+    await select("Flour");
+    await userEvent.click(screen.getByRole("button", { name: "Delete selected ingredients" }));
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(onDelete).not.toHaveBeenCalled();
   });
 });

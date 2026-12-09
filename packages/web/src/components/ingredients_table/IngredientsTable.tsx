@@ -22,6 +22,7 @@ import {
 } from "primereact/treetable";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { AcceptOrCancelEditor } from "../accept_or_cancel_editor/AcceptOrCancelEditor.tsx";
+import { Modal } from "../modal/Modal.tsx";
 import { MeasurementEditor } from "../measurement/MeasurementEditor.tsx";
 import { buildIngredientTree, IngredientRow, IngredientRows } from "./buildIngredientTree.ts";
 import { IngredientSelector } from "./IngredientSelector.tsx";
@@ -197,6 +198,13 @@ export type IngredientsTableProps = ReadonlyDeep<{
   duplicateIds?: ReadonlySet<IngredientId>;
   /** When given, the bulk-action bar offers to export the selected ingredients. */
   onExport?: (ids: readonly IngredientId[]) => void;
+  /** When given, the bulk-action bar offers to delete the selected ingredients, after a confirmation. */
+  onDelete?: (ids: readonly IngredientId[]) => void;
+  /**
+   * Titles of the recipes that use any of these ingredients; the delete confirmation lists them,
+   * because deleting leaves those recipes pointing at an ingredient that no longer exists.
+   */
+  recipesUsing?: (ids: readonly IngredientId[]) => readonly string[];
   onRename: (id: IngredientId, name: string) => void;
   onSetMeasurementValue: (id: IngredientId, value: Measurement) => void;
   onSetLabels: (id: IngredientId, label_names: readonly string[]) => void;
@@ -218,6 +226,8 @@ export function IngredientsTable({
   nameError,
   duplicateIds,
   onExport,
+  onDelete,
+  recipesUsing,
   onRename,
   onSetMeasurementValue,
   onSetLabels,
@@ -241,6 +251,8 @@ export function IngredientsTable({
   const [bulkRemoveExpanded, setBulkRemoveExpanded] = useState(false);
   const [bulkMeasurement, setBulkMeasurement] = useState<Measurement | null>(null);
   const [bulkParentId, setBulkParentId] = useState("");
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const deleteBtnRef = useRef<HTMLButtonElement>(null);
   const [editingMeasurementFor, setEditingMeasurementFor] = useState<IngredientId | null>(null);
 
   // Per-row timers used to debounce name-cell clicks so that a single click
@@ -669,6 +681,29 @@ export function IngredientsTable({
     setSelectionKeys(result);
   }
 
+  function handleDeleteConfirm(): void {
+    onDelete?.(selectedIds);
+    setSelectionKeys({});
+    setShowDeleteConfirm(false);
+  }
+
+  function handleDeleteCancel(): void {
+    setShowDeleteConfirm(false);
+    deleteBtnRef.current?.focus();
+  }
+
+  // What the delete confirmation says will be affected: the recipes that use the selected
+  // ingredients, and the ingredients left behind that have one of them as their parent.
+  const deleteUsedByRecipes = showDeleteConfirm ? (recipesUsing?.(selectedIds) ?? []) : [];
+  const deleteChildCount = showDeleteConfirm
+    ? ingredients.filter(
+        (i) =>
+          i.parent_id !== undefined &&
+          selectedIds.includes(i.parent_id) &&
+          !selectedIds.includes(i.id),
+      ).length
+    : 0;
+
   function applyAddLabels(): void {
     if (bulkAddLabels.length > 0) {
       onAddLabels(selectedIds, bulkAddLabels);
@@ -730,6 +765,17 @@ export function IngredientsTable({
                 onClick={() => onExport(selectedIds)}
               >
                 Export
+              </button>
+            )}
+            {onDelete !== undefined && (
+              <button
+                ref={deleteBtnRef}
+                type="button"
+                className="ingredients-table-bulk-delete"
+                aria-label="Delete selected ingredients"
+                onClick={() => setShowDeleteConfirm(true)}
+              >
+                Delete
               </button>
             )}
             <button
@@ -860,6 +906,56 @@ export function IngredientsTable({
             </AcceptOrCancelEditor>
           </span>
         </div>
+      )}
+
+      {showDeleteConfirm && (
+        <Modal
+          title={`Delete ${selectedIds.length} ingredient${selectedIds.length !== 1 ? "s" : ""}?`}
+          ariaLabel="Confirm delete ingredients"
+          buttons={{
+            cancel: {
+              text: "↩ Cancel",
+              dangerous: false,
+              onClick: handleDeleteCancel,
+              ariaLabel: "Cancel delete",
+            },
+            delete: {
+              text: "✔︎ Delete",
+              dangerous: true,
+              onClick: handleDeleteConfirm,
+              ariaLabel: "Confirm delete",
+            },
+          }}
+          onEnterClickId="cancel"
+          onClose={() => {
+            handleDeleteCancel();
+            return true;
+          }}
+        >
+          {deleteUsedByRecipes.length > 0 ? (
+            <>
+              <p className="ingredients-table-delete-subtitle">
+                {deleteUsedByRecipes.length} recipe
+                {deleteUsedByRecipes.length !== 1 ? "s use" : " uses"}{" "}
+                {selectedIds.length !== 1 ? "these ingredients" : "this ingredient"} and will no
+                longer find {selectedIds.length !== 1 ? "them" : "it"}:
+              </p>
+              <ul className="ingredients-table-delete-list">
+                {deleteUsedByRecipes.map((title, index) => (
+                  <li key={`${index}-${title}`}>{title}</li>
+                ))}
+              </ul>
+            </>
+          ) : (
+            <p className="ingredients-table-delete-subtitle">No recipes use these ingredients.</p>
+          )}
+          {deleteChildCount > 0 && (
+            <p className="ingredients-table-delete-subtitle">
+              {deleteChildCount} ingredient{deleteChildCount !== 1 ? "s" : ""} nested under{" "}
+              {selectedIds.length !== 1 ? "them move" : "it moves"} up to the next parent.
+            </p>
+          )}
+        </Modal>
       )}
 
       <TreeTable

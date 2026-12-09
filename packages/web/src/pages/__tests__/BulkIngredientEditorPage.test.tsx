@@ -1,5 +1,15 @@
 import {
+  createRecipe,
   exportIngredients,
+  getIngredients,
+  getRecipe,
+  IngredientId,
+  fixedId,
+  loadId,
+  randomId,
+  RecipeVersionId,
+  SectionItemId,
+  saveRecipe,
   parseRecipeBookExport,
   serializeRecipeBookExport,
 } from "@recipe-book/shared";
@@ -315,5 +325,75 @@ describe("BulkIngredientEditorPage — import", () => {
     await userEvent.click(screen.getByRole("button", { name: "Close" }));
 
     expect(await within(getTable()).findByText("Saffron")).toBeInTheDocument();
+  });
+});
+
+describe("BulkIngredientEditorPage — bulk delete", () => {
+  async function selectRow(name: string) {
+    const row = screen.getByRole("button", { name: `Edit name for ${name}` }).closest("tr")!;
+    await userEvent.click(within(row).getAllByRole("checkbox")[0]!);
+  }
+
+  async function confirmDelete() {
+    await userEvent.click(screen.getByRole("button", { name: "Delete selected ingredients" }));
+    await userEvent.click(screen.getByRole("button", { name: "Confirm delete" }));
+  }
+
+  it("removes the selected ingredient from the book and the table", async () => {
+    await setupAndWait();
+    await selectRow("Cheese");
+    await confirmDelete();
+
+    expect(getIngredients(doc).map((i) => i.name)).toEqual(["Butter"]);
+    expect(screen.queryByRole("button", { name: "Edit name for Cheese" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Edit name for Butter" })).toBeInTheDocument();
+  });
+
+  it("names the recipes that use the ingredient in the confirmation", async () => {
+    const butterId = loadId(IngredientId, "------butter");
+    const recipe = createRecipe(doc, { title: "Shortbread", description: "v1" });
+    saveRecipe(doc, recipe.id, {
+      title: recipe.title,
+      version: {
+        id: randomId(RecipeVersionId),
+        recipe_id: recipe.id,
+        description: "With butter",
+        ingredients: [],
+        sections: [
+          {
+            kind: "section",
+            id: fixedId(SectionItemId, "s-main"),
+            contents: [
+              {
+                kind: "ingredient",
+                id: fixedId(SectionItemId, "i-butter"),
+                ingredient_id: butterId,
+              },
+            ],
+          },
+        ],
+        created_at: 1_000,
+      },
+      create_new_version: false,
+    });
+
+    await setupAndWait();
+    await selectRow("Butter");
+    await userEvent.click(screen.getByRole("button", { name: "Delete selected ingredients" }));
+    const dialog = screen.getByRole("dialog", { name: "Confirm delete ingredients" });
+    expect(within(dialog).getByText(/1 recipe uses this ingredient/)).toBeInTheDocument();
+    expect(within(dialog).getByText("Shortbread")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Cancel delete" }));
+    expect(getIngredients(doc).map((i) => i.name)).toContain("Butter");
+    expect(getRecipe(doc, recipe.id)).toMatchObject({ title: "Shortbread" });
+  });
+
+  it("leaves the ingredient alone when the confirmation is cancelled", async () => {
+    await setupAndWait();
+    await selectRow("Cheese");
+    await userEvent.click(screen.getByRole("button", { name: "Delete selected ingredients" }));
+    await userEvent.click(screen.getByRole("button", { name: "Cancel delete" }));
+    expect(getIngredients(doc).map((i) => i.name)).toEqual(["Butter", "Cheese"]);
   });
 });

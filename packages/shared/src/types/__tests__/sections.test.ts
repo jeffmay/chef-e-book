@@ -6,6 +6,11 @@ import {
   type ContainerItem,
   type IngredientItem,
   type Instruction,
+  type Recipe,
+  RecipeId,
+  RecipeIngredientId,
+  RecipeVersionId,
+  type RecipeVersion,
   type Section,
   SectionItemId,
 } from "../recipe.ts";
@@ -14,7 +19,9 @@ import {
   collectIngredientItems,
   collectInstructions,
   computeTopIngredients,
+  findRecipesUsingIngredients,
   removeSectionItemsById,
+  versionIngredientIds,
 } from "../sections.ts";
 
 const FLOUR = fixedId(IngredientId, "flour");
@@ -231,5 +238,87 @@ describe("applySectionItemUpdates", () => {
       "Mix well",
       "Bake",
     ]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Which recipes use an ingredient
+// ---------------------------------------------------------------------------
+
+const SALT = fixedId(IngredientId, "salt");
+const SUGAR = fixedId(IngredientId, "sugar");
+
+function makeVersion(
+  key: string,
+  recipe_id: RecipeId,
+  parts: { ingredients?: IngredientId[]; sections?: Section[] },
+): RecipeVersion {
+  return {
+    id: fixedId(RecipeVersionId, key),
+    recipe_id,
+    description: key,
+    ingredients: (parts.ingredients ?? []).map((ingredient_id, n) => ({
+      id: fixedId(RecipeIngredientId, `${key}-row-${n}`),
+      ingredient_id,
+    })),
+    sections: parts.sections ?? [],
+    created_at: 1_000,
+  };
+}
+
+function makeRecipe(key: string, versions: (id: RecipeId) => RecipeVersion[]): Recipe {
+  const id = fixedId(RecipeId, key);
+  return { id, title: key, versions: versions(id), created_at: 1_000, updated_at: 1_000 };
+}
+
+describe("versionIngredientIds", () => {
+  it("gathers the top-level list, section rows, container rows and instruction targets", () => {
+    const recipe_id = fixedId(RecipeId, "r");
+    const version = makeVersion("v", recipe_id, {
+      ingredients: [SALT],
+      sections: [
+        section("s1", [
+          container("c1", [ingredientItem("i-a", BUTTER)]),
+          {
+            ...instruction("i-stir", "Stir"),
+            ingredient_ids: [FLOUR],
+          },
+          section("s2", [ingredientItem("i-b", SUGAR)]),
+        ]),
+      ],
+    });
+    expect(versionIngredientIds(version)).toEqual(new Set([SALT, BUTTER, FLOUR, SUGAR]));
+  });
+
+  it("is empty for a version with no ingredients", () => {
+    expect(versionIngredientIds(makeVersion("v", fixedId(RecipeId, "r"), {})).size).toBe(0);
+  });
+});
+
+describe("findRecipesUsingIngredients", () => {
+  const withSalt = makeRecipe("salty", (id) => [
+    makeVersion("salty-v1", id, { ingredients: [SALT] }),
+  ]);
+  const oldSugar = makeRecipe("sweet", (id) => [
+    makeVersion("sweet-v1", id, { ingredients: [SUGAR] }),
+    makeVersion("sweet-v2", id, { ingredients: [SALT] }),
+  ]);
+  const plain = makeRecipe("plain", (id) => [makeVersion("plain-v1", id, {})]);
+  const recipes = [withSalt, oldSugar, plain];
+
+  it("returns the recipes that use any of the ingredients, in the order given", () => {
+    expect(findRecipesUsingIngredients(recipes, [SALT]).map((r) => r.title)).toEqual([
+      "salty",
+      "sweet",
+    ]);
+  });
+
+  it("counts a use in an older version", () => {
+    expect(findRecipesUsingIngredients(recipes, [SUGAR]).map((r) => r.title)).toEqual(["sweet"]);
+  });
+
+  it("returns nothing for ingredients no recipe uses, or for no ingredients", () => {
+    expect(findRecipesUsingIngredients(recipes, [FLOUR])).toEqual([]);
+    expect(findRecipesUsingIngredients(recipes, [])).toEqual([]);
   });
 });

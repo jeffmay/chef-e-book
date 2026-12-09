@@ -223,6 +223,47 @@ describe("useIngredientStore — setParent", () => {
   });
 });
 
+describe("useIngredientStore — deleteIngredients", () => {
+  const CHEESE_ID = fixedId(IngredientId, "cheese");
+  const CHEDDAR_ID = fixedId(IngredientId, "cheddar");
+
+  function seedCheeses() {
+    addIngredient(doc, { ...BUTTER, id: CHEESE_ID, name: "Cheese" });
+    addIngredient(doc, { ...BUTTER, id: CHEDDAR_ID, name: "Cheddar", parent_id: CHEESE_ID });
+  }
+
+  it("removes the ingredients from the list", async () => {
+    const { result } = await renderStore(doc);
+    act(() => result.current.deleteIngredients([BUTTER_ID]));
+    expect(result.current.ingredients.find((i) => i.id === BUTTER_ID)).toBeUndefined();
+  });
+
+  it("moves a child of a deleted ingredient up to the next parent", async () => {
+    seedCheeses();
+    const { result } = await renderStore(doc);
+    act(() => result.current.deleteIngredients([CHEESE_ID]));
+    expect(result.current.ingredients.find((i) => i.id === CHEDDAR_ID)?.parent_id).toBeUndefined();
+  });
+
+  it("is one undo step that restores the ingredients and the children's parents", async () => {
+    seedCheeses();
+    const { result } = await renderStore(doc);
+    const undoManager = createBookUndoManager(doc);
+    undoManager.stopCapturing();
+
+    act(() => result.current.deleteIngredients([CHEESE_ID, BUTTER_ID]));
+    expect(result.current.ingredients.map((i) => i.id)).toEqual([CHEDDAR_ID]);
+
+    act(() => undoManager.undo());
+
+    expect(result.current.ingredients.map((i) => i.id).sort()).toEqual(
+      [BUTTER_ID, CHEESE_ID, CHEDDAR_ID].sort(),
+    );
+    expect(result.current.ingredients.find((i) => i.id === CHEDDAR_ID)?.parent_id).toBe(CHEESE_ID);
+    undoManager.destroy();
+  });
+});
+
 describe("useIngredientStore — name uniqueness", () => {
   // `doc` already holds BUTTER.
   it("reports the ingredient that already holds a name, as singular, plural, or any case", async () => {

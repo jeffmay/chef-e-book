@@ -7,6 +7,7 @@ import type { Measurement } from "../../types/measurement.ts";
 import {
   addIngredient,
   addLabelsToIngredients,
+  deleteIngredients,
   getIngredients,
   initFromKitchenwareTemplates,
   removeLabelsFromIngredients,
@@ -228,5 +229,67 @@ describe("initFromKitchenwareTemplates", () => {
     initFromKitchenwareTemplates(doc, [BUTTER_TEMPLATE]);
     const result = getIngredients(doc).find((i) => i.id === fixedId(IngredientId, "butter"));
     expect(result?.name).toBe("My Custom Butter");
+  });
+});
+
+describe("deleteIngredients", () => {
+  const CHEESE_ID = fixedId(IngredientId, "cheese");
+  const CHEDDAR_ID = fixedId(IngredientId, "cheddar");
+  const SHREDDED_ID = fixedId(IngredientId, "shredded");
+  const cheese: Ingredient = { ...BUTTER, id: CHEESE_ID, name: "Cheese" };
+  const cheddar: Ingredient = { ...BUTTER, id: CHEDDAR_ID, name: "Cheddar", parent_id: CHEESE_ID };
+  const shredded: Ingredient = {
+    ...BUTTER,
+    id: SHREDDED_ID,
+    name: "Shredded Cheddar",
+    parent_id: CHEDDAR_ID,
+  };
+
+  function parentOf(id: IngredientId): IngredientId | undefined {
+    return getIngredients(doc).find((i) => i.id === id)?.parent_id;
+  }
+
+  it("removes the listed ingredients and keeps the rest", () => {
+    addIngredient(doc, BUTTER);
+    addIngredient(doc, FLOUR);
+    deleteIngredients(doc, [BUTTER.id]);
+    expect(getIngredients(doc).map((i) => i.name)).toEqual(["Flour"]);
+  });
+
+  it("does nothing for an empty list or an unknown id", () => {
+    addIngredient(doc, BUTTER);
+    deleteIngredients(doc, []);
+    deleteIngredients(doc, [fixedId(IngredientId, "ghost")]);
+    expect(getIngredients(doc).map((i) => i.name)).toEqual(["Butter"]);
+  });
+
+  it("moves a child of a deleted ingredient up to the deleted one's parent", () => {
+    for (const i of [cheese, cheddar, shredded]) addIngredient(doc, i);
+    deleteIngredients(doc, [CHEDDAR_ID]);
+    expect(parentOf(SHREDDED_ID)).toBe(CHEESE_ID);
+  });
+
+  it("makes a child a root when its whole ancestry is deleted", () => {
+    for (const i of [cheese, cheddar, shredded]) addIngredient(doc, i);
+    deleteIngredients(doc, [CHEESE_ID, CHEDDAR_ID]);
+    expect(getIngredients(doc).map((i) => i.id)).toEqual([SHREDDED_ID]);
+    expect(parentOf(SHREDDED_ID)).toBeUndefined();
+  });
+
+  it("leaves the children's other fields alone", () => {
+    for (const i of [cheese, cheddar]) addIngredient(doc, i);
+    deleteIngredients(doc, [CHEESE_ID]);
+    const result = getIngredients(doc).find((i) => i.id === CHEDDAR_ID);
+    expect(result?.name).toBe("Cheddar");
+    expect(result?.labels).toEqual(BUTTER.labels);
+    expect(result?.parent_id).toBeUndefined();
+  });
+
+  it("is a single transaction, so one undo restores everything", () => {
+    for (const i of [cheese, cheddar, shredded]) addIngredient(doc, i);
+    let transactions = 0;
+    doc.on("afterTransaction", () => (transactions += 1));
+    deleteIngredients(doc, [CHEESE_ID, CHEDDAR_ID]);
+    expect(transactions).toBe(1);
   });
 });
