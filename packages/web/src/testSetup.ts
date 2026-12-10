@@ -1,4 +1,4 @@
-import "@testing-library/jest-dom";
+import "@testing-library/jest-dom/vitest";
 
 // jsdom implements no layout, so `offsetParent` is always null. PrimeReact's
 // DomHandler.isVisible() checks offsetParent when positioning popup overlays

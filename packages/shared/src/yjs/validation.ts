@@ -11,7 +11,7 @@ export class ValidationError extends Error {
     companion: AnyCompanion,
     errors: type.errors,
     options: ValidationErrorOptions = {},
-    reason: string = `Invalid ${companion.name}:\n${errors.toTraversalError().message}`,
+    reason: string = `Invalid ${companion.name}:\n${errors.summary}`,
   ) {
     super(`${reason}${options.dataFrom ? ` (from ${options.dataFrom})` : ""}`);
     this.companion = companion;

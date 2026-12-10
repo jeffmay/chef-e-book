@@ -1,4 +1,4 @@
-import { type } from "arktype";
+import { type, byAncestorPath } from "arktype";
 import { ValidationError } from "../yjs/validation.ts";
 
 export function isDefined<V>(value: V | null | undefined): value is V {
@@ -26,7 +26,7 @@ export function assertValid<T>(
 ): asserts result is T {
   if (result instanceof type.errors) {
     throw new Error(
-      `${options?.message ? `${options.message}\n` : ""}\n${Object.entries(result.byAncestorPath).join("\n")}`,
+      `${options?.message ? `${options.message}\n` : ""}\n${Object.entries(byAncestorPath(result)).join("\n")}`,
     );
   }
 }

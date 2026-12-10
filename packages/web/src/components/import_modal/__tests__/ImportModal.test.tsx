@@ -31,7 +31,7 @@ import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createElement, type ReactNode } from "react";
 import * as Y from "yjs";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { BookDocContext } from "../../../contexts/docContext.ts";
 import { BookUndoContext, type BookUndo } from "../../../contexts/undoContext.ts";
 import { BOOK_REGISTRY_KEY } from "../../../storage/bookRegistry.ts";
@@ -108,7 +108,7 @@ function ingredientsFile(source: Y.Doc): File {
 }
 
 let doc: Y.Doc;
-let onClose: ReturnType<typeof vi.fn>;
+let onClose: Mock<() => void>;
 let undoManager: ReturnType<typeof createBookUndoManager>;
 
 function makeUndo(): BookUndo {
@@ -128,7 +128,7 @@ beforeEach(() => {
   doc = new Y.Doc();
   ensureBookMeta(doc, { id: ACTIVE_ID, name: "Active" });
   undoManager = createBookUndoManager(doc);
-  onClose = vi.fn();
+  onClose = vi.fn<() => void>();
 });
 
 afterEach(() => {

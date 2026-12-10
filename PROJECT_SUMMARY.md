@@ -7,6 +7,7 @@
 - [x] Default kitchenware CSV static asset (`packages/web/public/kitchenware.csv`) with 11 ingredients, 5 containers, 3 equipment; IDs left-padded to 12 chars with `"-"`; fetched and loaded by `useIngredientStore` on first page load if IndexedDB is empty
 - [x] Vite + React 19 web app scaffold with e-ink CSS design system
 - [x] Node.js + Express 5 sync server with Yjs document store endpoint
+- [x] All dependencies upgraded to their latest versions (TypeScript 7, ArkType 3, React Router 8, ESLint 10, Vitest 5, Vite 8.4); `arkenv` and `eslint-plugin-react` removed. PrimeReact 10 and PrimeIcons 7 are held because the next majors need a commercial license
 - [x] Sync server starts under plain `node` again (`npm run server`): shared code uses only erasable TypeScript, enforced by `erasableSyntaxOnly` and a startup test
 - [x] User selection (first-load page, localStorage persistence, per-user Yjs doc via y-indexeddb)
 - [x] Top nav bar: hamburger NavMenu, Undo button, UserMenu with profile settings link
@@ -73,7 +74,7 @@
 - [x] Branded `UserId`, `RecipeBookId`, `RecipeBookName` types in shared package; `snakeCaseName` unbranded arktype (trims + normalizes to snake_case via `string-ts` `snakeCase`, brandable for different types)
 - [x] Server storage layer: `DocumentStore` interface with three backends — `LocalMemoryStore` (in-memory Map, default for tests), `LocalFileStore` (filesystem, `./data/{bookId}.yjs`), `NetlifyBlobStore` (Netlify Blobs, store `"recipe-books"`, key `book-{bookId}`)
 - [x] `POST /sync` updated: removed `:user_id` URL param; body is now `{ book_id: string, update?: string }`; loads/saves through `DocumentStore` interface
-- [x] Server config via `arkenv`: `PORT`, `STORAGE_ENGINE` (`'local-memory' | 'local-file' | 'netlify-blobs'`), `NETLIFY_PROJECT_ID`
+- [x] Server config validated with ArkType from environment variables: `PORT`, `STORAGE_ENGINE` (`'local-memory' | 'local-file' | 'netlify-blobs'`), `NETLIFY_PROJECT_ID`
 - [x] Fixed Vite version hoisting: added `vite@^8.0.10` to root `devDependencies` so `@react-router/dev` resolves vite 8 (which has `isRunnableDevEnvironment`) instead of vite 5 (from vitest's dependency tree)
 - [x] `RecipeVersion` time fields — optional `estimated_time_seconds` (overrides the computed estimate) and `seconds_per_ingredient` (per-ingredient prep time); resolution chain: version value → RecipeBook setting → `VITE_DEFAULT_SECONDS_PER_INGREDIENT` build variable → 2-minute shared default (`DEFAULT_SECONDS_PER_INGREDIENT`)
 - [x] Shared section helpers (`types/sections.ts`) — `collectIngredientItems`, `collectInstructions`, `computeTopIngredients` (moved from `RecipeEditorPage`, re-exported there), `removeSectionItemsById`

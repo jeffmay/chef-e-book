@@ -1,7 +1,7 @@
 import { type, type Type } from "arktype";
 import { constantCase, snakeCase, type ConstantCase, type SnakeCase } from "string-ts";
 import type { NonEmptyTuple } from "type-fest";
-import type { Companion } from "./companion.ts";
+import type { AnyType, Companion } from "./companion.ts";
 
 /**
  * The expected shape of a companion object for generating and validating enums.
@@ -12,10 +12,20 @@ export interface EnumCompanion<N extends string, V extends readonly string[]> ex
   N,
   V[number]
 > {
-  readonly type: Type<V[number]>;
   readonly types: StringTypeEnum<V[number]>;
   readonly values: V;
   readonly enum: StringEnum<V[number]>;
+}
+
+/**
+ * An ArkType Type accepting exactly the given strings.
+ *
+ * The overload carries the literal union through: ArkType cannot compute the type of a Type built
+ * from a generic list of values.
+ */
+function enumeratedType<T extends string>(values: readonly T[]): AnyType<T>;
+function enumeratedType(values: readonly string[]): AnyType<string> {
+  return type.enumerated(...values);
 }
 
 /**
@@ -40,7 +50,7 @@ export function EnumCompanion<const N extends string, const V extends readonly s
   }
   const init: EnumCompanion<N, V> = {
     name,
-    type: type.enumerated(...values),
+    type: enumeratedType<V[number]>(values),
     types: types as StringTypeEnum<V[number]>,
     enum: enumeration as StringEnum<V[number]>,
     values,

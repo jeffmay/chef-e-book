@@ -4,10 +4,10 @@ import * as Y from "yjs";
 import type * as LegacyBookMigration from "../../storage/legacyBookMigration.ts";
 
 const mockDestroy = vi.fn();
-const MockIndexeddbPersistence = vi.fn().mockImplementation(() => ({
-  destroy: mockDestroy,
-  whenSynced: Promise.resolve(),
-}));
+// A `function`, not an arrow: the code under test calls this with `new`.
+const MockIndexeddbPersistence = vi.fn(function () {
+  return { destroy: mockDestroy, whenSynced: Promise.resolve() };
+});
 
 vi.mock("y-indexeddb", () => ({
   IndexeddbPersistence: MockIndexeddbPersistence,

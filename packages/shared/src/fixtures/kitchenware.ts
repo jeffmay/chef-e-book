@@ -49,15 +49,13 @@ const IngredientRow = Companion(
     Description: "string",
     "Default Measurement Type": MeasurementType.type,
     Labels: LabelNames.type,
-  }).pipe(
-    (row): IngredientTemplate => ({
-      kind: "ingredient",
-      id: fixedId(KitchenwareId, row["Unique ID"].trim()),
-      name: row["Description"],
-      default_measurement_type: row["Default Measurement Type"],
-      label_names: row["Labels"],
-    }),
-  ),
+  }).pipe((row): IngredientTemplate => ({
+    kind: "ingredient",
+    id: fixedId(KitchenwareId, row["Unique ID"].trim()),
+    name: row["Description"],
+    default_measurement_type: row["Default Measurement Type"],
+    label_names: row["Labels"],
+  })),
 );
 
 const ContainerRow = Companion(
@@ -66,14 +64,12 @@ const ContainerRow = Companion(
     "Unique ID": "string",
     Description: "string",
     Labels: LabelNames.type,
-  }).pipe(
-    (row): ContainerTemplate => ({
-      kind: "container",
-      id: fixedId(KitchenwareId, row["Unique ID"].trim()),
-      name: row["Description"],
-      label_names: row["Labels"],
-    }),
-  ),
+  }).pipe((row): ContainerTemplate => ({
+    kind: "container",
+    id: fixedId(KitchenwareId, row["Unique ID"].trim()),
+    name: row["Description"],
+    label_names: row["Labels"],
+  })),
 );
 
 const EquipmentRow = Companion(
@@ -82,14 +78,12 @@ const EquipmentRow = Companion(
     "Unique ID": "string",
     Description: "string",
     Labels: LabelNames.type,
-  }).pipe(
-    (row): EquipmentTemplate => ({
-      kind: "equipment",
-      id: fixedId(KitchenwareId, row["Unique ID"].trim()),
-      name: row["Description"],
-      label_names: row["Labels"],
-    }),
-  ),
+  }).pipe((row): EquipmentTemplate => ({
+    kind: "equipment",
+    id: fixedId(KitchenwareId, row["Unique ID"].trim()),
+    name: row["Description"],
+    label_names: row["Labels"],
+  })),
 );
 
 export function parseKitchenwareCsv(csv: string): KitchenwareTemplate[] {
