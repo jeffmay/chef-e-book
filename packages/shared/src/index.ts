@@ -58,3 +58,4 @@ export * from "./ingest/assembleRecipeExport.ts";
 export * from "./ingest/dataset/recipeDatasetRow.ts";
 export * from "./ingest/dataset/datasetRowToCandidate.ts";
 export * from "./ingest/dataset/parseRecipeDataset.ts";
+export * from "./ai/index.ts";
