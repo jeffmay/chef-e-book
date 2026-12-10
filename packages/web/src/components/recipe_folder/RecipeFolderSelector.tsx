@@ -34,6 +34,9 @@ function buildPath(folders: RecipeFolder[], id: RecipeFolderId): string {
   return find(folders, id)?.join(" / ") ?? id;
 }
 
+/** The tree key of the `rootLabel` entry; folder ids are 12 characters, so it cannot be one. */
+const ROOT_KEY = "root";
+
 export type RecipeFolderSelectorProps = {
   readonly value: RecipeFolderId | undefined;
   readonly folders: readonly RecipeFolder[];
@@ -41,6 +44,11 @@ export type RecipeFolderSelectorProps = {
   readonly onCreateFolder: (name: string, parent_id?: RecipeFolderId) => RecipeFolder;
   readonly ariaLabel?: string;
   readonly placeholder?: string;
+  /**
+   * Adds an entry for "no folder" with this name, shown while nothing is chosen, so a user who
+   * picks a folder can go back to the top level.
+   */
+  readonly rootLabel?: string;
 };
 
 export function RecipeFolderSelector({
@@ -50,18 +58,22 @@ export function RecipeFolderSelector({
   onCreateFolder,
   ariaLabel = "Select folder",
   placeholder = "— No folder —",
+  rootLabel,
 }: RecipeFolderSelectorProps) {
   const uid = useId();
   const [adding, setAdding] = useState(false);
   const [newName, setNewName] = useState("");
 
-  const treeNodes = useMemo(() => (folders as RecipeFolder[]).map(folderToNode), [folders]);
+  const treeNodes = useMemo(() => {
+    const nodes = (folders as RecipeFolder[]).map(folderToNode);
+    return rootLabel === undefined ? nodes : [{ key: ROOT_KEY, label: rootLabel }, ...nodes];
+  }, [folders, rootLabel]);
   const selectedPath = value !== undefined ? buildPath(folders as RecipeFolder[], value) : "";
   const nameError = adding && newName.trim() === "" ? "Subfolder name is required" : null;
 
   function handleChange(e: TreeSelectChangeEvent): void {
     const v = e.value;
-    if (v === null || v === undefined || v === "") {
+    if (v === null || v === undefined || v === "" || v === ROOT_KEY) {
       onChange(undefined);
     } else if (typeof v === "string") {
       onChange(loadId(RecipeFolderIdCompanion, v));
@@ -86,7 +98,7 @@ export function RecipeFolderSelector({
     <div className="recipe-folder-selector-root">
       <div className="recipe-folder-selector-input-row">
         <TreeSelect
-          value={value ?? null}
+          value={value ?? (rootLabel === undefined ? null : ROOT_KEY)}
           options={treeNodes}
           onChange={handleChange}
           selectionMode="single"

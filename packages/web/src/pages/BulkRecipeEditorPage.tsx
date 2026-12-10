@@ -1,5 +1,6 @@
 import {
   folderDescendantIds,
+  type OrphanHandling,
   type Recipe,
   type RecipeFolder,
   type RecipeFolderId,
@@ -22,6 +23,7 @@ import {
 import { ExportNotice } from "../components/export_notice/ExportNotice.tsx";
 import { ImportModal } from "../components/import_modal/ImportModal.tsx";
 import { Modal } from "../components/modal/Modal.tsx";
+import { MoveDialog } from "../components/move_dialog/MoveDialog.tsx";
 import { RecipeLabelTable } from "../components/recipe_label_table/RecipeLabelTable.tsx";
 import { useBookExport } from "../hooks/useBookExport.ts";
 import { useLocalViewState } from "../hooks/useLocalViewState.ts";
@@ -226,7 +228,7 @@ export function BulkRecipeEditorPage() {
   const { doc } = useBookDoc();
   const { recipes, removeRecipesAndVersions, merge } = useRecipeStore();
   const { exportRecipesFile, summary: exportSummary, dismissSummary } = useBookExport();
-  const { folders, flatFolders, createFolder, updateFolder, deleteFolders } =
+  const { folders, flatFolders, createFolder, updateFolder, deleteFolders, moveItems } =
     useRecipeFolderStore();
   const { recipeLabels, deleteRecipeLabels } = useRecipeLabelStore();
   const startSession = useStartSession();
@@ -262,6 +264,7 @@ export function BulkRecipeEditorPage() {
   const [mergeName, setMergeName] = useState("");
   const [mergeError, setMergeError] = useState<string | null>(null);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [showMove, setShowMove] = useState(false);
 
   // Inline folder-creation state.
   const [creatingFolder, setCreatingFolder] = useState<CreatingFolderState>(FOLDER_IDLE);
@@ -270,6 +273,7 @@ export function BulkRecipeEditorPage() {
   // Inline folder-rename state.
   const [editingFolder, setEditingFolder] = useState<EditingFolderState>(FOLDER_EDIT_IDLE);
 
+  const moveBtnRef = useRef<HTMLButtonElement>(null);
   const deleteBtnRef = useRef<HTMLButtonElement>(null);
   const mergeFormRef = useRef<HTMLFormElement>(null);
   const renameFolderFormRef = useRef<HTMLFormElement>(null);
@@ -442,6 +446,17 @@ export function BulkRecipeEditorPage() {
     deleteBtnRef.current?.focus();
   }
 
+  function handleMove(destination: RecipeFolderId | undefined, orphans: OrphanHandling): void {
+    moveItems({ folder_ids: selectedFolderArray, recipe_ids: selectedArray, destination }, orphans);
+    clearSelection();
+    setShowMove(false);
+  }
+
+  function handleMoveCancel(): void {
+    setShowMove(false);
+    moveBtnRef.current?.focus();
+  }
+
   function handleMergeCancel(): void {
     setShowMergeForm(false);
     setMergeName("");
@@ -597,6 +612,19 @@ export function BulkRecipeEditorPage() {
               Export
             </button>
           )}
+          {(someSelected || someFoldersSelected) && (
+            <button
+              ref={moveBtnRef}
+              type="button"
+              className="bulk-recipe-editor-bulk-btn"
+              onClick={() => setShowMove(true)}
+              aria-label={`Move selected ${joinWords(
+                deleteParts.filter((p) => p.noun !== "version").map((p) => `${p.noun}s`),
+              )}`}
+            >
+              Move
+            </button>
+          )}
           <button
             ref={deleteBtnRef}
             type="button"
@@ -672,6 +700,18 @@ export function BulkRecipeEditorPage() {
 
       {exportSummary !== null && (
         <ExportNotice summary={exportSummary} onDismiss={dismissSummary} />
+      )}
+
+      {showMove && (someSelected || someFoldersSelected) && (
+        <MoveDialog
+          folderIds={selectedFolderArray}
+          recipeIds={selectedArray}
+          flatFolders={flatFolders}
+          recipes={recipes}
+          onCreateFolder={createFolder}
+          onMove={handleMove}
+          onCancel={handleMoveCancel}
+        />
       )}
 
       {/* Delete confirm dialog */}
