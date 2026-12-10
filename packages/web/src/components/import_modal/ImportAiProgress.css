@@ -1,0 +1,13 @@
+.import-ai-progress {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+  width: 60vw;
+  max-width: 100%;
+}
+
+@media (max-width: 600px) {
+  .import-ai-progress {
+    width: 80vw;
+  }
+}

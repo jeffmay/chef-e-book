@@ -4,6 +4,7 @@ import { collectContainerIds, collectIngredientIds } from "../export/buildExport
 import type { RecipeBookExport } from "../export/recipeBookExport.ts";
 import { buildNameIndex, findNameClash } from "../names/nameIndex.ts";
 import { ingredientNameKey, labelNameKey } from "../names/nameKey.ts";
+import { wouldCreateParentLoop } from "../types/ancestry.ts";
 import { randomId } from "../types/ids.ts";
 import {
   type Container,
@@ -459,19 +460,6 @@ export function planImport(
       }
       return labels;
     };
-    /** Whether giving `id` this parent would make a loop, counting the overwrites planned so far. */
-    const wouldLoop = (id: Id, parent: Id): boolean => {
-      const seen = new Set<Id>();
-      for (
-        let at: Id | undefined = parent;
-        at !== undefined && !seen.has(at);
-        at = effectiveParent(at)
-      ) {
-        if (at === id) return true;
-        seen.add(at);
-      }
-      return false;
-    };
     const planOverwrite = (item: Item, existing: Existing) => {
       const overwrite = args.overwrite;
       if (overwrite === undefined) return undefined;
@@ -503,7 +491,8 @@ export function planImport(
       let parent: Id | undefined = existing.parent_id;
       const fileParent = resolveParent(item);
       if (fileParent !== undefined && fileParent !== existing.parent_id) {
-        if (fileParent === existing.id || wouldLoop(existing.id, fileParent)) {
+        // Counts the overwrites planned so far, through `effectiveParent`
+        if (wouldCreateParentLoop(effectiveParent, existing.id, fileParent)) {
           warn(
             `"${existing.name}" keeps its parent: the file's parent would make a loop in the book.`,
           );

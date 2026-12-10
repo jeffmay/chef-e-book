@@ -1,0 +1,21 @@
+.import-ai-options {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+  border: var(--border-width) solid var(--color-border);
+  padding: var(--spacing-xs) var(--spacing-sm);
+  margin: 0;
+}
+
+.import-ai-options-choice {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+}
+
+.import-ai-options-tasks {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+  padding-left: var(--spacing-sm);
+}
