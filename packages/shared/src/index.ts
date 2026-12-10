@@ -20,6 +20,7 @@ export * from "./math/fraction.ts";
 export * from "./math/units.ts";
 export * from "./math/estimation.ts";
 export * from "./fixtures/kitchenware.ts";
+export * from "./kitchenware/commonEquipment.ts";
 export * from "./yjs/ingredientStore.ts";
 export * from "./yjs/containerStore.ts";
 export * from "./yjs/labelStore.ts";

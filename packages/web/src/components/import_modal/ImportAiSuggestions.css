@@ -37,3 +37,8 @@
   align-items: flex-start;
   gap: var(--spacing-xs);
 }
+
+.import-ai-suggestions-steps {
+  margin: 0;
+  padding-left: calc(var(--spacing-sm) * 3);
+}

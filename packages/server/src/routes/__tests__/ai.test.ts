@@ -190,3 +190,68 @@ describe("POST /ai/organize-ingredients", () => {
     expect(response.status).toBe(400);
   });
 });
+
+describe("POST /ai/interpret-instructions", () => {
+  const body = {
+    ingredients: [
+      { id: "flour", name: "Flour" },
+      { id: "egg", name: "Egg" },
+    ],
+    equipment: [{ id: "oven", name: "Oven" }],
+    blocks: [
+      { id: "one", text: "Beat the egg. Bake for 20-25 minutes." },
+      { id: "two", text: "Lovely with tea." },
+    ],
+  };
+
+  it("turns the model's numbered answers into steps, one block per prompt", async () => {
+    const { runner, prompts } = fakeRunner((prompt) => ({
+      blocks: prompt.includes("Lovely")
+        ? [{ block: 1, steps: [] }]
+        : [
+            {
+              block: 1,
+              steps: [
+                { action: "Beat", text: "Beat the egg.", ingredients: [2, 7] },
+                { action: "Bake", text: "Bake for 20-25 minutes.", equipment: 1 },
+                { action: " ", text: "" },
+              ],
+            },
+            { block: 9, steps: [{ action: "Invent", text: "x" }] },
+          ],
+    }));
+
+    const response = await request(createTestApp(runner))
+      .post("/ai/interpret-instructions")
+      .send(body);
+
+    expect(response.body).toEqual({
+      blocks: [
+        {
+          id: "one",
+          steps: [
+            { instruction: "Beat", description: "Beat the egg.", ingredient_ids: ["egg"] },
+            {
+              instruction: "Bake",
+              description: "Bake for 20-25 minutes.",
+              ingredient_ids: [],
+              equipment_id: "oven",
+              duration_seconds: 1500,
+            },
+          ],
+        },
+      ],
+    });
+    expect(prompts).toHaveLength(2);
+    expect(prompts[0]).toContain('Ingredients: 1 "Flour", 2 "Egg"');
+    expect(prompts[1]).toContain('Block 1: "Lovely with tea."');
+  });
+
+  it("rejects a body without blocks", async () => {
+    const response = await request(createTestApp(createDisabledRunner()))
+      .post("/ai/interpret-instructions")
+      .send({ ingredients: [], equipment: [] });
+
+    expect(response.status).toBe(400);
+  });
+});

@@ -1,5 +1,6 @@
 import {
   type ImportPlan,
+  type InstructionChangeRow,
   isEmptyImportPlan,
   type OrganizeRow,
   type RecipeMatchAction,
@@ -18,6 +19,7 @@ export type ImportPreviewStepProps = ReadonlyDeep<{
   hasKitchenware: boolean;
   overwriteKitchenware: boolean;
   suggestionRows: OrganizeRow[] | null;
+  instructionRows: InstructionChangeRow[];
   rejected: Set<string>;
   existingNames: string[];
   hasRecipes: boolean;
@@ -39,6 +41,7 @@ export function ImportPreviewStep({
   hasKitchenware,
   overwriteKitchenware,
   suggestionRows,
+  instructionRows,
   rejected,
   existingNames,
   hasRecipes,
@@ -98,6 +101,7 @@ export function ImportPreviewStep({
         {suggestionRows !== null && (
           <ImportAiSuggestions
             rows={suggestionRows}
+            instructionRows={instructionRows}
             rejected={rejected}
             existingNames={existingNames}
             hasRecipes={hasRecipes}

@@ -1,11 +1,13 @@
-import type { OrganizeRow, SuggestionEdit } from "@recipe-book/shared";
+import type { InstructionChangeRow, OrganizeRow, SuggestionEdit } from "@recipe-book/shared";
 import type { ReadonlyDeep } from "type-fest";
+import { humanizeSeconds } from "../duration/humanizeSeconds.ts";
 import { EditButton } from "../row_actions/EditButton.tsx";
 import { ImportAiSuggestionEditor } from "./ImportAiSuggestionEditor.tsx";
 import "./ImportAiSuggestions.css";
 
 export type ImportAiSuggestionsProps = ReadonlyDeep<{
   rows: OrganizeRow[];
+  instructionRows: InstructionChangeRow[];
   /** The `suggestion_id`s turned down. */
   rejected: ReadonlySet<string>;
   /** The ingredients the book or the file already has. */
@@ -19,9 +21,21 @@ export type ImportAiSuggestionsProps = ReadonlyDeep<{
   onEdit: (suggestionId: string, edit: SuggestionEdit, includeShared: boolean) => void;
 }>;
 
-/** What the model suggested, each accepted unless unticked, and each open to change. */
+function stepSummary(step: ReadonlyDeep<InstructionChangeRow["steps"][number]>): string {
+  return [
+    step.instruction,
+    step.ingredient_names.join(", "),
+    step.equipment_name,
+    step.duration_seconds === undefined ? "" : humanizeSeconds(step.duration_seconds),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+/** What the model suggested, each accepted unless unticked; ingredient changes are open to edit. */
 export function ImportAiSuggestions({
   rows,
+  instructionRows,
   rejected,
   existingNames,
   hasRecipes,
@@ -30,7 +44,9 @@ export function ImportAiSuggestions({
   onToggle,
   onEdit,
 }: ImportAiSuggestionsProps) {
-  if (rows.length === 0) return <p>The AI had no suggestions.</p>;
+  if (rows.length === 0 && instructionRows.length === 0) {
+    return <p>The AI had no suggestions.</p>;
+  }
   const proposedNames = rows.filter((row) => row.new_target).map((row) => row.target_name);
   return (
     <fieldset className="import-ai-suggestions">
@@ -79,6 +95,26 @@ export function ImportAiSuggestions({
                 {row.reason !== undefined && <small>{row.reason}</small>}
               </>
             )}
+          </li>
+        ))}
+        {instructionRows.map((row) => (
+          <li key={row.suggestion_id} className="import-ai-suggestions-row">
+            <label className="import-ai-suggestions-choice">
+              <input
+                type="checkbox"
+                id={`import-ai-suggestion-${row.suggestion_id}`}
+                checked={!rejected.has(row.suggestion_id)}
+                onChange={() => onToggle(row.suggestion_id)}
+              />
+              <span>
+                <strong>{row.recipe_title}</strong>: {row.text}
+              </span>
+            </label>
+            <ul className="import-ai-suggestions-steps">
+              {row.steps.map((step, i) => (
+                <li key={i}>{stepSummary(step)}</li>
+              ))}
+            </ul>
           </li>
         ))}
       </ul>

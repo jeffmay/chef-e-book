@@ -13,8 +13,8 @@ import {
   IngredientId,
   type OrganizeIngredientsResponse,
   RecipeBookId,
-  SectionItemId,
   runAsUndoStep,
+  SectionItemId,
   serializeRecipeBookExport,
 } from "@recipe-book/shared";
 import { act, render, screen } from "@testing-library/react";
@@ -30,6 +30,7 @@ import { flushAsyncEffects } from "../../../testUtils.ts";
 const client = vi.hoisted(() => ({
   fetchAiStatus: vi.fn<() => Promise<AiStatusResponse>>(),
   organizeIngredients: vi.fn(),
+  interpretInstructions: vi.fn(),
 }));
 vi.mock("../../../server/serverAiClient.ts", () => client);
 vi.mock("../../../config.ts", () => ({ SERVER_URL: "http://server.test" }));
@@ -74,6 +75,48 @@ const BOTH: OrganizeResult = {
   value: { suggestions: [under(CHEDDAR_ID), under(CREAM_ID)] },
 };
 
+const BLOCK_ID = fixedId(SectionItemId, "block");
+
+const STEPS = {
+  ok: true,
+  value: {
+    blocks: [
+      {
+        id: BLOCK_ID,
+        steps: [
+          { instruction: "Grate", description: "Grate the cheese.", ingredient_ids: [] },
+          {
+            instruction: "Bake",
+            description: "Bake for 10 minutes.",
+            ingredient_ids: [],
+            duration_seconds: 600,
+          },
+        ],
+      },
+    ],
+  },
+};
+
+function recipeFile(): File {
+  const source = new Y.Doc();
+  const recipe = createRecipe(source, {
+    title: "Toast",
+    description: "v1",
+    sections: [
+      {
+        kind: "section",
+        id: fixedId(SectionItemId, "method"),
+        contents: [
+          { kind: "text_block", id: BLOCK_ID, text: "Grate the cheese. Bake for 10 minutes." },
+        ],
+      },
+    ],
+  });
+  return new File([serializeRecipeBookExport(exportRecipes(source, [recipe.id]))], "toast.json", {
+    type: "application/json",
+  });
+}
+
 let doc: Y.Doc;
 let undoManager: ReturnType<typeof createBookUndoManager>;
 
@@ -85,6 +128,7 @@ beforeEach(() => {
   undoManager = createBookUndoManager(doc);
   client.fetchAiStatus.mockReset().mockResolvedValue({ available: true, engine: "ollama" });
   client.organizeIngredients.mockReset().mockResolvedValue(BOTH);
+  client.interpretInstructions.mockReset().mockResolvedValue(STEPS);
 });
 
 afterEach(() => {
@@ -494,5 +538,126 @@ describe("merging duplicates", () => {
 
     expect(parentOf("Parsley for garnish")).toBe("Parsley");
     expect(soupRow()).not.toHaveProperty("notes");
+  });
+});
+
+describe("interpreting instructions", () => {
+  async function interpret() {
+    const user = await renderModal("recipes");
+    await user.upload(screen.getByLabelText("Export file"), recipeFile());
+    await user.click(await screen.findByRole("checkbox", { name: "Use server AI" }));
+    await user.click(screen.getByRole("checkbox", { name: "Interpret instructions" }));
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    return user;
+  }
+
+  const importedContents = () => getRecipes(doc)[0]?.versions.at(-1)?.sections[0]?.contents;
+
+  it("imports the text as steps that keep its words", async () => {
+    const user = await interpret();
+
+    const suggested = await screen.findByRole("group", { name: "AI suggestions" });
+    expect(suggested).toHaveTextContent("Bake · 10 min");
+    await user.click(screen.getByRole("button", { name: "Import" }));
+
+    expect(importedContents()).toMatchObject([
+      { kind: "instruction", instruction: "Grate", description: "Grate the cheese." },
+      { kind: "instruction", instruction: "Bake", duration_seconds: 600 },
+    ]);
+    expect(client.organizeIngredients).not.toHaveBeenCalled();
+  });
+
+  it("keeps the text of a rejected block", async () => {
+    const user = await interpret();
+    await screen.findByRole("group", { name: "AI suggestions" });
+
+    await user.click(screen.getByRole("checkbox", { name: /^Toast: Grate the cheese/ }));
+    await user.click(screen.getByRole("button", { name: "Import" }));
+
+    expect(importedContents()).toMatchObject([{ kind: "text_block" }]);
+  });
+
+  it("says how many recipes are done, and retries from the one that failed", async () => {
+    client.interpretInstructions.mockResolvedValueOnce({
+      ok: false,
+      reason: "timeout",
+      message: "Ollama did not answer.",
+    });
+    const user = await interpret();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Ollama did not answer.");
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Interpreting instructions: 0 of 1 recipes",
+    );
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+
+    expect(await screen.findByRole("group", { name: "AI suggestions" })).toBeInTheDocument();
+    expect(client.interpretInstructions).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the ingredient on a step when the ingredient is merged away", async () => {
+    const source = new Y.Doc();
+    const garnish = fixedId(IngredientId, "garnish");
+    addIngredient(source, ingredient(garnish, "Parsley for garnish"));
+    const recipe = createRecipe(source, {
+      title: "Soup",
+      description: "v1",
+      sections: [
+        {
+          kind: "section",
+          id: fixedId(SectionItemId, "method"),
+          contents: [
+            { kind: "ingredient", id: fixedId(SectionItemId, "row"), ingredient_id: garnish },
+            { kind: "text_block", id: BLOCK_ID, text: "Scatter the parsley." },
+          ],
+        },
+      ],
+    });
+    addIngredient(doc, ingredient(fixedId(IngredientId, "parsley"), "Parsley"));
+    client.interpretInstructions.mockResolvedValue({
+      ok: true,
+      value: {
+        blocks: [
+          {
+            id: String(BLOCK_ID),
+            steps: [
+              {
+                instruction: "Scatter",
+                description: "Scatter the parsley.",
+                ingredient_ids: [String(garnish)],
+              },
+            ],
+          },
+        ],
+      },
+    });
+    const user = await renderModal("recipes");
+    await user.upload(
+      screen.getByLabelText("Export file"),
+      new File([serializeRecipeBookExport(exportRecipes(source, [recipe.id]))], "soup.json", {
+        type: "application/json",
+      }),
+    );
+    await user.click(await screen.findByRole("checkbox", { name: "Use server AI" }));
+    await user.click(screen.getByRole("checkbox", { name: "Organize ingredients" }));
+    await user.click(screen.getByRole("checkbox", { name: "Interpret instructions" }));
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    await screen.findByRole("checkbox", { name: "Merge Parsley for garnish into Parsley" });
+    await user.click(screen.getByRole("button", { name: "Import" }));
+
+    expect(importedContents()).toMatchObject([
+      { kind: "ingredient", ingredient_id: fixedId(IngredientId, "parsley") },
+      { kind: "instruction", ingredient_ids: [fixedId(IngredientId, "parsley")] },
+    ]);
+  });
+
+  it("is not offered when only ingredients are imported", async () => {
+    const user = await renderModal();
+    await toOptions(user);
+    await user.click(screen.getByRole("checkbox", { name: "Use server AI" }));
+
+    expect(
+      screen.queryByRole("checkbox", { name: "Interpret instructions" }),
+    ).not.toBeInTheDocument();
   });
 });

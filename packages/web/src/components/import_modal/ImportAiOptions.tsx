@@ -8,10 +8,14 @@ export type ImportAiOptionsProps = ReadonlyDeep<{
   status: AiStatusResponse | null;
   useAi: boolean;
   organize: boolean;
+  interpret: boolean;
+  /** Whether what is being imported has recipes, whose text could be interpreted. */
+  canInterpret: boolean;
   onUseAiChange: (useAi: boolean) => void;
   onOrganizeChange: (organize: boolean) => void;
   /** Asks the server again. Absent when there is none to ask. */
   onRecheck?: (() => void) | undefined;
+  onInterpretChange: (interpret: boolean) => void;
 }>;
 
 /** Whether to have the server's model tidy up what is imported, and which jobs to give it. */
@@ -19,9 +23,12 @@ export function ImportAiOptions({
   status,
   useAi,
   organize,
+  interpret,
+  canInterpret,
   onUseAiChange,
   onOrganizeChange,
   onRecheck,
+  onInterpretChange,
 }: ImportAiOptionsProps) {
   const available = status?.available === true;
   const useAiRef = useRef<HTMLInputElement>(null);
@@ -71,6 +78,20 @@ export function ImportAiOptions({
             Organize ingredients
           </label>
           <small>Suggests parent ingredients. You review them before anything is imported.</small>
+          {canInterpret && (
+            <>
+              <label className="import-ai-options-choice">
+                <input
+                  type="checkbox"
+                  id="import-ai-interpret"
+                  checked={interpret}
+                  onChange={(e) => onInterpretChange(e.target.checked)}
+                />
+                Interpret instructions
+              </label>
+              <small>Turns each recipe's written method into steps. You review them too.</small>
+            </>
+          )}
         </div>
       )}
     </fieldset>

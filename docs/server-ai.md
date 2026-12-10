@@ -88,6 +88,17 @@ creates the ingredient.
 On the preview, "✎" changes what a suggestion does (merge into, or put under) and with which
 ingredient: one the book or the file has, or a new name.
 
+## Interpret instructions
+
+`POST /ai/interpret-instructions` reads one recipe's blocks of text into steps: an action verb, the
+ingredients and equipment it uses, how long it takes, and the part of the text it came from. The
+model only has to show where each step starts; the text is cut there, so nothing in it is lost or
+reworded. If its pieces cannot be found in the block, the whole text goes on a single step.
+
+Durations are **not** asked of the model, which mistakes temperatures for times: they are read from
+each step's words (`parseDurationSeconds`), taking the longer end of a range. Blocks are sent one per
+prompt, because a small model given several skips some.
+
 ## Security
 
 The server has **no authentication**. `CORS_ORIGINS` only limits which web pages a browser will let
