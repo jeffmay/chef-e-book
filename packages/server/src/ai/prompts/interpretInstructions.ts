@@ -7,6 +7,7 @@ import {
 } from "@recipe-book/shared";
 import { type } from "arktype";
 import { AiRunnerError, type AiRunner } from "../aiRunner.ts";
+import { mentionsEquipment } from "./mentionsEquipment.ts";
 import { parseDurationSeconds } from "./parseDuration.ts";
 
 /** One block per prompt: given several, small models skip some of them. */
@@ -55,8 +56,8 @@ function toStep(
 ): InterpretedStep | undefined {
   const instruction = step.action.trim();
   if (instruction === "") return undefined;
-  const equipment =
-    step.equipment === undefined ? undefined : request.equipment[step.equipment - 1];
+  const picked = step.equipment === undefined ? undefined : request.equipment[step.equipment - 1];
+  const equipment = picked && mentionsEquipment(step.text, picked.name) ? picked : undefined;
   const seconds = parseDurationSeconds(step.text);
   return {
     instruction,

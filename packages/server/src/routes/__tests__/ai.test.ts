@@ -212,7 +212,8 @@ describe("POST /ai/interpret-instructions", () => {
             {
               block: 1,
               steps: [
-                { action: "Beat", text: "Beat the egg.", ingredients: [2, 7] },
+                // The text names no oven, so the equipment is dropped
+                { action: "Beat", text: "Beat the egg.", ingredients: [2, 7], equipment: 1 },
                 { action: "Bake", text: "Bake for 20-25 minutes.", equipment: 1 },
                 { action: " ", text: "" },
               ],
