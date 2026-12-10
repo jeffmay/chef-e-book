@@ -404,6 +404,8 @@ Recursive tree structure for organizing recipes. Stored flat in `"recipe_folders
 
 **Loops of parents** can be stored: two devices can each move a folder into the other, which is valid on each and a loop once the updates merge. `getRecipeFoldersFlat` (and `buildFolderTree`) break them with `breakFolderLoops`: every folder in a loop is shown at the top level, and folders hanging off it stay inside their parent, so all devices show the same thing. **Reading never writes.** Every edit or removal of a folder (`updateRecipeFolder`, `deleteRecipeFolder`, `deleteRecipeFolders`, `moveRecipesAndFolders`) first stores that same repair (`repairFolderLoops`) in its own transaction, so changing one folder of a loop never pulls another back inside it. Read folders through `getRecipeFoldersFlat`, never straight from the `recipe_folders` map.
 
+**A recipe naming a folder the book does not have** can also be stored: one device deletes a folder while another moves or creates a recipe in it. `getRecipes` / `getRecipe` leave its `parent_folder_id` off (`hasRecipeFolder`, which also counts an unreadable folder entry as missing), so every device shows it at the top level, and move, delete, export and import treat it as a top-level recipe. **Reading never writes**: the stored id stays until an edit rewrites the recipe, so a folder that comes back (an Undo of its deletion) takes the recipe with it until then. Read recipes through these functions, never straight from the `recipes` map. Because the result depends on both maps, `useRecipeStore` observes `recipes` and `recipe_folders`.
+
 > Backward-compat aliases: `RecipeGroupId = RecipeFolderId`, `RecipeGroup = RecipeFolder`.
 
 ## UI Pages & Components

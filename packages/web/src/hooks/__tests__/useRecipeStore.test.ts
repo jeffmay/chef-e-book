@@ -2,6 +2,8 @@ import {
   assertNotValidationError,
   createBookUndoManager,
   createRecipe,
+  createRecipeFolder,
+  deleteRecipeFolder,
   getRecipe,
   randomId,
   RecipeVersionId,
@@ -110,5 +112,17 @@ describe("useRecipeStore — removeRecipesAndVersions", () => {
       result.current.recipes.find((r) => r.title === "Pie")?.versions.map((v) => v.description),
     ).toEqual(["Draft", "Final"]);
     undoManager.destroy();
+  });
+});
+
+describe("useRecipeStore — a recipe whose folder is removed", () => {
+  it("moves it to the top level when only the folders change", async () => {
+    const soups = createRecipeFolder(doc, "Soups");
+    createRecipe(doc, { title: "Stew", description: "Draft", parent_folder_id: soups.id });
+    const { result } = await renderStore();
+    expect(result.current.recipes[0]?.parent_folder_id).toBe(soups.id);
+
+    act(() => deleteRecipeFolder(doc, soups.id));
+    expect(result.current.recipes[0]?.parent_folder_id).toBeUndefined();
   });
 });

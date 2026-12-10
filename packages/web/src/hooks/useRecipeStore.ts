@@ -12,6 +12,7 @@ import {
   deleteRecipeVersions,
   deleteRecipes,
   getRecipe,
+  getRecipeFolderYmap,
   getRecipeYmap,
   getRecipes,
   mergeRecipes,
@@ -44,12 +45,18 @@ export function useRecipeStore(): RecipeStore {
 
   useEffect(() => {
     const map = getRecipeYmap(doc);
+    // The folder a recipe shows in depends on the folders too: removing one puts it at the top.
+    const folderMap = getRecipeFolderYmap(doc);
     function update() {
       setRecipes(getRecipes(doc));
     }
     map.observe(update);
+    folderMap.observe(update);
     whenSynced.then(() => setRecipes(getRecipes(doc)));
-    return () => map.unobserve(update);
+    return () => {
+      map.unobserve(update);
+      folderMap.unobserve(update);
+    };
   }, [doc, whenSynced]);
 
   return {
