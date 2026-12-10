@@ -1,18 +1,18 @@
 import { ensureBookMeta, fixedId, RecipeBookId, setBookName } from "@recipe-book/shared";
 import { act, renderHook } from "@testing-library/react";
 import * as Y from "yjs";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { flushAsyncEffects } from "../../testUtils.ts";
 import { useSyncBookName } from "../useSyncBookName.ts";
 
 const BOOK_ID = fixedId(RecipeBookId, "book-one");
 
 let doc: Y.Doc;
-let onNameChange: ReturnType<typeof vi.fn>;
+let onNameChange: Mock<(id: RecipeBookId, name: string) => void>;
 
 beforeEach(() => {
   doc = new Y.Doc();
-  onNameChange = vi.fn();
+  onNameChange = vi.fn<(id: RecipeBookId, name: string) => void>();
 });
 
 function renderSync(name: string, whenSynced: Promise<unknown> = Promise.resolve()) {

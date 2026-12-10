@@ -30,6 +30,8 @@ A local-first single-page web app for creating and managing recipes, with option
 
 ## Developer Setup
 
+Requires Node `^22.22.2 || ^24.15.0 || >=26` (`engines` in `package.json`; React Router 8 and jsdom set the floor). `.nvmrc` picks the version CI uses.
+
 First-time setup (installs external tools like `graphify`):
 
 ```
@@ -38,6 +40,13 @@ npm run setup
 ```
 
 `npm run setup` runs `scripts/setup.sh`, which installs `uv` (if missing) and then `uv tool install graphifyy`. The `graphify` command is used to maintain the knowledge graph at `graphify-out/`.
+
+### Dependency notes
+
+- **TypeScript is installed twice.** `@typescript/native` is TypeScript 7 and provides `tsc` (what `npm run typecheck` runs). The package named `typescript` is an alias of `@typescript/typescript6`, because typescript-eslint and other tools still need the compiler API that TypeScript 7 does not ship. Drop the alias once they support 7.
+- **`primereact` stays on 10 and `primeicons` on 7.** PrimeReact 11 and PrimeIcons 8 moved from MIT to the commercial PrimeUI license (a license key is required, with a free tier for those who qualify), and PrimeReact 11 is an unstyled rewrite. Do not bump either without the user's agreement.
+- **ArkType 3** cannot type a Type built from a generic parameter, so generic helpers use an overload or `.as<T>()` (see `types/enums.ts`, `types/sets.ts`, `types/ids.ts`). Errors are read with `errors.summary`; `ArkErrors` is not an array.
+- **Server settings** are validated with ArkType directly (`parseServerConfig` in `packages/server/src/config.ts`).
 
 ## Common Development Tasks
 
@@ -603,6 +612,10 @@ Recursive tree structure for organizing recipes. Stored flat in `"recipe_folders
 - **End-to-end tests:** Playwright - browser-dependent interaction testing and defect detection
 - **Typecheck:** `tsc --noEmit`
 - **Lint:** ESLint + Prettier
+
+### Mocking constructors
+
+A `vi.fn` that the code under test calls with `new` must be given a `function`, not an arrow (`vi.fn(function () { return { ... }; })`); Vitest cannot construct an arrow.
 
 ### Flushing async state updates inside `act(...)`
 

@@ -47,12 +47,7 @@ export type ImportOptions = ReadonlyDeep<{
 }>;
 
 export type ImportEntity =
-  | "ingredient"
-  | "container"
-  | "label"
-  | "recipe_label"
-  | "folder"
-  | "recipe";
+  "ingredient" | "container" | "label" | "recipe_label" | "folder" | "recipe";
 
 export type ImportAction =
   /** A new entry will be written. */

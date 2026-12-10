@@ -1,13 +1,13 @@
-import type { ConfigObject, Plugin } from "@eslint/core";
+import type { Plugin } from "@eslint/core";
 import js from "@eslint/js";
 import tsPlugin from "@typescript-eslint/eslint-plugin";
 import tsParser from "@typescript-eslint/parser";
 import importX from "eslint-plugin-import-x";
-import reactPlugin from "eslint-plugin-react";
 import reactHooksPlugin from "eslint-plugin-react-hooks";
+import { defineConfig } from "eslint/config";
 import globals from "globals";
 
-const config: ConfigObject[] = [
+export default defineConfig([
   js.configs.recommended,
   {
     files: ["packages/*/src/**/*.{ts,tsx}"],
@@ -25,8 +25,8 @@ const config: ConfigObject[] = [
     plugins: {
       "@typescript-eslint": tsPlugin as unknown as Plugin,
       "import-x": importX,
-      "react-hooks": reactHooksPlugin,
-      react: reactPlugin,
+      // Only meta and rules: the plugin's `configs` type is not a valid ESLint `Plugin`.
+      "react-hooks": { meta: reactHooksPlugin.meta, rules: reactHooksPlugin.rules },
     },
     settings: {
       "import-x/resolver": {
@@ -59,14 +59,6 @@ const config: ConfigObject[] = [
     },
   },
   {
-    files: ["packages/*/src/**/*.tsx"],
-    rules: {
-      "react/react-in-jsx-scope": "off",
-    },
-  },
-  {
     ignores: ["**/build/**", "**/dist/**", "**/node_modules/**", "graphify-out/**"],
   },
-];
-
-export default config;
+]);

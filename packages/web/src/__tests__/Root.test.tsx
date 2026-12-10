@@ -12,10 +12,10 @@ import {
 import { type } from "arktype";
 
 vi.mock("y-indexeddb", () => ({
-  IndexeddbPersistence: vi.fn().mockImplementation(() => ({
-    destroy: vi.fn(),
-    whenSynced: Promise.resolve(),
-  })),
+  // A `function`, not an arrow: the code under test calls this with `new`.
+  IndexeddbPersistence: vi.fn(function () {
+    return { destroy: vi.fn(), whenSynced: Promise.resolve() };
+  }),
 }));
 
 const { default: Root } = await import("../root.tsx");

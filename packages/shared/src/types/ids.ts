@@ -30,7 +30,8 @@ export function IdCompanion<const N extends string, const L extends number>(
   length: L,
 ): IdCompanion<N, { length: L }> {
   const init: IdCompanion<N, { length: L }> = {
-    type: type.string.exactlyLength(length).brand(name),
+    // `.as` rather than `.brand`: a brand is type-level only, and ArkType cannot check a generic name
+    type: type.string.exactlyLength(length).as<type.brand<string, N>>(),
     name,
     length,
   };

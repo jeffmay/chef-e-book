@@ -1,5 +1,5 @@
-import { DefCompanion, EnumCompanion, unionOf } from "@recipe-book/shared";
-import arkenv from "arkenv";
+import { EnumCompanion } from "@recipe-book/shared";
+import { type } from "arktype";
 
 export const StorageEngine = EnumCompanion("StorageEngine", [
   "local-memory",
@@ -8,11 +8,18 @@ export const StorageEngine = EnumCompanion("StorageEngine", [
 ]);
 export type StorageEngine = typeof StorageEngine.type.infer;
 
-export const ServerConfig = DefCompanion("ServerConfig", {
-  PORT: "0 <= number.integer <= 65535 = 3001",
-  STORAGE_ENGINE: `${unionOf(StorageEngine.values)} = 'local-file'`,
+const Port = type("string.integer.parse").to("0 <= number.integer <= 65535");
+
+export const ServerConfig = type({
+  PORT: Port.default("3001"),
+  STORAGE_ENGINE: StorageEngine.type.default("local-file"),
   "NETLIFY_PROJECT_ID?": "string",
 });
-export type ServerConfig = typeof ServerConfig.type.infer;
+export type ServerConfig = typeof ServerConfig.infer;
 
-export default arkenv(ServerConfig.def, { env: process.env });
+/** Reads the server's settings from environment variables, throwing if one is invalid. */
+export function parseServerConfig(env: Readonly<Record<string, string | undefined>>): ServerConfig {
+  return ServerConfig.assert(env);
+}
+
+export default parseServerConfig(process.env);
