@@ -20,11 +20,13 @@ export function describeNameClash(kind: NamedKind, clash: NameClash<string>): st
  * stores can quietly create a duplicate.
  */
 export class NameClashError extends Error {
-  public constructor(
-    public readonly kind: NamedKind,
-    public readonly clash: NameClash<string>,
-  ) {
+  public readonly kind: NamedKind;
+  public readonly clash: NameClash<string>;
+
+  public constructor(kind: NamedKind, clash: NameClash<string>) {
     super(describeNameClash(kind, clash));
+    this.kind = kind;
+    this.clash = clash;
     this.name = "NameClashError";
   }
 }

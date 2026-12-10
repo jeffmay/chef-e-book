@@ -7,6 +7,7 @@ A local-first single-page web app for creating and managing recipes, with option
 ## Code Conventions
 
 - Prettier for formatting
+- The sync server runs `.ts` files with plain `node` (type stripping only), so server and shared code must use erasable syntax: no constructor parameter properties, enums or namespaces with values (`erasableSyntaxOnly` makes `npm run typecheck` catch them), and relative imports keep their `.ts` extension. `packages/server/src/__tests__/startup.test.ts` boots the server under `node`
 - ESLint for linting
 - Functional components with hooks for React
 - Companion objects to define named and branded `arktype` schemas

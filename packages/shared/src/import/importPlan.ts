@@ -156,10 +156,10 @@ function sameSet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
 class IdAllocator<Id extends string> {
   private readonly used: Set<string>;
 
-  public constructor(
-    private readonly generate: () => Id,
-    existing: Iterable<string>,
-  ) {
+  private readonly generate: () => Id;
+
+  public constructor(generate: () => Id, existing: Iterable<string>) {
+    this.generate = generate;
     this.used = new Set(existing);
   }
 
