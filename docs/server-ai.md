@@ -96,8 +96,11 @@ model only has to show where each step starts; the text is cut there, so nothing
 reworded. If its pieces cannot be found in the block, the whole text goes on a single step.
 
 Durations are **not** asked of the model, which mistakes temperatures for times: they are read from
-each step's words (`parseDurationSeconds`), taking the longer end of a range. Blocks are sent one per
-prompt, because a small model given several skips some.
+each step's words (`parseDurationSeconds`), in digits or written out ("one hour", "half an hour"),
+taking the longer end of a range. The model's equipment is kept only when the step's words name it
+(`mentionsEquipment`: the name, or a word that means it, such as "bake" for the oven), because small
+models attach tools to steps that use none; a tool a step only implies is left to add by hand. Blocks
+are sent one per prompt, because a small model given several skips some.
 
 ## Security
 
