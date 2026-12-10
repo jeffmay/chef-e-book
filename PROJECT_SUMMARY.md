@@ -111,6 +111,7 @@
 - [x] Select all children of ticked folders — the bulk recipe page's bulk bar offers "Select all children" while a ticked folder holds something unticked; it ticks every subfolder and recipe inside all ticked folders at any depth. `FolderDeleteChoices` no longer calls a folder empty when everything inside it is ticked
 - [x] Bulk move of recipes and folders — the bulk recipe page's bulk bar offers "Move" for ticked recipes and folders. A new `MoveDialog` picks the destination with `RecipeFolderSelector` (new `rootLabel` option for the top level) and, only when a folder would move without all of its contents, asks whether to move the orphaned children up to their parent folder or to clone the folder structure and leave them where they are. `moveRecipesAndFolders` is one transaction (one Undo step)
 - [x] Folder loops tolerated — when two devices move folders into each other and the updates merge, the folders in the loop (and their recipes) no longer vanish: they are shown at the top level on every device, nothing is written on read, and the next edit or removal of a folder stores the repair
+- [x] Recipes in a missing folder tolerated — when one device deletes a folder while another puts a recipe in it, the recipe no longer vanishes from the recipes page: every device shows it at the top level, nothing is written on read, and move, export and import treat it as top-level
 
 ---
 

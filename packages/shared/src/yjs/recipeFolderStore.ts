@@ -65,6 +65,12 @@ function readStoredFolders(doc: Y.Doc): FlatFolder[] {
   return results.sort((a, b) => a.name.localeCompare(b.name));
 }
 
+/** Whether the book has a folder with this id that it can show. */
+export function hasRecipeFolder(doc: Y.Doc, id: RecipeFolderId): boolean {
+  const map = getRecipeFolderYmap(doc);
+  return map.has(id) && isValid(validateStored(id, map.get(id)));
+}
+
 /** The folders that are their own ancestor. */
 function foldersInLoops(folders: readonly FlatFolder[]): Set<RecipeFolderId> {
   const parentOf = new Map(folders.map((f) => [f.id, f.parent_folder_id]));

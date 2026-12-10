@@ -7,12 +7,15 @@ import {
   createRecipeFolder,
   DEFAULT_VERSION_DESCRIPTION,
   deleteRecipe,
+  deleteRecipeFolder,
   deleteRecipeVersions,
   getRecipeFoldersFlat,
   getRecipeLabels,
   getSessions,
   findOrCreateRecipeLabelByName,
   randomId,
+  fixedId,
+  RecipeFolderId,
   RecipeVersionId,
   saveRecipe,
   updateRecipeFolder,
@@ -1816,5 +1819,56 @@ describe("BulkRecipeEditorPage — move", () => {
     expect(stewFolder()).toBe(soups.id);
     expect(checkbox("Select recipe Stew")).toBeChecked();
     expect(screen.getByRole("button", { name: "Move selected recipes" })).toHaveFocus();
+  });
+});
+
+// One device can delete a folder while another puts a recipe in it, leaving the recipe naming a
+// folder the book no longer has.
+describe("BulkRecipeEditorPage — recipes in a missing folder", () => {
+  const MISSING = fixedId(RecipeFolderId, "missing");
+  const seedOrphan = () =>
+    createRecipe(bookDoc, {
+      title: "Stew",
+      description: DEFAULT_VERSION_DESCRIPTION,
+      parent_folder_id: MISSING,
+    });
+  const checkbox = (name: string) => screen.getByRole("checkbox", { name });
+
+  it("lists the recipe", async () => {
+    seedOrphan();
+    setup();
+    await flushAsyncEffects();
+    expect(checkbox("Select recipe Stew")).toBeInTheDocument();
+  });
+
+  it("moves the recipe into a folder", async () => {
+    const dinner = createRecipeFolder(bookDoc, "Dinner");
+    seedOrphan();
+    setup();
+    await flushAsyncEffects();
+    await userEvent.click(checkbox("Select recipe Stew"));
+    await userEvent.click(screen.getByRole("button", { name: "Move selected recipes" }));
+    const dialog = screen.getByRole("dialog");
+    await userEvent.click(within(dialog).getByText("Recipes (top level)"));
+    const options = screen.getByRole("tree");
+    await userEvent.click(within(options).getByText("Dinner"));
+    await userEvent.click(screen.getByRole("button", { name: "Confirm move" }));
+    expect(getRecipes(bookDoc)[0]?.parent_folder_id).toBe(dinner.id);
+    expect(checkbox("Select recipe Stew")).toBeInTheDocument();
+  });
+
+  it("keeps the recipe listed when its folder is removed from elsewhere", async () => {
+    const soups = createRecipeFolder(bookDoc, "Soups");
+    createRecipe(bookDoc, {
+      title: "Stew",
+      description: DEFAULT_VERSION_DESCRIPTION,
+      parent_folder_id: soups.id,
+    });
+    setup();
+    await flushAsyncEffects();
+    // Only the folder changes, as when another device's delete arrives.
+    act(() => deleteRecipeFolder(bookDoc, soups.id));
+    expect(screen.queryByRole("checkbox", { name: "Select folder Soups" })).toBeNull();
+    expect(checkbox("Select recipe Stew")).toBeInTheDocument();
   });
 });

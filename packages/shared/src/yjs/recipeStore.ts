@@ -23,6 +23,7 @@ import {
 import { RecipeFolderId } from "../types/recipeFolder.ts";
 import type { ReadonlyDeep } from "type-fest";
 import type { ValidationError } from "./validation.ts";
+import { hasRecipeFolder } from "./recipeFolderStore.ts";
 import { isInvalid, isValid, validateByIdOrLog } from "./validation.ts";
 
 const MAP_KEY = "recipes";
@@ -231,6 +232,18 @@ function validateStored(id: RecipeId, raw: unknown): Recipe | ValidationError {
   };
 }
 
+/**
+ * A stored recipe as the book shows it. One naming a folder the book does not have (deleted on one
+ * device while another put the recipe in it) is at the top level. Nothing is written: the stored id
+ * stays until an edit rewrites the recipe, so until then a folder that comes back takes it back.
+ */
+function readRecipe(doc: Y.Doc, id: RecipeId, raw: unknown): Recipe | ValidationError {
+  const recipe = validateStored(id, raw);
+  if (isInvalid(recipe)) return recipe;
+  const { parent_folder_id, ...rest } = recipe;
+  return parent_folder_id === undefined || hasRecipeFolder(doc, parent_folder_id) ? recipe : rest;
+}
+
 /** `labels` as stored: omitted when empty, so a recipe without labels looks like it always did. */
 function labelsField(labels: readonly RecipeLabelId[] | undefined): {
   labels?: RecipeLabelId[];
@@ -246,14 +259,14 @@ export function getRecipes(doc: Y.Doc): Recipe[] {
   const map = getRecipeYmap(doc);
   const results: Recipe[] = [];
   map.forEach((value, id) => {
-    const recipe = validateStored(loadId(RecipeId, id), value);
+    const recipe = readRecipe(doc, loadId(RecipeId, id), value);
     if (isValid(recipe)) results.push(recipe);
   });
   return results.sort((a, b) => b.updated_at - a.updated_at);
 }
 
 export function getRecipe(doc: Y.Doc, id: RecipeId): Recipe | ValidationError {
-  return validateStored(id, getRecipeYmap(doc).get(id));
+  return readRecipe(doc, id, getRecipeYmap(doc).get(id));
 }
 
 /** Fallback `RecipeVersion.description` for a new recipe's first version when none is given. */
