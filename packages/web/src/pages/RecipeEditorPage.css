@@ -414,6 +414,30 @@
 /* Collapsed instruction: a single summary line; reopen the editor from "✎". */
 .recipe-editor-instruction-summary {
   flex: 1;
+  min-width: 0;
+}
+
+.recipe-editor-instruction-summary-description {
+  display: block;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.recipe-editor-instruction-description-label {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+  width: 100%;
+}
+
+.recipe-editor-instruction-description {
+  font-family: var(--font-body);
+  font-size: 0.9em;
+  padding: var(--spacing-xs);
+  border: var(--border-width) solid var(--color-border);
+  background: var(--color-bg);
+  color: var(--color-fg);
+  width: 100%;
 }
 
 .recipe-editor-instruction-duration {

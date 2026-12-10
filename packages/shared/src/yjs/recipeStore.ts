@@ -115,6 +115,7 @@ function validateInstruction(raw: unknown): Instruction | null {
     kind: "instruction",
     id: loadId(SectionItemId, r["id"]),
     instruction: r["instruction"],
+    ...(typeof r["description"] === "string" && { description: r["description"] }),
     ...(typeof r["equipment_id"] === "string" && {
       equipment_id: loadId(EquipmentId, r["equipment_id"] as string),
     }),

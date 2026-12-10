@@ -125,6 +125,8 @@ export function mergeInstructionDraft(
 ): ReadonlyDeep<Instruction> {
   const instruction =
     snapshot.instruction !== draft.instruction ? draft.instruction : live.instruction;
+  const description =
+    snapshot.description !== draft.description ? draft.description : live.description;
   const equipment_id =
     snapshot.equipment_id !== draft.equipment_id ? draft.equipment_id : live.equipment_id;
   const duration_seconds =
@@ -140,6 +142,7 @@ export function mergeInstructionDraft(
     kind: "instruction",
     instruction,
     ...(live.notes !== undefined && { notes: live.notes }),
+    ...(description !== undefined && { description }),
     ...(equipment_id !== undefined && { equipment_id }),
     ...(duration_seconds !== undefined && { duration_seconds }),
     ...(ingredient_ids !== undefined && { ingredient_ids }),

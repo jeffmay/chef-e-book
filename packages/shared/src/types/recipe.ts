@@ -57,6 +57,8 @@ const section = type
       "...": "BaseSectionItem",
       kind: "'instruction'",
       instruction: "string", // ex: chop, mix, blend, stir, bake, fry, etc...
+      // What to do, in words. Part of the step itself, unlike notes, which may be hidden.
+      "description?": "string",
       "equipment_id?": () => EquipmentId.type,
       "ingredient_ids?": () => IngredientId.type.array(),
       "duration_seconds?": "number",

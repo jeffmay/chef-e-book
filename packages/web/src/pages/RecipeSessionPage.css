@@ -42,6 +42,7 @@
 
 .recipe-session-item {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 1.5vw;
   padding: 0.8vw 0;
@@ -58,6 +59,13 @@
 
 .recipe-session-item--skipped .recipe-session-item-label {
   text-decoration: line-through;
+}
+
+.recipe-session-item-description {
+  flex-basis: 100%;
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .recipe-session-item-detail {

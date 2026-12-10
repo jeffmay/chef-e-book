@@ -140,6 +140,43 @@ describe("ingredient item custom amounts", () => {
   });
 });
 
+describe("instruction description", () => {
+  it("round-trips", () => {
+    const recipe = createRecipe(doc, { title: "Pancakes", description: "v1" });
+    saveRecipe(doc, recipe.id, {
+      title: recipe.title,
+      version: {
+        id: randomId(RecipeVersionId),
+        recipe_id: recipe.id,
+        description: "With steps",
+        ingredients: [],
+        sections: [
+          {
+            kind: "section",
+            id: fixedId(SectionItemId, "s"),
+            contents: [
+              {
+                kind: "instruction",
+                id: fixedId(SectionItemId, "mix"),
+                instruction: "Mix",
+                description: "Until no lumps remain.",
+              },
+            ],
+          },
+        ],
+        created_at: Date.now(),
+      },
+      create_new_version: true,
+    });
+
+    const loaded = getRecipe(doc, recipe.id);
+    assertNotValidationError(loaded);
+    expect(loaded.versions.at(-1)?.sections[0]?.contents[0]).toMatchObject({
+      description: "Until no lumps remain.",
+    });
+  });
+});
+
 describe("recipe version time fields", () => {
   it("round-trips estimated_time_seconds and seconds_per_ingredient", () => {
     const recipe = createRecipe(doc, { title: "Pancakes", description: "v1" });
