@@ -323,7 +323,7 @@ Sections contain `SectionItem[]`. Each item is one of:
 - `IngredientItem` — ingredient ref, optional `amount` (Measurement), notes
 - `ContainerItem` — container ref, `descriptor`, optional `ordered`, nested `IngredientItem[]`, notes
 - `TextBlock` — freeform text, notes
-- `Instruction` — instruction verb (mix/bake/stir), optional `equipment_id`, optional `ingredient_ids[]`, optional `duration_seconds`, notes
+- `Instruction` — instruction verb (mix/bake/stir), optional `description` (the step in words, shown on the session page; unlike notes it is never hidden), optional `equipment_id`, optional `ingredient_ids[]`, optional `duration_seconds`, notes
 - `Section` — nested section with optional `header` and recursive `contents`
 
 ### Measurement
@@ -478,7 +478,7 @@ Recursive tree structure for organizing recipes. Stored flat in `"recipe_folders
 - Add sections with an optional header (hidden until a `+ Add Section Header` button is clicked, which reveals and focuses the input). The header is an inline editor confirmed with ↩/✔︎, reopened from the header row's "✎", and collapses to its heading text; ↩ restores the header the section had when the editor opened, dropping it entirely when it was added in that pass
 - Add/edit ingredients (with measurement editor); each ingredient row in a section shows its own measurement value next to the name (independent of the aggregate Ingredients list). A collapsed row leads with "✎" and floats "✕" in its upper-right corner; the editor drops "✎" and adds ↩/✔︎, applies name and amount changes as they are made, and reverts the whole row on ↩
 - Add/edit containers (bowl, steamer, pot, foil) containing nested ingredients; the container header is an inline editor confirmed with ↩/✔︎ and collapsing to a "**Bowl** — dry ingredients (ordered)" summary (type in bold), while its nested ingredient rows stay visible and commit immediately. The header lays its labelled "Type" select, name field, and ↩/✔︎ out in a row (stacked in a column below 600px); the name field stays hidden behind a "+ Name" button until the container has one, and an `InfoTip` next to the "ordered" checkbox explains that it "Annotates that the ingredients should be added in the specified order"
-- Add/edit equipment instructions (bake 20 min, sear on high, mix 20 min, etc.), also inline-edited with ↩/✔︎ and collapsing to a summary with the action in bold ("**Bake** the Flour in the Oven for 30 minutes"); each instruction picks the ingredients it acts on via `InstructionIngredientSelector` — a multi-select `TreeSelect` of the recipe's own ingredients grouped by container (containers hold only ingredients; add ingredients to a section/container to make them available)
+- Add/edit equipment instructions (bake 20 min, sear on high, mix 20 min, etc.), with an optional description in words (a "Description" textarea; the collapsed summary shows it on its own line), also inline-edited with ↩/✔︎ and collapsing to a summary with the action in bold ("**Bake** the Flour in the Oven for 30 minutes"); each instruction picks the ingredients it acts on via `InstructionIngredientSelector` — a multi-select `TreeSelect` of the recipe's own ingredients grouped by container (containers hold only ingredients; add ingredients to a section/container to make them available)
 - Saving while any row is still open for editing prompts with "Accept all changes" / "Discard all changes" / "Cancel" rather than dropping those drafts (discarding also drops rows that were added but never accepted)
 - Add/edit text blocks; like the instruction and container rows they collapse to their text (or "Untitled text block" when empty), reopen from "✎", and hold their edits in a draft until ✔︎
 - Add/edit sub-sections
@@ -498,7 +498,7 @@ Recursive tree structure for organizing recipes. Stored flat in `"recipe_folders
 
 **Run view** (`status: "active"`):
 
-- Renders the version's sections in order: ingredients and instructions as checkbox rows with a Skip/Unskip toggle, containers as grouped nested ingredient lists, text blocks as plain text, sub-section headers by depth
+- Renders the version's sections in order: ingredients and instructions as checkbox rows with a Skip/Unskip toggle (an instruction's description sits on its own line under its row), containers as grouped nested ingredient lists, text blocks as plain text, sub-section headers by depth
 - Checked rows disable Skip; skipped rows disable the checkbox and show a solid-black "skipped" tag with strikethrough
 - Progress bar (black fill, no animation) weighted by `computeItemWeights`: each ingredient advances by the per-ingredient time; the remaining time budget (total − per-ingredient × count) is distributed across instructions in proportion to their durations (split evenly when none have durations); skipped items count as done
 - Shows percent complete and approximate remaining time

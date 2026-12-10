@@ -11,6 +11,7 @@
 - [x] Sync server starts under plain `node` again (`npm run server`): shared code uses only erasable TypeScript, enforced by `erasableSyntaxOnly` and a startup test
 - [x] Server AI runner — the sync server can run a local model through Ollama (`AiRunner` with structured output, timeout, concurrency cap and one retry), reports readiness at `GET /ai/status`, and allows the web app's origin with CORS. See `docs/server-ai.md`
 - [x] Organize ingredients on import — with "Use server AI", the server's model suggests parent ingredients (including new ones that group two or more) for what is being imported. Each suggestion is reviewed with a checkbox before anything is written; ingredients already in the book move only with "Overwrite my kitchenware"; the import is still one Undo step. Needs `VITE_SERVER_URL`
+- [x] Instruction descriptions — an instruction can say what to do in words, edited in the recipe editor and always shown on the session page
 - [x] User selection (first-load page, localStorage persistence, per-user Yjs doc via y-indexeddb)
 - [x] Top nav bar: hamburger NavMenu, Undo button, UserMenu with profile settings link
 - [x] ProfileSettingsPage (rename user, persists to localStorage)

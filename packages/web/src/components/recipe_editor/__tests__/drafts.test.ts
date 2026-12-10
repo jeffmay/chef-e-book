@@ -258,6 +258,23 @@ describe("mergeInstructionDraft", () => {
     expect(mergeInstructionDraft(snapshot, draft, snapshot)).not.toHaveProperty("duration_seconds");
   });
 
+  it("keeps a drafted description, and a concurrent one when it was not touched", () => {
+    const drafted = { ...snapshot, description: "Until smooth" };
+    expect(mergeInstructionDraft(snapshot, drafted, snapshot)).toMatchObject({
+      description: "Until smooth",
+    });
+
+    const live = { ...snapshot, description: "From another device" };
+    expect(mergeInstructionDraft(snapshot, snapshot, live)).toMatchObject({
+      description: "From another device",
+    });
+  });
+
+  it("drops a description cleared in the draft", () => {
+    const described = { ...snapshot, description: "Until smooth" };
+    expect(mergeInstructionDraft(described, snapshot, described)).not.toHaveProperty("description");
+  });
+
   it("drops equipment removed in the draft", () => {
     const withEquipment = instruction({ instruction: "Bake", equipment_id: OVEN });
     const { equipment_id: _, ...draft } = withEquipment;

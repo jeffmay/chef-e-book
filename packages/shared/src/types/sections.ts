@@ -213,6 +213,7 @@ export function remapVersionReferences(
           kind: "instruction",
           id: item.id,
           instruction: item.instruction,
+          ...(item.description !== undefined && { description: item.description }),
           ...(item.equipment_id !== undefined && { equipment_id: item.equipment_id }),
           ...(item.ingredient_ids !== undefined && {
             ingredient_ids: item.ingredient_ids.map((id) => remap.ingredient(id)),

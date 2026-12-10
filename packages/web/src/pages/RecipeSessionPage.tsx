@@ -99,6 +99,8 @@ function isDone(state: ItemState): boolean {
 type CheckableRowProps = ReadonlyDeep<{
   label: string;
   detail?: string;
+  /** Words that explain the item, shown on their own line below it. */
+  description?: string;
   state: ItemState;
   onCheckedChange: (checked: boolean) => void;
   onSkippedChange: (skipped: boolean) => void;
@@ -107,6 +109,7 @@ type CheckableRowProps = ReadonlyDeep<{
 function CheckableRow({
   label,
   detail,
+  description,
   state,
   onCheckedChange,
   onSkippedChange,
@@ -127,6 +130,7 @@ function CheckableRow({
           onChange={(e) => onCheckedChange(e.target.checked)}
           id={`${uid}-done`}
           aria-label={`Mark ${label} done`}
+          {...(description !== undefined && { "aria-describedby": `${uid}-description` })}
         />
         <span className="recipe-session-item-label">{label}</span>
       </label>
@@ -141,6 +145,11 @@ function CheckableRow({
       >
         {skipped ? "Unskip" : "Skip"}
       </button>
+      {description !== undefined && (
+        <p className="recipe-session-item-description" id={`${uid}-description`}>
+          {description}
+        </p>
+      )}
     </div>
   );
 }
@@ -205,6 +214,7 @@ function SessionInstructionRow({
   return (
     <CheckableRow
       label={instructionLabel(item)}
+      {...(item.description !== undefined && { description: item.description })}
       {...(item.duration_seconds !== undefined && {
         detail: humanizeSeconds(item.duration_seconds),
       })}
