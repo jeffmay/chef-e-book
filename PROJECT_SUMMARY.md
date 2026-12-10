@@ -7,6 +7,7 @@
 - [x] Default kitchenware CSV static asset (`packages/web/public/kitchenware.csv`) with 11 ingredients, 5 containers, 3 equipment; IDs left-padded to 12 chars with `"-"`; fetched and loaded by `useIngredientStore` on first page load if IndexedDB is empty
 - [x] Vite + React 19 web app scaffold with e-ink CSS design system
 - [x] Node.js + Express 5 sync server with Yjs document store endpoint
+- [x] Sync server starts under plain `node` again (`npm run server`): shared code uses only erasable TypeScript, enforced by `erasableSyntaxOnly` and a startup test
 - [x] User selection (first-load page, localStorage persistence, per-user Yjs doc via y-indexeddb)
 - [x] Top nav bar: hamburger NavMenu, Undo button, UserMenu with profile settings link
 - [x] ProfileSettingsPage (rename user, persists to localStorage)

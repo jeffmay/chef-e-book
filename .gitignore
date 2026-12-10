@@ -11,6 +11,7 @@ node_modules/
 # saved documents
 /data
 /*/data
+/packages/*/data
 
 # testing
 /coverage

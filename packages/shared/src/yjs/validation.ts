@@ -1,14 +1,23 @@
 import { type } from "arktype";
-import type { AnyCompanion } from "../types/companion";
+import type { AnyCompanion } from "../types/companion.ts";
 
 export class ValidationError extends Error {
+  public readonly companion: AnyCompanion;
+  public readonly errors: type.errors;
+  public readonly options: ValidationErrorOptions;
+  public readonly reason: string;
+
   public constructor(
-    public readonly companion: AnyCompanion,
-    public readonly errors: type.errors,
-    public readonly options: ValidationErrorOptions = {},
-    public readonly reason: string = `Invalid ${companion.name}:\n${errors.toTraversalError().message}`,
+    companion: AnyCompanion,
+    errors: type.errors,
+    options: ValidationErrorOptions = {},
+    reason: string = `Invalid ${companion.name}:\n${errors.toTraversalError().message}`,
   ) {
     super(`${reason}${options.dataFrom ? ` (from ${options.dataFrom})` : ""}`);
+    this.companion = companion;
+    this.errors = errors;
+    this.options = options;
+    this.reason = reason;
   }
 }
 
