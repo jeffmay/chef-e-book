@@ -6,7 +6,7 @@ import {
   getRecipeFoldersFlat,
   getRecipeFolderYmap,
   putRecipeFolder,
-  repairFolderLoops,
+  repairFolderParents,
 } from "./recipeFolderStore.ts";
 import { deleteRecipes, getRecipes, getRecipeYmap } from "./recipeStore.ts";
 
@@ -122,7 +122,7 @@ export function deleteRecipeFolders(
   doc.transact(() => {
     const inDoomed = (parent: RecipeFolderId | undefined): parent is RecipeFolderId =>
       parent !== undefined && doomed.has(parent);
-    repairFolderLoops(doc);
+    repairFolderParents(doc);
 
     if (contents.kind === "delete") {
       const recipeIds = recipes.filter((r) => inDoomed(r.parent_folder_id)).map((r) => r.id);

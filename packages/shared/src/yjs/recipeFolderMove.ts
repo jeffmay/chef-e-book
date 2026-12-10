@@ -4,7 +4,7 @@ import { randomId } from "../types/ids.ts";
 import type { Recipe, RecipeId } from "../types/recipe.ts";
 import { type RecipeFolder, RecipeFolderId } from "../types/recipeFolder.ts";
 import { folderDescendantIds } from "./recipeFolderDeletion.ts";
-import { getRecipeFoldersFlat, putRecipeFolder, repairFolderLoops } from "./recipeFolderStore.ts";
+import { getRecipeFoldersFlat, putRecipeFolder, repairFolderParents } from "./recipeFolderStore.ts";
 import { getRecipes, getRecipeYmap } from "./recipeStore.ts";
 
 /**
@@ -228,7 +228,7 @@ export function moveRecipesAndFolders(
   }
 
   doc.transact(() => {
-    repairFolderLoops(doc);
+    repairFolderParents(doc);
     if (orphans === "move_to_parent") moveOrphansToParent();
     else cloneFolders();
   });
