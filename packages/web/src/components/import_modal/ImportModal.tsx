@@ -1,7 +1,9 @@
 import {
+  applyInstructionSuggestions,
   applyParentSuggestions,
   buildIngredientExport,
   buildRecipeExport,
+  collectInterpretableBlocks,
   collectOrganizeItems,
   type ExportSource,
   type FolderMode,
@@ -9,7 +11,6 @@ import {
   type ImportPlan,
   IngredientId,
   loadId,
-  type OrganizeItem,
   type ParentSuggestion,
   planImportIntoDoc,
   type RecipeBookExport,
@@ -38,7 +39,7 @@ import {
 import { loadBookSource } from "../../storage/bookSource.ts";
 import { folderOptions } from "./folderOptions.ts";
 import { ImportAiOptions } from "./ImportAiOptions.tsx";
-import { ImportAiProgress } from "./ImportAiProgress.tsx";
+import { type AiAnswers, ImportAiProgress, type AiWork } from "./ImportAiProgress.tsx";
 import { ImportDoneStep } from "./ImportDoneStep.tsx";
 import { ImportOptionsStep } from "./ImportOptionsStep.tsx";
 import { ImportPreviewStep } from "./ImportPreviewStep.tsx";
@@ -96,11 +97,12 @@ export function ImportModal({ scope, onClose }: ImportModalProps) {
   const { status: aiStatus, recheck: recheckAi } = useServerAiStatus();
   const [useAi, setUseAi] = useState(false);
   const [organize, setOrganize] = useState(false);
-  const [aiItems, setAiItems] = useState<ReadonlyDeep<OrganizeItem>[]>([]);
+  const [interpret, setInterpret] = useState(false);
+  const [aiWork, setAiWork] = useState<AiWork>({ organize: null, interpret: null });
   /** The merges found without the model, which join its suggestions when it is done. */
   const [phraseMerges, setPhraseMerges] = useState<ParentSuggestion[]>([]);
   /** `null` when the AI was not asked. */
-  const [suggestions, setSuggestions] = useState<ParentSuggestion[] | null>(null);
+  const [suggestions, setSuggestions] = useState<AiAnswers | null>(null);
   const [rejected, setRejected] = useState<ReadonlySet<string>>(new Set());
   /** What the person chose in place of a suggestion, by `suggestion_id`. */
   const [edits, setEdits] = useState<Record<string, SuggestionEdit>>({});
@@ -132,15 +134,27 @@ export function ImportModal({ scope, onClose }: ImportModalProps) {
   );
   /** The bundle with the accepted AI suggestions applied to it, as the book is now. */
   const withSuggestions = useCallback(
-    (original: ReadonlyDeep<RecipeBookExport>) =>
-      suggestions === null
-        ? { bundle: original, rows: null }
-        : applyParentSuggestions(original, readExportSource(doc), suggestions, {
-            rejected,
-            edits,
-            overwrite: overwriteKitchenware,
-          }),
-    [suggestions, rejected, edits, overwriteKitchenware, doc],
+    (original: ReadonlyDeep<RecipeBookExport>) => {
+      if (suggestions === null) return { bundle: original, rows: null };
+      const instructions = applyInstructionSuggestions(
+        original,
+        aiWork.interpret ?? [],
+        suggestions.instructions ?? [],
+        { rejected },
+      );
+      // After the steps, so that a merge also repoints the ingredients they use
+      const parents = applyParentSuggestions(
+        instructions.bundle,
+        readExportSource(doc),
+        suggestions.parents ?? [],
+        { rejected, edits, overwrite: overwriteKitchenware },
+      );
+      return {
+        bundle: parents.bundle,
+        rows: { parents: parents.rows, instructions: instructions.rows },
+      };
+    },
+    [suggestions, aiWork, rejected, edits, overwriteKitchenware, doc],
   );
   const preview = useMemo(() => {
     if (step !== "preview" || bundle === null) return null;
@@ -258,22 +272,32 @@ export function ImportModal({ scope, onClose }: ImportModalProps) {
     if (bundle === null) return;
     setRejected(new Set());
     setEdits({});
-    if (!(useAi && organize && aiStatus?.available === true)) {
-      setSuggestions(null);
-      setStep("preview");
-      return;
-    }
-    const items = collectOrganizeItems(bundle, readExportSource(doc));
-    const { suggestions: merges, remaining } = servingPhraseMerges(items);
-    if (remaining.length === 0) {
-      setSuggestions(merges);
-      setStep("preview");
-      return;
-    }
     setSuggestions(null);
-    setPhraseMerges(merges);
-    setAiItems(remaining);
-    setStep("ai");
+    const asking = useAi && aiStatus?.available === true;
+    const book = asking ? readExportSource(doc) : null;
+    const organizing =
+      book !== null && organize ? servingPhraseMerges(collectOrganizeItems(bundle, book)) : null;
+    const work: AiWork = {
+      organize: organizing && organizing.remaining,
+      interpret:
+        book !== null && interpret && scope === "recipes"
+          ? collectInterpretableBlocks(bundle, book, { skipPresent: onMatch !== "keep_both" })
+          : null,
+    };
+    setAiWork(work);
+    setPhraseMerges(organizing?.suggestions ?? []);
+    if ((work.organize?.length ?? 0) > 0 || (work.interpret?.length ?? 0) > 0) {
+      setStep("ai");
+      return;
+    }
+    // Asked for, but there is nothing to ask the model about
+    if (organizing !== null || work.interpret !== null) {
+      setSuggestions({
+        parents: organizing && organizing.suggestions,
+        instructions: work.interpret && [],
+      });
+    }
+    setStep("preview");
   }
 
   function toggleSuggestion(id: string) {
@@ -287,7 +311,7 @@ export function ImportModal({ scope, onClose }: ImportModalProps) {
 
   /** Takes a person's choice for a suggestion, which also accepts it. */
   function editSuggestion(id: string, edit: SuggestionEdit, includeShared: boolean) {
-    const rows = preview?.suggestionRows ?? [];
+    const rows = preview?.suggestionRows?.parents ?? [];
     const shared = includeShared
       ? (rows.find((r) => r.suggestion_id === id)?.shared_with ?? [])
       : [];
@@ -369,8 +393,11 @@ export function ImportModal({ scope, onClose }: ImportModalProps) {
           status={aiStatus}
           useAi={useAi}
           organize={organize}
+          interpret={interpret}
+          canInterpret={scope === "recipes"}
           onUseAiChange={setUseAi}
           onOrganizeChange={setOrganize}
+          onInterpretChange={setInterpret}
           onRecheck={recheckAi}
         />
       </ImportOptionsStep>
@@ -381,9 +408,12 @@ export function ImportModal({ scope, onClose }: ImportModalProps) {
     return (
       <ImportAiProgress
         title={title}
-        items={aiItems}
+        work={aiWork}
         onDone={(found) => {
-          setSuggestions([...phraseMerges, ...found]);
+          setSuggestions({
+            ...found,
+            parents: found.parents && [...phraseMerges, ...found.parents],
+          });
           setStep("preview");
         }}
         onBack={() => setStep("options")}
@@ -402,7 +432,8 @@ export function ImportModal({ scope, onClose }: ImportModalProps) {
           (bundle?.ingredients.length ?? 0) > 0 || (bundle?.containers.length ?? 0) > 0
         }
         overwriteKitchenware={overwriteKitchenware}
-        suggestionRows={preview?.suggestionRows ?? null}
+        suggestionRows={preview?.suggestionRows?.parents ?? null}
+        instructionRows={preview?.suggestionRows?.instructions ?? []}
         rejected={rejected}
         existingNames={preview?.existingNames ?? []}
         hasRecipes={(bundle?.recipes.length ?? 0) > 0}

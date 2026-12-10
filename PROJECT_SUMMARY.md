@@ -12,6 +12,7 @@
 - [x] Server AI runner — the sync server can run a local model through Ollama (`AiRunner` with structured output, timeout, concurrency cap and one retry), reports readiness at `GET /ai/status`, and allows the web app's origin with CORS. See `docs/server-ai.md`
 - [x] Organize ingredients on import — with "Use server AI", the server's model suggests parent ingredients (including new ones that group two or more) for what is being imported. Duplicates that differ by serving words ("for garnish") are suggested as merges, keeping the words as recipe notes. Each suggestion is reviewed with a checkbox, and can be edited, before anything is written; ingredients already in the book move only with "Overwrite my kitchenware"; the import is still one Undo step. Needs `VITE_SERVER_URL`
 - [x] Instruction descriptions — an instruction can say what to do in words, edited in the recipe editor and always shown on the session page
+- [x] Interpret instructions on import — with "Use server AI", the server's model reads each recipe's written method into instructions (verb, ingredients, equipment, duration), keeping the original words as their descriptions. Each block is reviewed before anything is written
 - [x] User selection (first-load page, localStorage persistence, per-user Yjs doc via y-indexeddb)
 - [x] Top nav bar: hamburger NavMenu, Undo button, UserMenu with profile settings link
 - [x] ProfileSettingsPage (rename user, persists to localStorage)
@@ -126,7 +127,7 @@
 ## Future Development Goals
 
 - Smarter ingredient normalizing for ingested recipes: replace or add `IngredientStep`s (a rule-based step, or a `lookupStep` over a classifier's saved answers) (split prep notes from names, merge synonyms, fall back to a classifier for hard cases); the baseline already flags what it guessed (`needs_review`)
-- Parse ingested directions into `Instruction`s (verb, equipment, ingredients, duration) with a sentence-structure parser or an LLM approach; steps are plain text blocks for now
+- Interpret directions without a person at the import dialog (for example in `parse:datasets`); the dataset parser still writes plain text blocks
 - Import a recipe by URL, as another reader (`Reader<string>`) into the same ingest pipeline
 - Clean junk dataset label values (`cuisine:dessert`, `cuisine:inspired`) and filter or group the recipe list by `key:value` label
 - Re-implement per-item notes (attach notes to sections, ingredients, instructions, text blocks) — temporarily removed; see `recipe-editor-ingredient-selector` branch

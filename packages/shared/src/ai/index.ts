@@ -6,3 +6,6 @@ export * from "./organize/collectOrganizeItems.ts";
 export * from "./organize/applyParentSuggestions.ts";
 export * from "./organize/mergeReferences.ts";
 export * from "./organize/servingPhraseMerges.ts";
+export * from "./instructions/interpretWire.ts";
+export * from "./instructions/collectInterpretableBlocks.ts";
+export * from "./instructions/applyInstructionSuggestions.ts";

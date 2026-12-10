@@ -3,6 +3,8 @@ import {
   type AiFailureReason,
   AiStatusResponse,
   type AnyCompanion,
+  type InterpretInstructionsRequest,
+  InterpretInstructionsResponse,
   type OrganizeIngredientsRequest,
   OrganizeIngredientsResponse,
 } from "@recipe-book/shared";
@@ -58,6 +60,18 @@ export function organizeIngredients(
   signal?: AbortSignal,
 ): Promise<ServerResult<OrganizeIngredientsResponse>> {
   return call(OrganizeIngredientsResponse, "/ai/organize-ingredients", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(request),
+    ...(signal && { signal }),
+  });
+}
+
+export function interpretInstructions(
+  request: ReadonlyDeep<InterpretInstructionsRequest>,
+  signal?: AbortSignal,
+): Promise<ServerResult<InterpretInstructionsResponse>> {
+  return call(InterpretInstructionsResponse, "/ai/interpret-instructions", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(request),

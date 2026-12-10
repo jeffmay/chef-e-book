@@ -1,7 +1,8 @@
-import { OrganizeIngredientsRequest } from "@recipe-book/shared";
+import { InterpretInstructionsRequest, OrganizeIngredientsRequest } from "@recipe-book/shared";
 import { isInvalid, validate } from "@recipe-book/shared/src/yjs/validation.ts";
 import { Router, type Request, type Response } from "express";
 import { AiRunnerError, type AiRunner } from "../ai/aiRunner.ts";
+import { interpretInstructions } from "../ai/prompts/interpretInstructions.ts";
 import { organizeIngredients } from "../ai/prompts/organizeIngredients.ts";
 
 /** Aborts when the client goes away before it has been answered, so the model stops working. */
@@ -42,6 +43,18 @@ export function createAiRouter(runner: AiRunner): Router {
     }
     await answer(res, async (signal) => ({
       suggestions: await organizeIngredients(runner, body.items, signal),
+    }));
+  });
+
+  // POST /ai/interpret-instructions — reads steps out of one recipe's blocks of text
+  router.post("/interpret-instructions", async (req: Request, res: Response) => {
+    const body = validate(InterpretInstructionsRequest, req.body);
+    if (isInvalid(body)) {
+      res.status(400).json({ error: body.errors.summary });
+      return;
+    }
+    await answer(res, async (signal) => ({
+      blocks: await interpretInstructions(runner, body, signal),
     }));
   });
 

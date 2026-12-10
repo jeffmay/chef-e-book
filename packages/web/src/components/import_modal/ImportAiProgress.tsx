@@ -1,15 +1,34 @@
-import { ORGANIZE_BATCH_SIZE, type OrganizeItem, type ParentSuggestion } from "@recipe-book/shared";
+import {
+  COMMON_EQUIPMENT,
+  INTERPRET_BLOCK_LIMIT,
+  type InterpretedBlock,
+  type InterpretedRecipe,
+  type InterpretJob,
+  ORGANIZE_BATCH_SIZE,
+  type OrganizeItem,
+  type ParentSuggestion,
+} from "@recipe-book/shared";
 import { useEffect, useRef, useState } from "react";
 import type { ReadonlyDeep } from "type-fest";
-import { organizeIngredients } from "../../server/serverAiClient.ts";
+import { interpretInstructions, organizeIngredients } from "../../server/serverAiClient.ts";
 import { Modal } from "../modal/Modal.tsx";
 import "./ImportAiProgress.css";
 
+/** What there is to ask the server; `null` for a job that was not ticked. */
+export type AiWork = {
+  organize: ReadonlyDeep<OrganizeItem>[] | null;
+  interpret: InterpretJob[] | null;
+};
+
+export type AiAnswers = {
+  parents: ParentSuggestion[] | null;
+  instructions: InterpretedRecipe[] | null;
+};
+
 export type ImportAiProgressProps = ReadonlyDeep<{
   title: string;
-  /** What to ask about. A new array starts the work again. */
-  items: OrganizeItem[];
-  onDone: (suggestions: ParentSuggestion[]) => void;
+  work: AiWork;
+  onDone: (answers: AiAnswers) => void;
   /** Go back to the options without finishing. */
   onBack: () => void;
   /** Carry on to the preview without any suggestions. */
@@ -17,18 +36,29 @@ export type ImportAiProgressProps = ReadonlyDeep<{
   onClose: () => boolean;
 }>;
 
-/** Asks the server about the ingredients, a batch at a time, saying how far it has got. */
+/**
+ * Asks the server about the ingredients a batch at a time, then about each recipe, saying how far
+ * it has got. Retrying carries on from what failed.
+ */
 export function ImportAiProgress({
   title,
-  items,
+  work,
   onDone,
   onBack,
   onSkip,
   onClose,
 }: ImportAiProgressProps) {
-  const [done, setDone] = useState(0);
+  const [organized, setOrganized] = useState(0);
+  const [interpreted, setInterpreted] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
+  // Answers so far, kept across retries
+  const answeredRef = useRef({
+    organized: 0,
+    interpreted: 0,
+    parents: [] as ParentSuggestion[],
+    instructions: [] as InterpretedRecipe[],
+  });
 
   // The effect must not restart just because the parent made a new callback
   const onDoneRef = useRef(onDone);
@@ -38,27 +68,58 @@ export function ImportAiProgress({
 
   useEffect(() => {
     const controller = new AbortController();
+    const { signal } = controller;
+    const answered = answeredRef.current;
     void (async () => {
-      const suggestions: ParentSuggestion[] = [];
-      for (let start = 0; start < items.length; start += ORGANIZE_BATCH_SIZE) {
+      const items = work.organize ?? [];
+      while (answered.organized < items.length) {
+        const start = answered.organized;
         const batch = items.slice(start, start + ORGANIZE_BATCH_SIZE);
-        const result = await organizeIngredients({ items: batch }, controller.signal);
-        if (controller.signal.aborted) return;
+        const result = await organizeIngredients({ items: batch }, signal);
+        if (signal.aborted) return;
         if (!result.ok) {
           setError(result.message);
           return;
         }
-        suggestions.push(...result.value.suggestions);
-        setDone(start + batch.length);
+        answered.parents.push(...result.value.suggestions);
+        answered.organized = start + batch.length;
+        setOrganized(answered.organized);
       }
-      onDoneRef.current(suggestions);
+
+      const jobs = work.interpret ?? [];
+      for (let job = jobs[answered.interpreted]; job; job = jobs[answered.interpreted]) {
+        const blocks: InterpretedBlock[] = [];
+        for (let start = 0; start < job.blocks.length; start += INTERPRET_BLOCK_LIMIT) {
+          const result = await interpretInstructions(
+            {
+              ingredients: job.ingredients,
+              equipment: [...COMMON_EQUIPMENT],
+              blocks: job.blocks.slice(start, start + INTERPRET_BLOCK_LIMIT),
+            },
+            signal,
+          );
+          if (signal.aborted) return;
+          if (!result.ok) {
+            setError(result.message);
+            return;
+          }
+          blocks.push(...result.value.blocks);
+        }
+        answered.instructions.push({ recipe_id: job.recipe_id, blocks });
+        answered.interpreted++;
+        setInterpreted(answered.interpreted);
+      }
+
+      onDoneRef.current({
+        parents: work.organize === null ? null : answered.parents,
+        instructions: work.interpret === null ? null : answered.instructions,
+      });
     })();
     return () => controller.abort();
-  }, [items, attempt]);
+  }, [work, attempt]);
 
   function retry() {
     setError(null);
-    setDone(0);
     setAttempt((n) => n + 1);
   }
 
@@ -77,9 +138,18 @@ export function ImportAiProgress({
       }}
     >
       <div className="import-ai-progress">
-        <p role="status">
-          Organizing ingredients: {done} of {items.length}
-        </p>
+        <div role="status">
+          {work.organize !== null && work.organize.length > 0 && (
+            <p>
+              Organizing ingredients: {organized} of {work.organize.length}
+            </p>
+          )}
+          {work.interpret !== null && (
+            <p>
+              Interpreting instructions: {interpreted} of {work.interpret.length} recipes
+            </p>
+          )}
+        </div>
         {error !== null && (
           <p className="field-error" role="alert">
             {error}
