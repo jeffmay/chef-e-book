@@ -21,6 +21,7 @@ import {
   SectionItemId,
 } from "../types/recipe.ts";
 import { RecipeFolderId } from "../types/recipeFolder.ts";
+import { computeTopIngredients } from "../types/sections.ts";
 import type { ReadonlyDeep } from "type-fest";
 import type { ValidationError } from "./validation.ts";
 import { hasRecipeFolder } from "./recipeFolderStore.ts";
@@ -279,20 +280,33 @@ export type CreateRecipeInput = {
   parent_folder_id?: RecipeFolderId;
   labels?: RecipeLabelId[];
   description?: string;
+  /** The first version's sections; its ingredient list is derived from them. */
+  sections?: Section[];
+  /** The first version's time fields. */
+  estimated_time_seconds?: number;
+  seconds_per_ingredient?: number;
   // created_by: string;
 };
 
 export function createRecipe(doc: Y.Doc, input: ReadonlyDeep<CreateRecipeInput>): Recipe {
   const now = Date.now();
   const recipeId = randomId(RecipeId);
+  // The same copy a read would give, so the returned recipe shares nothing with the input.
+  const sections = (input.sections ?? []).flatMap((s) => validateSection(s) ?? []);
   const initialVersion: RecipeVersion = {
     id: randomId(RecipeVersionId),
     recipe_id: recipeId,
     // `||`, not `??`: an empty description is normalized to the default too,
     // since every version needs a name in the version history.
     description: input.description || DEFAULT_VERSION_DESCRIPTION,
-    ingredients: [],
-    sections: [],
+    ingredients: computeTopIngredients(sections),
+    sections,
+    ...(input.estimated_time_seconds !== undefined && {
+      estimated_time_seconds: input.estimated_time_seconds,
+    }),
+    ...(input.seconds_per_ingredient !== undefined && {
+      seconds_per_ingredient: input.seconds_per_ingredient,
+    }),
     created_at: now,
     // created_by: input.created_by,
   };
@@ -318,9 +332,9 @@ export type SaveRecipeInput = {
   parent_folder_id?: RecipeFolderId;
   /** Omitted: the recipe keeps its labels. An empty array clears them. */
   labels?: RecipeLabelId[];
-  /** The current active version to save. */
+  /** The version to save. */
   version: RecipeVersion;
-  /** When true, adds the version as a new entry instead of replacing the latest. */
+  /** When true, adds the version as a new entry instead of replacing the one with its id. */
   create_new_version: boolean;
   // created_by: string;
 };
@@ -345,17 +359,19 @@ export function saveRecipe(
     };
     versions = [...existing.versions, newVersion];
   } else {
-    // Replace the last version in place
+    // Replace the version with the same id, never another one: the version being edited may be
+    // older than the latest.
     const updatedVersion: ReadonlyDeep<RecipeVersion> = {
       ...input.version,
       recipe_id,
       created_at: input.version.created_at,
       // created_by: input.version.created_by,
     };
-    versions =
-      existing.versions.length === 0
-        ? [updatedVersion]
-        : [...existing.versions.slice(0, -1), updatedVersion];
+    versions = existing.versions.some((v) => v.id === updatedVersion.id)
+      ? existing.versions.map((v) => (v.id === updatedVersion.id ? updatedVersion : v))
+      : // It is no longer stored (deleted while it was being edited), so put it back where its
+        // date places it rather than overwriting whatever is there now.
+        [...existing.versions, updatedVersion].sort((a, b) => a.created_at - b.created_at);
   }
 
   const updated: ReadonlyDeep<Recipe> = {

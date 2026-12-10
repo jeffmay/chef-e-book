@@ -6,7 +6,6 @@ import type {
   ItemState,
   Measurement,
   Recipe,
-  RecipeId,
   RecipeVersion,
   Section,
   SectionItem,
@@ -14,7 +13,6 @@ import type {
   Session,
 } from "@recipe-book/shared";
 import {
-  DEFAULT_VERSION_DESCRIPTION,
   MeasurementUnit,
   RecipeVersionId,
   applySectionItemUpdates,
@@ -46,7 +44,6 @@ import { PendingEditsDialog } from "../components/recipe_editor/PendingEditsDial
 import { RecipeVersionEditor } from "../components/recipe_editor/RecipeVersionEditor.tsx";
 import { useBookSettings } from "../hooks/useBookSettingsStore.ts";
 import { useIngredientStore } from "../hooks/useIngredientStore.ts";
-import { useBookDoc } from "../contexts/docContext.ts";
 import { useRecipeStore } from "../hooks/useRecipeStore.ts";
 import { useSessionStore } from "../hooks/useSessionStore.ts";
 import "./RecipeSessionPage.css";
@@ -355,7 +352,6 @@ type PendingSave = ReadonlyDeep<{ target: SaveTarget; count: number }>;
 
 function SessionSummaryView({ session, recipe, version }: SessionSummaryViewProps) {
   const navigate = useNavigate();
-  const { doc } = useBookDoc();
   const { save, create } = useRecipeStore();
   const { secondsPerIngredient: bookSecondsPerIngredient } = useBookSettings();
 
@@ -426,52 +422,40 @@ function SessionSummaryView({ session, recipe, version }: SessionSummaryViewProp
     restoreItem(id);
   }
 
-  function buildVersion(
-    recipeId: RecipeId,
-    description: string,
-    savedSections: ReadonlyDeep<Section[]>,
-  ): ReadonlyDeep<RecipeVersion> {
-    // Skipped items are dropped from the saved version unless restored.
-    const kept = removeSectionItemsById(savedSections, skippedIds);
+  /** What either save writes. Skipped items are dropped from it unless restored. */
+  function savedContent(savedSections: ReadonlyDeep<Section[]>) {
     return {
-      id: randomId(RecipeVersionId),
-      recipe_id: recipeId,
-      description,
-      ingredients: computeTopIngredients(kept),
-      sections: kept,
+      sections: removeSectionItemsById(savedSections, skippedIds),
       estimated_time_seconds: effectiveEstimatedSeconds,
       seconds_per_ingredient: secondsPerIngredient,
-      created_at: Date.now(),
     };
   }
 
   function createVersion(savedSections: ReadonlyDeep<Section[]>) {
+    const content = savedContent(savedSections);
     save(recipe.id, {
       title: recipe.title,
       ...(recipe.subtitle !== undefined && { subtitle: recipe.subtitle }),
       ...(recipe.source_url !== undefined && { source_url: recipe.source_url }),
       ...(recipe.parent_folder_id !== undefined && { parent_folder_id: recipe.parent_folder_id }),
-      version: buildVersion(recipe.id, versionSummary.trim(), savedSections),
+      version: {
+        ...content,
+        id: randomId(RecipeVersionId),
+        recipe_id: recipe.id,
+        description: versionSummary.trim(),
+        ingredients: computeTopIngredients(content.sections),
+        created_at: Date.now(),
+      },
       create_new_version: true,
     });
     navigate(`/recipes/${recipe.id}`);
   }
 
   function createRecipe(savedSections: ReadonlyDeep<Section[]>) {
-    // Creating the recipe and writing its first version is one action, so one undo step.
-    const created = doc.transact(() => {
-      const newRecipe = create({
-        title: newRecipeName.trim(),
-        ...(recipe.parent_folder_id !== undefined && {
-          parent_folder_id: recipe.parent_folder_id,
-        }),
-      });
-      save(newRecipe.id, {
-        title: newRecipe.title,
-        version: buildVersion(newRecipe.id, DEFAULT_VERSION_DESCRIPTION, savedSections),
-        create_new_version: false,
-      });
-      return newRecipe;
+    const created = create({
+      title: newRecipeName.trim(),
+      ...(recipe.parent_folder_id !== undefined && { parent_folder_id: recipe.parent_folder_id }),
+      ...savedContent(savedSections),
     });
     navigate(`/recipes/${created.id}`);
   }

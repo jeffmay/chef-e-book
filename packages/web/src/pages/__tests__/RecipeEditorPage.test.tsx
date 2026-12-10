@@ -10,6 +10,7 @@ import {
   getRecipeYmap,
   createRecipeFolder,
   DEFAULT_VERSION_DESCRIPTION,
+  deleteRecipeVersions,
   getRecipe,
   getSessions,
   IngredientId,
@@ -17,6 +18,7 @@ import {
   fixedId,
   randomId,
   RecipeFolderId,
+  RecipeId,
   saveRecipe,
   SectionItemId,
 } from "@recipe-book/shared";
@@ -1204,5 +1206,289 @@ describe("RecipeEditor — labels", () => {
     act(() => undo.undo());
     expect(getRecipeLabels(bookDoc).map((l) => l.name)).not.toContain("cuisine:thai");
     expect(storedLabels(recipe.id)).toEqual(ids);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// What a save keeps
+// ---------------------------------------------------------------------------
+
+/** The recipe handed to a mocked `onSave`, as it is stored in the book. */
+function storedRecipeFrom(onSave: ReturnType<typeof vi.fn>) {
+  const saved: unknown = onSave.mock.calls.at(-1)?.[0];
+  if (typeof saved !== "object" || saved === null || !("id" in saved)) {
+    throw new Error("expected onSave to be called with a recipe");
+  }
+  const stored = getRecipe(bookDoc, loadId(RecipeId, String(saved.id)));
+  assertNotValidationError(stored);
+  return stored;
+}
+
+describe("RecipeEditor — first save of a new recipe", () => {
+  const flourId = fixedId(IngredientId, "flour");
+
+  async function addSectionWithFlour() {
+    await userEvent.click(screen.getByRole("button", { name: "Add section" }));
+    await userEvent.click(screen.getByRole("button", { name: "Add ingredient to section" }));
+    const draft = screen.getByRole("group", { name: "New ingredient" });
+    await userEvent.selectOptions(
+      within(draft).getByRole("combobox", { name: "Select new ingredient" }),
+      flourId,
+    );
+    await userEvent.click(within(draft).getByRole("button", { name: /Add Flour to section/i }));
+  }
+
+  it("keeps the sections and ingredients added before saving", async () => {
+    const { onSave } = setupNewRecipeEditor();
+    await userEvent.type(screen.getByRole("textbox", { name: "Recipe title" }), "Bread");
+    await addSectionWithFlour();
+    await userEvent.click(screen.getByRole("button", { name: "Save recipe" }));
+
+    const version = storedRecipeFrom(onSave).versions[0];
+    expect(version?.sections[0]?.contents).toMatchObject([
+      { kind: "ingredient", ingredient_id: flourId },
+    ]);
+    expect(version?.ingredients).toMatchObject([{ ingredient_id: flourId }]);
+  });
+
+  it("keeps a row accepted from the unsaved-changes prompt", async () => {
+    const { onSave } = setupNewRecipeEditor();
+    await userEvent.type(screen.getByRole("textbox", { name: "Recipe title" }), "Bread");
+    await userEvent.click(screen.getByRole("button", { name: "Add section" }));
+    await userEvent.click(screen.getByRole("button", { name: "Add instruction to section" }));
+    await userEvent.type(screen.getByRole("textbox", { name: "Action" }), "Knead");
+    await userEvent.click(screen.getByRole("button", { name: "Save recipe" }));
+    await userEvent.click(screen.getByRole("button", { name: "Accept all changes" }));
+
+    expect(storedRecipeFrom(onSave).versions[0]?.sections[0]?.contents).toMatchObject([
+      { kind: "instruction", instruction: "Knead" },
+    ]);
+  });
+});
+
+describe("RecipeEditor — saving an existing recipe", () => {
+  function setupWithVersion(description: string) {
+    const created = createRecipe(bookDoc, { title: "Pancakes", description });
+    const original = created.versions[0];
+    if (original === undefined) throw new Error("expected an initial version");
+    // Backdated, so a save that restamps `created_at` is visible.
+    const version = { ...original, created_at: 1000 };
+    saveRecipe(bookDoc, created.id, {
+      title: created.title,
+      version,
+      create_new_version: false,
+    });
+    const recipe = getRecipe(bookDoc, created.id);
+    assertNotValidationError(recipe);
+
+    const onSave = vi.fn();
+    render(<RecipeEditor recipe={recipe} onSave={onSave} onCancel={vi.fn()} />, {
+      wrapper: makeWrapper(bookDoc),
+    });
+    return { version, onSave };
+  }
+
+  it("keeps the version's id, description and date when updating in place", async () => {
+    const { version, onSave } = setupWithVersion("From the box");
+    await userEvent.click(screen.getByRole("button", { name: "Add section" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save recipe" }));
+
+    const { versions } = storedRecipeFrom(onSave);
+    expect(versions).toHaveLength(1);
+    expect(versions[0]).toMatchObject({
+      id: version.id,
+      description: "From the box",
+      created_at: 1000,
+    });
+    expect(versions[0]?.sections).toHaveLength(1);
+  });
+
+  it("ignores a description typed for a new version that was then unchecked", async () => {
+    const { onSave } = setupWithVersion("From the box");
+    const newVersion = screen.getByRole("checkbox", { name: "Create a new version from changes" });
+    await userEvent.click(newVersion);
+    await userEvent.type(screen.getByRole("textbox", { name: "Version description" }), "Draft");
+    await userEvent.click(newVersion);
+    await userEvent.click(screen.getByRole("button", { name: "Save recipe" }));
+
+    expect(storedRecipeFrom(onSave).versions[0]?.description).toBe("From the box");
+  });
+
+  it("adds a version with its own id and date, leaving the previous one alone", async () => {
+    const { version, onSave } = setupWithVersion("From the box");
+    await userEvent.click(
+      screen.getByRole("checkbox", { name: "Create a new version from changes" }),
+    );
+    await userEvent.type(screen.getByRole("textbox", { name: "Version description" }), "Fluffier");
+    await userEvent.click(screen.getByRole("button", { name: "Save recipe" }));
+
+    const { versions } = storedRecipeFrom(onSave);
+    expect(versions).toHaveLength(2);
+    expect(versions[0]).toMatchObject({
+      id: version.id,
+      description: "From the box",
+      created_at: 1000,
+    });
+    expect(versions[1]?.description).toBe("Fluffier");
+    expect(versions[1]?.id).not.toBe(version.id);
+    expect(versions[1]?.created_at).toBeGreaterThan(1000);
+  });
+
+  it("names the version when the recipe had none left", async () => {
+    const created = createRecipe(bookDoc, { title: "Pancakes" });
+    deleteRecipeVersions(
+      bookDoc,
+      created.versions.map((v) => ({ recipe_id: created.id, version_id: v.id })),
+    );
+    const recipe = getRecipe(bookDoc, created.id);
+    assertNotValidationError(recipe);
+    const onSave = vi.fn();
+    render(<RecipeEditor recipe={recipe} onSave={onSave} onCancel={vi.fn()} />, {
+      wrapper: makeWrapper(bookDoc),
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Save recipe" }));
+
+    expect(storedRecipeFrom(onSave).versions).toMatchObject([
+      { description: DEFAULT_VERSION_DESCRIPTION },
+    ]);
+  });
+});
+
+describe("RecipeEditor — saving while viewing an older version", () => {
+  function section(id: string, header: string): Section {
+    return { kind: "section", id: fixedId(SectionItemId, id), header, contents: [] };
+  }
+
+  function storedRecipe(recipeId: RecipeId) {
+    const recipe = getRecipe(bookDoc, recipeId);
+    assertNotValidationError(recipe);
+    return recipe;
+  }
+
+  function setupTwoVersions() {
+    const created = createRecipe(bookDoc, {
+      title: "Pancakes",
+      description: "First",
+      sections: [section("older", "Older method")],
+    });
+    const first = created.versions[0];
+    if (first === undefined) throw new Error("expected an initial version");
+    // Backdated, so the order of the two versions does not depend on the clock.
+    const older = { ...first, created_at: 1000, estimated_time_seconds: 600 };
+    saveRecipe(bookDoc, created.id, {
+      title: created.title,
+      version: older,
+      create_new_version: false,
+    });
+    saveRecipe(bookDoc, created.id, {
+      title: created.title,
+      version: {
+        ...older,
+        description: "Second",
+        estimated_time_seconds: 900,
+        sections: [section("latest", "Latest method")],
+      },
+      create_new_version: true,
+    });
+    return { recipe: storedRecipe(created.id), olderId: older.id };
+  }
+
+  function renderEditor(recipe: ReadonlyDeep<Recipe>, versionId?: string) {
+    const onSave = vi.fn();
+    const editor = (current: ReadonlyDeep<Recipe>) => (
+      <RecipeEditor
+        recipe={current}
+        {...(versionId !== undefined && { versionId })}
+        onSave={onSave}
+        onCancel={vi.fn()}
+      />
+    );
+    const { rerender } = render(editor(recipe), { wrapper: makeWrapper(bookDoc) });
+    return { onSave, rerender: () => rerender(editor(storedRecipe(recipe.id))) };
+  }
+
+  async function addSectionAndSave() {
+    await userEvent.click(screen.getByRole("button", { name: "Add section" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save recipe" }));
+  }
+
+  it("updates the viewed version and leaves the latest one alone", async () => {
+    const { recipe, olderId } = setupTwoVersions();
+    const { onSave } = renderEditor(recipe, olderId);
+    await addSectionAndSave();
+
+    const { versions } = storedRecipeFrom(onSave);
+    expect(versions).toHaveLength(2);
+    expect(versions[0]).toMatchObject({
+      id: olderId,
+      description: "First",
+      created_at: 1000,
+      estimated_time_seconds: 600,
+    });
+    expect(versions[0]?.sections).toMatchObject([{ header: "Older method" }, { kind: "section" }]);
+    expect(versions[1]).toEqual(recipe.versions[1]);
+  });
+
+  it("builds a new version from the viewed one, keeping both existing versions", async () => {
+    const { recipe, olderId } = setupTwoVersions();
+    const { onSave } = renderEditor(recipe, olderId);
+    await userEvent.click(
+      screen.getByRole("checkbox", { name: "Create a new version from changes" }),
+    );
+    await userEvent.type(screen.getByRole("textbox", { name: "Version description" }), "Third");
+    await userEvent.click(screen.getByRole("button", { name: "Save recipe" }));
+
+    const { versions } = storedRecipeFrom(onSave);
+    expect(versions).toHaveLength(3);
+    expect(versions.slice(0, 2)).toEqual(recipe.versions);
+    expect(versions[2]).toMatchObject({
+      description: "Third",
+      estimated_time_seconds: 600,
+      sections: [{ header: "Older method" }],
+    });
+  });
+
+  it("does not overwrite a version that arrived while the latest was being edited", async () => {
+    const { recipe } = setupTwoVersions();
+    const { onSave, rerender } = renderEditor(recipe);
+    const latest = recipe.versions[1];
+    if (latest === undefined) throw new Error("expected a latest version");
+    act(() => {
+      saveRecipe(bookDoc, recipe.id, {
+        title: recipe.title,
+        version: {
+          ...latest,
+          description: "From another device",
+          sections: [section("remote", "Remote method")],
+        },
+        create_new_version: true,
+      });
+    });
+    rerender();
+    await addSectionAndSave();
+
+    const { versions } = storedRecipeFrom(onSave);
+    expect(versions).toHaveLength(3);
+    expect(versions[1]?.sections).toMatchObject([{ header: "Latest method" }, { kind: "section" }]);
+    expect(versions[2]).toMatchObject({
+      description: "From another device",
+      sections: [{ header: "Remote method" }],
+    });
+  });
+
+  it("puts the viewed version back if it was deleted while being edited", async () => {
+    const { recipe, olderId } = setupTwoVersions();
+    const { onSave, rerender } = renderEditor(recipe, olderId);
+    act(() => {
+      deleteRecipeVersions(bookDoc, [{ recipe_id: recipe.id, version_id: olderId }]);
+    });
+    rerender();
+    await userEvent.click(screen.getByRole("button", { name: "Save recipe" }));
+
+    const { versions } = storedRecipeFrom(onSave);
+    expect(versions).toMatchObject([
+      { id: olderId, description: "First", sections: [{ header: "Older method" }] },
+      { id: recipe.versions[1]?.id, sections: [{ header: "Latest method" }] },
+    ]);
   });
 });

@@ -205,6 +205,12 @@ type EditorState = {
    */
   labels: string[] | undefined;
   version_description: string;
+  /**
+   * The version `sections` was seeded from, as it was then, and so the one an in-place save
+   * updates. It is the viewed version, which need not be the latest. `undefined` when there was
+   * no version to seed from.
+   */
+  source_version: RecipeVersion | undefined;
   sections: Section[];
   create_new_version: boolean;
 };
@@ -222,6 +228,7 @@ function makeInitialState(
       parent_folder_id: initialFolderId,
       labels: undefined,
       version_description: DEFAULT_VERSION_DESCRIPTION,
+      source_version: undefined,
       sections: [],
       create_new_version: false,
     };
@@ -237,6 +244,7 @@ function makeInitialState(
     parent_folder_id: recipe.parent_folder_id,
     labels: undefined,
     version_description: "",
+    source_version: v,
     sections: v?.sections ?? [],
     create_new_version: false,
   };
@@ -346,7 +354,6 @@ export function RecipeEditor({
   }
 
   function writeRecipe(sections: ReadonlyDeep<Section[]>) {
-    const computedIngredients = computeTopIngredients(sections);
     const labelIds = form.labels?.flatMap((name) => {
       const id = findOrCreateLabel(name);
       return id === undefined ? [] : [id];
@@ -360,15 +367,25 @@ export function RecipeEditor({
         ...(form.parent_folder_id !== undefined && { parent_folder_id: form.parent_folder_id }),
         ...(labelIds !== undefined && { labels: labelIds }),
         description: form.version_description,
+        sections,
       });
       onSave(created);
     } else {
-      const v = latestVersion(recipe);
+      // Not `latestVersion`: the form may hold an older version's sections, or a newer version
+      // may have arrived since it was seeded. The stored copy is preferred so that fields the
+      // editor does not show keep their current values.
+      const source = form.source_version;
+      const v = recipe.versions.find((ver) => ver.id === source?.id) ?? source;
+      // An in-place update keeps the identity of the version it replaces: sessions and
+      // version links point at its id, and its description field is hidden. A new
+      // version gets its own id and date from the store.
       const version: ReadonlyDeep<RecipeVersion> = {
-        id: (form.create_new_version && v?.id) || randomId(RecipeVersionId),
+        id: v?.id ?? randomId(RecipeVersionId),
         recipe_id: recipe.id,
-        description: form.version_description,
-        ingredients: computedIngredients,
+        description: form.create_new_version
+          ? form.version_description
+          : (v?.description ?? DEFAULT_VERSION_DESCRIPTION),
+        ingredients: computeTopIngredients(sections),
         sections,
         // The editor has no UI for the time fields yet; carry them over so a
         // save doesn't wipe values set from a session summary.
@@ -378,7 +395,7 @@ export function RecipeEditor({
         ...(v?.seconds_per_ingredient !== undefined && {
           seconds_per_ingredient: v.seconds_per_ingredient,
         }),
-        created_at: (form.create_new_version && v?.created_at) || Date.now(),
+        created_at: v?.created_at ?? Date.now(),
       };
       const updated = save(recipe.id, {
         title: form.title,

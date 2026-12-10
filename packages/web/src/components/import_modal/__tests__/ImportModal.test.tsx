@@ -1,6 +1,8 @@
+import type { RecipeVersionId } from "@recipe-book/shared";
 import {
   addContainer,
   addIngredient,
+  assertDefined,
   ContainerId,
   createBookUndoManager,
   createRecipe,
@@ -22,14 +24,15 @@ import {
   serializeRecipeBookExport,
   type ExportSource,
   type Ingredient,
+  type Recipe,
   type RecipeBookExport,
-  RecipeVersionId,
   runAsUndoStep,
   SectionItemId,
 } from "@recipe-book/shared";
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createElement, type ReactNode } from "react";
+import type { ReadonlyDeep } from "type-fest";
 import * as Y from "yjs";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { BookDocContext } from "../../../contexts/docContext.ts";
@@ -54,6 +57,12 @@ const FLOUR: Ingredient = {
 };
 const EGG: Ingredient = { ...FLOUR, id: fixedId(IngredientId, "egg"), name: "Egg" };
 
+function initialVersionId(recipe: ReadonlyDeep<Recipe>): RecipeVersionId {
+  const initial = recipe.versions[0];
+  assertDefined(initial);
+  return initial.id;
+}
+
 /** A book with a Desserts folder holding a Cake that uses Flour and Egg. */
 function makeSourceDoc(): Y.Doc {
   const source = new Y.Doc();
@@ -70,7 +79,7 @@ function makeSourceDoc(): Y.Doc {
     parent_folder_id: desserts.id,
     create_new_version: false,
     version: {
-      id: fixedId(RecipeVersionId, "cakev1"),
+      id: initialVersionId(cake),
       recipe_id: cake.id,
       description: "v1",
       ingredients: [],
@@ -697,7 +706,7 @@ describe("ImportModal — overwriting my kitchenware", () => {
       title: "Cake",
       create_new_version: false,
       version: {
-        id: fixedId(RecipeVersionId, "boxv1"),
+        id: initialVersionId(cake),
         recipe_id: cake.id,
         description: "v1",
         ingredients: [],

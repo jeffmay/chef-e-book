@@ -374,7 +374,7 @@ describe("BulkIngredientEditorPage — bulk delete", () => {
         ],
         created_at: 1_000,
       },
-      create_new_version: false,
+      create_new_version: true,
     });
 
     await setupAndWait();

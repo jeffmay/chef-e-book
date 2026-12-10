@@ -45,6 +45,65 @@ describe("createRecipe defaults", () => {
   });
 });
 
+describe("createRecipe sections", () => {
+  it("stores the given sections and the ingredients they use", () => {
+    const recipe = createRecipe(doc, {
+      title: "Bread",
+      sections: [
+        {
+          kind: "section",
+          id: fixedId(SectionItemId, "s-main"),
+          contents: [
+            {
+              kind: "ingredient",
+              id: fixedId(SectionItemId, "i-flour"),
+              ingredient_id: fixedId(IngredientId, "flour"),
+              customAmount: TWO_CUPS,
+            },
+          ],
+        },
+      ],
+    });
+
+    const loaded = getRecipe(doc, recipe.id);
+    assertNotValidationError(loaded);
+    expect(loaded.versions[0]?.sections).toMatchObject([
+      { contents: [{ kind: "ingredient", customAmount: TWO_CUPS }] },
+    ]);
+    expect(loaded.versions[0]?.ingredients).toMatchObject([
+      { ingredient_id: fixedId(IngredientId, "flour"), amount: TWO_CUPS },
+    ]);
+  });
+
+  it("starts empty when no sections are given", () => {
+    const recipe = createRecipe(doc, { title: "Bread" });
+    expect(recipe.versions[0]?.sections).toEqual([]);
+    expect(recipe.versions[0]?.ingredients).toEqual([]);
+  });
+});
+
+describe("createRecipe time fields", () => {
+  it("stores them on the first version", () => {
+    const recipe = createRecipe(doc, {
+      title: "Bread",
+      estimated_time_seconds: 3600,
+      seconds_per_ingredient: 90,
+    });
+    const stored = getRecipe(doc, recipe.id);
+    assertNotValidationError(stored);
+    expect(stored.versions[0]).toMatchObject({
+      estimated_time_seconds: 3600,
+      seconds_per_ingredient: 90,
+    });
+  });
+
+  it("leaves them off when not given", () => {
+    const recipe = createRecipe(doc, { title: "Bread" });
+    expect(recipe.versions[0]).not.toHaveProperty("estimated_time_seconds");
+    expect(recipe.versions[0]).not.toHaveProperty("seconds_per_ingredient");
+  });
+});
+
 describe("ingredient item custom amounts", () => {
   it("round-trips customAmount on section ingredient items", () => {
     const recipe = createRecipe(doc, { title: "Pancakes", description: "v1" });
@@ -221,5 +280,51 @@ describe("deleteRecipeVersions", () => {
     expect(deleted).toBe(0);
     expect(transactionsWithChanges).toBe(0);
     expect(descriptions(recipe.id)).toEqual(["v1", "v2"]);
+  });
+});
+
+describe("saveRecipe in place", () => {
+  const olderId = fixedId(RecipeVersionId, "older");
+  const newerId = fixedId(RecipeVersionId, "newer");
+
+  /** A recipe with an older and a newer version, after the one `createRecipe` made. */
+  function setup() {
+    const recipe = createRecipe(doc, { title: "Pancakes" });
+    const initial = recipe.versions[0];
+    assertDefined(initial);
+    const older = { ...initial, id: olderId, description: "Older", created_at: 1000 };
+    const newer = { ...initial, id: newerId, description: "Newer", created_at: 2000 };
+    deleteRecipeVersions(doc, [{ recipe_id: recipe.id, version_id: initial.id }]);
+    for (const version of [older, newer]) {
+      saveRecipe(doc, recipe.id, { title: recipe.title, version, create_new_version: false });
+    }
+    return { recipeId: recipe.id, older, newer };
+  }
+
+  function versions(recipeId: RecipeId) {
+    const stored = getRecipe(doc, recipeId);
+    assertNotValidationError(stored);
+    return stored.versions;
+  }
+
+  it("replaces the version with the same id and no other", () => {
+    const { recipeId, older, newer } = setup();
+    const before = versions(recipeId);
+    saveRecipe(doc, recipeId, {
+      title: "Pancakes",
+      version: { ...older, description: "Edited" },
+      create_new_version: false,
+    });
+
+    expect(versions(recipeId)).toEqual([{ ...before[0], description: "Edited" }, before[1]]);
+    expect(versions(recipeId)[1]?.id).toBe(newer.id);
+  });
+
+  it("puts a version that is no longer stored back in date order", () => {
+    const { recipeId, older } = setup();
+    deleteRecipeVersions(doc, [{ recipe_id: recipeId, version_id: older.id }]);
+    saveRecipe(doc, recipeId, { title: "Pancakes", version: older, create_new_version: false });
+
+    expect(versions(recipeId).map((v) => v.description)).toEqual(["Older", "Newer"]);
   });
 });
