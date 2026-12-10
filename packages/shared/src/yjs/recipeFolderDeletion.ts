@@ -25,7 +25,10 @@ export type FolderContents =
 type FolderLike = ReadonlyDeep<Pick<RecipeFolder, "id" | "parent_folder_id">>;
 type RecipeLike = ReadonlyDeep<Pick<Recipe, "parent_folder_id">>;
 
-/** `ids` together with every folder nested anywhere beneath them. */
+/**
+ * `ids` together with every folder nested anywhere beneath them. Safe on a loop of parents: each
+ * folder is added once, and the folders in a loop all count as beneath each other.
+ */
 export function folderDescendantIds(
   folders: readonly FolderLike[],
   ids: readonly RecipeFolderId[],

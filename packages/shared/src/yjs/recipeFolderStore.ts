@@ -69,6 +69,8 @@ function readStoredFolders(doc: Y.Doc): FlatFolder[] {
 function foldersInLoops(folders: readonly FlatFolder[]): Set<RecipeFolderId> {
   const parentOf = new Map(folders.map((f) => [f.id, f.parent_folder_id]));
   const looped = new Set<RecipeFolderId>();
+  // Shared by every walk, so each folder is walked once. A walk that runs into an earlier one adds
+  // nothing: that walk already recorded any loop ahead, so this path only hangs off it.
   const visited = new Set<RecipeFolderId>();
   for (const { id } of folders) {
     const path: RecipeFolderId[] = [];
@@ -125,7 +127,10 @@ export function repairFolderLoops(doc: Y.Doc): void {
   });
 }
 
-/** Builds the folder hierarchy from a flat list. Returns root-level folders. */
+/**
+ * Builds the folder hierarchy from a flat list. Returns root-level folders. It takes any list, so it
+ * breaks loops itself; one from {@link getRecipeFoldersFlat} has none left, so nothing changes.
+ */
 export function buildFolderTree(flat: FlatFolder[]): RecipeFolder[] {
   const byId = new Map<string, RecipeFolder>();
   for (const f of breakFolderLoops(flat)) {

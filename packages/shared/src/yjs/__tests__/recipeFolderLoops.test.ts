@@ -117,6 +117,21 @@ describe("reading a looped book", () => {
     expect(parentOf.get(BROTHS)).toBe(SOUPS);
   });
 
+  it.each([
+    ["before", [BROTHS, SOUPS, STEWS]],
+    ["after", [SOUPS, STEWS, BROTHS]],
+  ])("keeps a folder hanging off a loop inside it when listed %s the loop", (_, order) => {
+    const loop = [
+      folder(SOUPS, "Soups", STEWS),
+      folder(STEWS, "Stews", SOUPS),
+      folder(BROTHS, "Broths", SOUPS),
+    ];
+    const listed = order.flatMap((id) => loop.filter((f) => f.id === id));
+    expect(breakFolderLoops(listed).filter((f) => f.parent_folder_id !== undefined)).toEqual([
+      folder(BROTHS, "Broths", SOUPS),
+    ]);
+  });
+
   it("does not write to the document", () => {
     seedLoop();
     let updates = 0;
