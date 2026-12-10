@@ -1,5 +1,6 @@
 import type { Measurement, Recipe, RecipeVersion, Session } from "@recipe-book/shared";
 import {
+  assertDefined,
   assertNotValidationError,
   collectIngredientItems,
   collectInstructions,
@@ -14,7 +15,6 @@ import {
   getRecipes,
   IngredientId,
   loadId,
-  RecipeVersionId,
   saveRecipe,
   SectionItemId,
   updateSessionItemState,
@@ -125,8 +125,11 @@ function seedRecipe(versionOverrides: Partial<RecipeVersion> = {}): {
   version: RecipeVersion;
 } {
   const created = createRecipe(bookDoc, { title: "Pancakes", description: "v1" });
+  const initial = created.versions[0];
+  assertDefined(initial);
   const version: RecipeVersion = {
-    id: fixedId(RecipeVersionId, "v-1"),
+    // The initial version's id, so the in-place save below replaces it.
+    id: initial.id,
     recipe_id: created.id,
     description: "Test version",
     ingredients: [],
@@ -407,6 +410,11 @@ describe("RecipeSessionPage — summary view", () => {
       collectIngredientItems(copy?.versions[0]?.sections ?? []).map((i) => i.ingredient_id),
     ).toEqual([BUTTER]);
     expect(mockNavigate).toHaveBeenCalledWith(`/recipes/${copy?.id}`);
+    // the time fields go with it: the minimum for one 10-minute step and one ingredient
+    expect(copy?.versions[0]).toMatchObject({
+      estimated_time_seconds: expect.any(Number),
+      seconds_per_ingredient: 120,
+    });
     // the original recipe is untouched
     const afterCreate = getRecipe(bookDoc, recipe.id);
     assertNotValidationError(afterCreate);

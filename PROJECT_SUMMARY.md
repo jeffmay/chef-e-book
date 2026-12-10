@@ -115,6 +115,8 @@
 - [x] Folder loops tolerated — when two devices move folders into each other and the updates merge, the folders in the loop (and their recipes) no longer vanish: they are shown at the top level on every device, nothing is written on read, and the next edit or removal of a folder stores the repair
 - [x] Recipes in a missing folder tolerated — when one device deletes a folder while another puts a recipe in it, the recipe no longer vanishes from the recipes page: every device shows it at the top level, nothing is written on read, and move, export and import treat it as top-level
 - [x] Folders in a missing folder tolerated — when one device deletes a folder while another moves a folder into it, the moved folder is treated as top-level by every read (collapse all, move, delete, export, import), not only by the tree; nothing is written on read, and the next folder edit, removal or folder-creating import stores the repair
+- [x] 🐛 Recipe editor save data loss — a new recipe dropped the sections added before its first save, and "Save updates" without "Create new version" blanked the latest version's description and gave it a new id (breaking sessions and version links pointing at it)
+- [x] 🐛 Saving from an older version — "Save updates" while viewing an older version overwrote the latest one with the older content; it now updates the version being edited and leaves the others alone
 
 ---
 
