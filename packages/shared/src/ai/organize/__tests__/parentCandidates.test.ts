@@ -1,0 +1,29 @@
+import { describe, expect, it } from "vitest";
+import { parentCandidates } from "../parentCandidates.ts";
+
+const entry = (name: string) => ({ id: name, name });
+const names = (target: string, ...pool: string[]) =>
+  parentCandidates(entry(target), pool.map(entry)).map((c) => c.name);
+
+describe("parentCandidates", () => {
+  it("offers broader names first, most specific first", () => {
+    expect(names("Shredded Cheddar Cheese", "Cheese", "Flour", "Cheddar Cheese")).toEqual([
+      "Cheddar Cheese",
+      "Cheese",
+    ]);
+  });
+
+  it("offers names ending in the same word, whatever their number", () => {
+    expect(names("Red Onion", "White Onions", "Onion Powder")).toEqual(["White Onions"]);
+  });
+
+  it("leaves out the target itself, its other spellings, and kinds of it", () => {
+    expect(names("Cheese", "Cheese", "cheeses", "Cheddar Cheese", "Cream Cheese")).toEqual([]);
+  });
+
+  it("keeps no more than the limit", () => {
+    const pool = ["a Salt", "b Salt", "c Salt"].map(entry);
+
+    expect(parentCandidates(entry("d Salt"), pool, 2)).toEqual(pool.slice(0, 2));
+  });
+});

@@ -26,6 +26,16 @@ curl http://localhost:3001/ai/status
 `{"available":true,"engine":"ollama","model":"qwen2.5:3b"}` means it is. Otherwise `reason` says
 what is missing.
 
+## Point the web app at the server
+
+The web app only offers server AI when it was started knowing where the server is:
+
+```bash
+VITE_SERVER_URL=http://localhost:3001 npm run web
+```
+
+Then, on the import dialog, tick **Use server AI** and choose the jobs to give it.
+
 ## Settings
 
 Environment variables of the server (`packages/server/src/config.ts`):
@@ -46,6 +56,14 @@ Environment variables of the server (`packages/server/src/config.ts`):
 - Requests use `temperature: 0` and a fixed seed. That makes answers repeatable for the same model
   build in practice, but it is not guaranteed.
 - A small model gets things wrong. Treat its answers as suggestions for a person to review.
+
+## Organize ingredients
+
+`POST /ai/organize-ingredients` suggests parents for the ingredients being imported. To keep prompts
+short, each ingredient is only offered parents and siblings that **share words with its name**
+(`parentCandidates`): "Cheese" for "Cheddar Cheese", or "White Onion" beside "Red Onion". A model is
+therefore never asked whether "Cheddar" belongs under "Cheese" unless one name contains the other's
+words.
 
 ## Security
 

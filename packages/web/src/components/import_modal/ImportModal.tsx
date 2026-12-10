@@ -1,6 +1,8 @@
 import {
+  applyParentSuggestions,
   buildIngredientExport,
   buildRecipeExport,
+  collectOrganizeItems,
   type ExportSource,
   type FolderMode,
   type ImportOptions,
@@ -9,11 +11,14 @@ import {
   IngredientId,
   isEmptyImportPlan,
   loadId,
+  type OrganizeItem,
+  type ParentSuggestion,
   planImportIntoDoc,
   type RecipeBookExport,
   RecipeFolderId,
   RecipeId,
   type RecipeMatchAction,
+  readExportSource,
   readImportFile,
   restrictBundleToIngredients,
   summarizeImportPlan,
@@ -25,6 +30,7 @@ import type { ReadonlyDeep } from "type-fest";
 import { useBookDoc } from "../../contexts/docContext.ts";
 import { useOptionalBookUndo } from "../../contexts/undoContext.ts";
 import { useBookImport } from "../../hooks/useBookImport.ts";
+import { useServerAiStatus } from "../../hooks/useServerAiStatus.ts";
 import {
   type BookRegistryEntry,
   readBookRegistry,
@@ -33,6 +39,9 @@ import {
 import { loadBookSource } from "../../storage/bookSource.ts";
 import { Modal } from "../modal/Modal.tsx";
 import { folderOptions } from "./folderOptions.ts";
+import { ImportAiOptions } from "./ImportAiOptions.tsx";
+import { ImportAiProgress } from "./ImportAiProgress.tsx";
+import { ImportAiSuggestions } from "./ImportAiSuggestions.tsx";
 import "./ImportModal.css";
 
 export type ImportScope = "recipes" | "ingredients";
@@ -43,7 +52,7 @@ export type ImportModalProps = ReadonlyDeep<{
   onClose: () => void;
 }>;
 
-type Step = "source" | "scope" | "options" | "preview" | "done";
+type Step = "source" | "scope" | "options" | "ai" | "preview" | "done";
 
 type Chosen = {
   /** What the data is called in a version description: a file name, or a book name. */
@@ -81,9 +90,9 @@ function actionText(row: ReadonlyDeep<ImportRow>): string {
 
 /**
  * Brings recipes (with the ingredients they need) or ingredients into the open book, from an export
- * file or from another book on this device, in five steps: where from, what to bring (a device
- * book only), where to put it (recipes only), a preview with a choice for each recipe the book
- * already has, and the result. The preview is a real plan made against the book as it is, and the
+ * file or from another book on this device, in steps: where from, what to bring (a device book
+ * only), where to put it and what to ask the server's AI to do, waiting for the AI (when asked), a
+ * preview with a choice for each recipe the book already has and each AI suggestion, and the result. The preview is a real plan made against the book as it is, and the
  * import itself is one undo step.
  */
 export function ImportModal({ scope, onClose }: ImportModalProps) {
@@ -107,6 +116,15 @@ export function ImportModal({ scope, onClose }: ImportModalProps) {
     {},
   );
   const [applied, setApplied] = useState<ImportPlan | null>(null);
+  const aiStatus = useServerAiStatus();
+  const [useAi, setUseAi] = useState(false);
+  const [organize, setOrganize] = useState(false);
+  const [aiItems, setAiItems] = useState<OrganizeItem[]>([]);
+  /** `null` when the AI was not asked. */
+  const [suggestions, setSuggestions] = useState<ParentSuggestion[] | null>(null);
+  const [rejected, setRejected] = useState<ReadonlySet<string>>(new Set());
+  /** Whether it is worth stopping at the options for the AI's sake: yes until it is known not to be. */
+  const offerAi = aiStatus === null || aiStatus.available;
 
   const books = useMemo<BookRegistryEntry[]>(() => {
     const activeId = getBookMeta(doc)?.id;
@@ -128,13 +146,26 @@ export function ImportModal({ scope, onClose }: ImportModalProps) {
     }),
     [folderMode, onMatch, overwriteKitchenware, recipeActions, chosen, folderId, newFolderName],
   );
-  const plan = useMemo<ImportPlan | null>(
-    () =>
-      step === "preview" && bundle !== null
-        ? planImportIntoDoc(doc, bundle, optionsAt(Date.now()))
-        : null,
-    [step, bundle, doc, optionsAt],
+  /** The bundle with the accepted AI suggestions applied to it, as the book is now. */
+  const withSuggestions = useCallback(
+    (original: ReadonlyDeep<RecipeBookExport>) =>
+      suggestions === null
+        ? { bundle: original, rows: null }
+        : applyParentSuggestions(original, readExportSource(doc), suggestions, {
+            rejected,
+            overwrite: overwriteKitchenware,
+          }),
+    [suggestions, rejected, overwriteKitchenware, doc],
   );
+  const preview = useMemo(() => {
+    if (step !== "preview" || bundle === null) return null;
+    const enhanced = withSuggestions(bundle);
+    return {
+      plan: planImportIntoDoc(doc, enhanced.bundle, optionsAt(Date.now())),
+      suggestionRows: enhanced.rows,
+    };
+  }, [step, bundle, doc, optionsAt, withSuggestions]);
+  const plan: ImportPlan | null = preview?.plan ?? null;
 
   function close(): boolean {
     onClose();
@@ -187,7 +218,8 @@ export function ImportModal({ scope, onClose }: ImportModalProps) {
       }
       setBundle(only);
       setChosen(next);
-      setStep("preview");
+      setSuggestions(null);
+      setStep(offerAi ? "options" : "preview");
       return;
     }
     setBundle(whole);
@@ -237,13 +269,43 @@ export function ImportModal({ scope, onClose }: ImportModalProps) {
             info,
           );
     setBundle(made);
-    setStep(scope === "ingredients" ? "preview" : "options");
+    setSuggestions(null);
+    setStep(scope === "ingredients" && !offerAi ? "preview" : "options");
+  }
+
+  // ----- step: options -> ai -> preview -----------------------------------------------------
+  function continueFromOptions() {
+    if (bundle === null) return;
+    setRejected(new Set());
+    if (!(useAi && organize && aiStatus?.available === true)) {
+      setSuggestions(null);
+      setStep("preview");
+      return;
+    }
+    const items = collectOrganizeItems(bundle, readExportSource(doc));
+    if (items.length === 0) {
+      setSuggestions([]);
+      setStep("preview");
+      return;
+    }
+    setSuggestions(null);
+    setAiItems(items);
+    setStep("ai");
+  }
+
+  function toggleSuggestion(id: string) {
+    setRejected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
   }
 
   // ----- step: preview -> done --------------------------------------------------------------
   function runImport() {
     if (bundle === null) return;
-    const result = importNow(bundle, optionsAt(Date.now()), bookUndo);
+    const result = importNow(withSuggestions(bundle).bundle, optionsAt(Date.now()), bookUndo);
     setApplied(result);
     setStep("done");
   }
@@ -396,76 +458,103 @@ export function ImportModal({ scope, onClose }: ImportModalProps) {
             dangerous: false,
             onClick: () => setStep(chosen?.source === null ? "source" : "scope"),
           },
-          next: { text: "Next", dangerous: false, onClick: () => setStep("preview") },
+          next: { text: "Next", dangerous: false, onClick: continueFromOptions },
           cancel: { text: "Cancel", dangerous: false, onClick: close },
         }}
       >
         <div className="import-modal-body">
-          <div className="import-modal-field">
-            <label htmlFor="import-folder">Destination folder</label>
-            <select
-              id="import-folder"
-              value={folderId}
-              onChange={(e) => setFolderId(e.target.value)}
-            >
-              <option value="">Top level</option>
-              {folders.map((f) => (
-                <option key={f.id} value={f.id}>
-                  {f.path}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="import-modal-field">
-            <label htmlFor="import-new-folder">New folder inside it (optional)</label>
-            <input
-              id="import-new-folder"
-              type="text"
-              value={newFolderName}
-              onChange={(e) => setNewFolderName(e.target.value)}
-            />
-          </div>
-          {hasFolders && (
-            <fieldset className="import-modal-fieldset">
-              <legend>Folders</legend>
-              <label className="import-modal-choice">
+          {scope === "recipes" && (
+            <>
+              <div className="import-modal-field">
+                <label htmlFor="import-folder">Destination folder</label>
+                <select
+                  id="import-folder"
+                  value={folderId}
+                  onChange={(e) => setFolderId(e.target.value)}
+                >
+                  <option value="">Top level</option>
+                  {folders.map((f) => (
+                    <option key={f.id} value={f.id}>
+                      {f.path}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="import-modal-field">
+                <label htmlFor="import-new-folder">New folder inside it (optional)</label>
                 <input
-                  type="radio"
-                  name="import-folder-mode"
-                  id="import-folder-mode-retain"
-                  checked={folderMode === "retain"}
-                  onChange={() => setFolderMode("retain")}
+                  id="import-new-folder"
+                  type="text"
+                  value={newFolderName}
+                  onChange={(e) => setNewFolderName(e.target.value)}
                 />
-                Keep the file's folder structure
-              </label>
-              <label className="import-modal-choice">
-                <input
-                  type="radio"
-                  name="import-folder-mode"
-                  id="import-folder-mode-flatten"
-                  checked={folderMode === "flatten"}
-                  onChange={() => setFolderMode("flatten")}
-                />
-                Put every recipe straight in the destination
-              </label>
-            </fieldset>
+              </div>
+              {hasFolders && (
+                <fieldset className="import-modal-fieldset">
+                  <legend>Folders</legend>
+                  <label className="import-modal-choice">
+                    <input
+                      type="radio"
+                      name="import-folder-mode"
+                      id="import-folder-mode-retain"
+                      checked={folderMode === "retain"}
+                      onChange={() => setFolderMode("retain")}
+                    />
+                    Keep the file's folder structure
+                  </label>
+                  <label className="import-modal-choice">
+                    <input
+                      type="radio"
+                      name="import-folder-mode"
+                      id="import-folder-mode-flatten"
+                      checked={folderMode === "flatten"}
+                      onChange={() => setFolderMode("flatten")}
+                    />
+                    Put every recipe straight in the destination
+                  </label>
+                </fieldset>
+              )}
+              <div className="import-modal-field">
+                <label htmlFor="import-on-match">If a recipe is already in the book</label>
+                <select
+                  id="import-on-match"
+                  value={onMatch}
+                  onChange={(e) => setOnMatch(matchActionOf(e.target.value))}
+                >
+                  {MATCH_ACTIONS.map((action) => (
+                    <option key={action} value={action}>
+                      {ACTION_TEXT[action]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </>
           )}
-          <div className="import-modal-field">
-            <label htmlFor="import-on-match">If a recipe is already in the book</label>
-            <select
-              id="import-on-match"
-              value={onMatch}
-              onChange={(e) => setOnMatch(matchActionOf(e.target.value))}
-            >
-              {MATCH_ACTIONS.map((action) => (
-                <option key={action} value={action}>
-                  {ACTION_TEXT[action]}
-                </option>
-              ))}
-            </select>
-          </div>
+          <ImportAiOptions
+            status={aiStatus}
+            useAi={useAi}
+            organize={organize}
+            onUseAiChange={setUseAi}
+            onOrganizeChange={setOrganize}
+          />
         </div>
       </Modal>
+    );
+  }
+
+  if (step === "ai") {
+    return (
+      <ImportAiProgress
+        title={title}
+        items={aiItems}
+        onDone={(found) => {
+          setSuggestions(found);
+          setStep("preview");
+        }}
+        onBack={() => setStep("options")}
+        onSkip={() => setStep("preview")}
+        onClose={close}
+      />
     );
   }
 
@@ -484,7 +573,7 @@ export function ImportModal({ scope, onClose }: ImportModalProps) {
             dangerous: false,
             onClick: () =>
               setStep(
-                scope === "ingredients"
+                scope === "ingredients" && !offerAi
                   ? chosen?.source === null
                     ? "source"
                     : "scope"
@@ -512,6 +601,13 @@ export function ImportModal({ scope, onClose }: ImportModalProps) {
                 ingredients and containers the book already has. Leave it unticked to keep yours.
               </small>
             </div>
+          )}
+          {preview !== null && preview.suggestionRows !== null && (
+            <ImportAiSuggestions
+              rows={preview.suggestionRows}
+              rejected={rejected}
+              onToggle={toggleSuggestion}
+            />
           )}
           {summary !== null && (
             <>

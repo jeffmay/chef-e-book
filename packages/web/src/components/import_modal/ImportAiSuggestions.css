@@ -1,0 +1,33 @@
+.import-ai-suggestions {
+  display: flex;
+  flex-direction: column;
+  border: var(--border-width) solid var(--color-border);
+  padding: var(--spacing-xs) var(--spacing-sm);
+  margin: 0;
+  min-width: 0;
+}
+
+/* Scrolls on its own, vertically only. */
+.import-ai-suggestions-list {
+  max-height: 40vh;
+  overflow-y: auto;
+  overflow-x: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.import-ai-suggestions-row {
+  display: flex;
+  flex-direction: column;
+  overflow-wrap: anywhere;
+}
+
+.import-ai-suggestions-choice {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+}
