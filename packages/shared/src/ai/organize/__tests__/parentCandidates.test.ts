@@ -1,9 +1,21 @@
 import { describe, expect, it } from "vitest";
-import { parentCandidates } from "../parentCandidates.ts";
+import { isBroaderName, parentCandidates } from "../parentCandidates.ts";
 
 const entry = (name: string) => ({ id: name, name });
 const names = (target: string, ...pool: string[]) =>
   parentCandidates(entry(target), pool.map(entry)).map((c) => c.name);
+
+describe("isBroaderName", () => {
+  it("accepts a name made of some of the child's words, whatever their number", () => {
+    expect(isBroaderName("Cheese", "Shredded Cheddar Cheese")).toBe(true);
+    expect(isBroaderName("Eggs", "Egg Yolk")).toBe(true);
+  });
+
+  it("rejects a sibling and a narrower name", () => {
+    expect(isBroaderName("White Sugar", "Packed Brown Sugar")).toBe(false);
+    expect(isBroaderName("Cheddar Cheese", "Cheese")).toBe(false);
+  });
+});
 
 describe("parentCandidates", () => {
   it("offers broader names first, most specific first", () => {

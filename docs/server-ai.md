@@ -63,7 +63,8 @@ Environment variables of the server (`packages/server/src/config.ts`):
 short, each ingredient is only offered parents and siblings that **share words with its name**
 (`parentCandidates`): "Cheese" for "Cheddar Cheese", or "White Onion" beside "Red Onion". A model is
 therefore never asked whether "Cheddar" belongs under "Cheese" unless one name contains the other's
-words.
+words. A sibling is only offered so a new parent can be suggested for the two: an answer that makes
+one the parent of the other is dropped (`isBroaderName`).
 
 ## Security
 

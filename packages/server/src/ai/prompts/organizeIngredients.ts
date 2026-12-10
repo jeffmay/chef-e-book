@@ -1,4 +1,9 @@
-import { Companion, type OrganizeItem, type ParentSuggestion } from "@recipe-book/shared";
+import {
+  Companion,
+  isBroaderName,
+  type OrganizeItem,
+  type ParentSuggestion,
+} from "@recipe-book/shared";
 import { type } from "arktype";
 import { AiRunnerError, type AiRunner } from "../aiRunner.ts";
 
@@ -44,7 +49,10 @@ function describe(item: OrganizeItem, index: number): string {
   return `Item ${index + 1}: "${item.name}"${current}, candidates ${candidates}`;
 }
 
-/** The model's answers as suggestions, keeping only those about things it was actually offered. */
+/**
+ * The model's answers as suggestions, keeping only those about things it was actually offered, and
+ * only an existing parent whose name is broader than the item's.
+ */
 function toSuggestions(
   items: readonly OrganizeItem[],
   output: OrganizeModelOutput,
@@ -57,9 +65,10 @@ function toSuggestions(
     answered.add(item.id);
     const candidateId = (n: number) => item.candidates[n - 1]?.id;
     if (answer.decision === "existing") {
-      const parent = answer.candidate === undefined ? undefined : candidateId(answer.candidate);
-      if (parent !== undefined) {
-        suggestions.push({ item_id: item.id, decision: "existing", parent_id: parent });
+      const parent =
+        answer.candidate === undefined ? undefined : item.candidates[answer.candidate - 1];
+      if (parent !== undefined && isBroaderName(parent.name, item.name)) {
+        suggestions.push({ item_id: item.id, decision: "existing", parent_id: parent.id });
       }
     } else if (answer.decision === "new_parent") {
       const name = answer.parent_name?.trim() ?? "";
