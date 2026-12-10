@@ -167,6 +167,25 @@ describe("applyParentSuggestions", () => {
     expect(plannedParents(source, result.bundle)).toEqual({ "Cheddar Cheese": "Cheese" });
   });
 
+  it("only groups ingredients whose names say the new parent's words", () => {
+    const bundle = makeBundle({
+      ingredients: [
+        ingredient("t", "Tomato Sauce"),
+        ingredient("s", "Soy Sauce"),
+        ingredient("o", "Tomato"),
+      ],
+    });
+
+    const result = applyParentSuggestions(bundle, book(), [newParent("t", "Sauce", "s", "o")], {
+      overwrite: false,
+    });
+
+    expect(plannedParents(book(), result.bundle)).toEqual({
+      "Soy Sauce": "Sauce",
+      "Tomato Sauce": "Sauce",
+    });
+  });
+
   it("makes no parent for a single ingredient", () => {
     const bundle = makeBundle({ ingredients: [ingredient("r", "Red Onion")] });
 
