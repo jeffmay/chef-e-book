@@ -74,8 +74,15 @@ function propose(
     const name = suggestion.parent_name.trim().replace(/\s+/g, " ");
     const key = ingredientNameKey(name);
     if (key === "" || key === ingredientNameKey(item.name)) continue;
+    // A made-up parent only groups names that say its words: a model asked about "Tomato Sauce"
+    // will otherwise file "Tomato" under "Sauce"
+    const words = key.split(" ");
     const children = [item, ...suggestion.sibling_ids.flatMap((id) => nodes.get(id) ?? [])].filter(
-      (child) => ingredientNameKey(child.name) !== key,
+      (child) => {
+        const childKey = ingredientNameKey(child.name);
+        const childWords = new Set(childKey.split(" "));
+        return childKey !== key && words.every((word) => childWords.has(word));
+      },
     );
     const existing = byKey.get(key);
     // A parent made for a single ingredient groups nothing
