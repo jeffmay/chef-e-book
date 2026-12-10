@@ -1746,6 +1746,30 @@ describe("BulkRecipeEditorPage — move", () => {
     expect(stewFolder()).toBe(dinner.id);
   });
 
+  it("takes a ticked recipe along with its ticked folder, past an unticked one", async () => {
+    const dinner = createRecipeFolder(bookDoc, "Dinner");
+    const pantry = createRecipeFolder(bookDoc, "Pantry", dinner.id);
+    const baking = createRecipeFolder(bookDoc, "Baking", pantry.id);
+    createRecipe(bookDoc, {
+      title: "Cake",
+      description: DEFAULT_VERSION_DESCRIPTION,
+      parent_folder_id: baking.id,
+    });
+    setup();
+    await flushAsyncEffects();
+    await userEvent.click(checkbox("Select folder Pantry"));
+    await userEvent.click(checkbox("Select recipe Cake"));
+    await userEvent.click(
+      screen.getByRole("button", { name: "Move selected recipes and folders" }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Confirm move" }));
+    await userEvent.click(screen.getByRole("button", { name: "Confirm move" }));
+
+    expect(folderParent("Pantry")).toBeUndefined();
+    expect(folderParent("Baking")).toBe(dinner.id);
+    expect(getRecipes(bookDoc)[0]?.parent_folder_id).toBe(pantry.id);
+  });
+
   it("clones a folder when the unticked contents are to stay", async () => {
     const { soups } = seed();
     setup();

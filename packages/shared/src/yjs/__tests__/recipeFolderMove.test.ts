@@ -1,6 +1,7 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 import { fixedId } from "../../types/ids.ts";
+import { RecipeId } from "../../types/recipe.ts";
 import { type RecipeFolder, RecipeFolderId } from "../../types/recipeFolder.ts";
 import { findIncompleteFolders, moveRecipesAndFolders } from "../recipeFolderMove.ts";
 import {
@@ -10,6 +11,7 @@ import {
   putRecipeFolder,
 } from "../recipeFolderStore.ts";
 import { createRecipe, getRecipes } from "../recipeStore.ts";
+import { createBookUndoManager } from "../undo.ts";
 
 let doc: Y.Doc;
 
@@ -298,6 +300,31 @@ describe("moveRecipesAndFolders", () => {
       ).toThrow("destination folder");
     }
     expect(tree()).toEqual(before);
+  });
+
+  it("skips ids the book no longer has, with a warning and nothing to undo", () => {
+    const { dinner } = seed();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const undoManager = createBookUndoManager(doc);
+    const before = tree();
+
+    moveRecipesAndFolders(
+      doc,
+      {
+        folder_ids: [fixedId(RecipeFolderId, "gone")],
+        recipe_ids: [fixedId(RecipeId, "eaten")],
+        destination: dinner.id,
+      },
+      "move_to_parent",
+    );
+
+    expect(warn).toHaveBeenCalledOnce();
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining(`${fixedId(RecipeFolderId, "gone")}, ${fixedId(RecipeId, "eaten")}`),
+    );
+    expect(tree()).toEqual(before);
+    expect(undoManager.canUndo()).toBe(false);
+    warn.mockRestore();
   });
 
   it("finishes on folders that point at each other", () => {

@@ -154,7 +154,7 @@ describe("MoveDialog — choosing a folder", () => {
     expect(onMove).not.toHaveBeenCalled();
   });
 
-  it("will not move into a folder that has since been deleted", async () => {
+  it("will not move into a folder that has since been deleted, and says why", async () => {
     const view = setup({ folderIds: [], recipeIds: [CAKE] });
     await userEvent.selectOptions(destination(), DINNER);
     view.rerender(
@@ -169,6 +169,10 @@ describe("MoveDialog — choosing a folder", () => {
       />,
     );
     expect(screen.getByRole("button", { name: "Confirm move" })).toBeDisabled();
+    expect(screen.getByRole("alert")).toHaveTextContent("no longer available");
+    screen.getByRole("dialog").focus();
+    await userEvent.keyboard("{Enter}");
+    expect(onMove).not.toHaveBeenCalled();
   });
 });
 
@@ -203,6 +207,60 @@ describe("MoveDialog — contents left behind", () => {
     );
     await confirm();
     expect(onMove).toHaveBeenCalledWith(DINNER, "clone_folders");
+  });
+
+  it.each([
+    ["deleted", FOLDERS.filter((f) => f.id !== DINNER)],
+    [
+      "moved into a ticked folder",
+      FOLDERS.map((f) => (f.id === DINNER ? folder(DINNER, "Dinner", BAKING) : f)),
+    ],
+  ])("goes back to choosing when the destination is %s elsewhere", async (_, flatFolders) => {
+    const props: MoveDialogProps = {
+      folderIds: [BAKING],
+      recipeIds: [],
+      flatFolders: FOLDERS,
+      recipes: RECIPES,
+      onCreateFolder,
+      onMove,
+      onCancel,
+    };
+    const view = render(<MoveDialog {...props} />);
+    await userEvent.selectOptions(destination(), DINNER);
+    await confirm();
+    view.rerender(<MoveDialog {...props} flatFolders={flatFolders} />);
+
+    expect(screen.getByRole("alert")).toHaveTextContent("no longer available");
+    expect(screen.getByRole("button", { name: "Confirm move" })).toBeDisabled();
+    await userEvent.keyboard("{Enter}");
+    expect(onMove).not.toHaveBeenCalled();
+
+    // Choosing again stays on this step until Move is pressed.
+    await userEvent.selectOptions(destination(), "Recipes (top level)");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(destination()).toBeInTheDocument();
+    await confirm();
+    await confirm();
+    expect(onMove).toHaveBeenCalledWith(undefined, "move_to_parent");
+  });
+
+  it("keeps the list of folders up to date while it is open", async () => {
+    const view = setup();
+    await userEvent.selectOptions(destination(), DINNER);
+    await confirm();
+    expect(screen.getByRole("listitem")).toHaveTextContent("Baking");
+    view.rerender(
+      <MoveDialog
+        folderIds={[BAKING]}
+        recipeIds={[]}
+        flatFolders={FOLDERS.filter((f) => f.id !== COOKIES)}
+        recipes={[]}
+        onCreateFolder={onCreateFolder}
+        onMove={onMove}
+        onCancel={onCancel}
+      />,
+    );
+    expect(screen.queryByRole("listitem")).toBeNull();
   });
 
   it("can be cancelled", async () => {

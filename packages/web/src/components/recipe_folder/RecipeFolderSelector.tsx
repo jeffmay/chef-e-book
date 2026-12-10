@@ -97,6 +97,8 @@ export function RecipeFolderSelector({
   return (
     <div className="recipe-folder-selector-root">
       <div className="recipe-folder-selector-input-row">
+        {/* No folder is `undefined` to the owner. ROOT_KEY only marks the root entry as chosen in
+            the tree, and never reaches `value` or `onChange`. */}
         <TreeSelect
           value={value ?? (rootLabel === undefined ? null : ROOT_KEY)}
           options={treeNodes}

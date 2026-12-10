@@ -61,9 +61,12 @@ export function MoveDialog({
       tags: [...tags],
       ...(manual_order !== undefined && { manual_order: [...manual_order] }),
     }));
-  // The chosen folder can be deleted elsewhere while the dialog is open.
+  // The chosen folder can be deleted, or moved into a ticked folder, elsewhere while the dialog is
+  // open. Move is then disabled, which is what keeps `onMove` from being called with it.
   const destinationExists =
     destination === undefined || available.some((f) => f.id === destination);
+  // Back to choosing, so that choosing again does not jump straight on to the second step.
+  if (!destinationExists && step === "orphans") setStep("destination");
   const incompleteIds = new Set(
     findIncompleteFolders(flatFolders, recipes, {
       folder_ids: [...folderIds],
@@ -109,8 +112,13 @@ export function MoveDialog({
         onClose={close}
       >
         <p className="move-dialog-note">Choose the folder to move to.</p>
+        {!destinationExists && (
+          <p className="field-error" role="alert">
+            The folder you chose is no longer available. Choose another.
+          </p>
+        )}
         <RecipeFolderSelector
-          value={destination}
+          value={destinationExists ? destination : undefined}
           folders={buildFolderTree(available)}
           onChange={setDestination}
           onCreateFolder={onCreateFolder}

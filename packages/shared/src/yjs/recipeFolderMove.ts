@@ -108,7 +108,8 @@ export function findIncompleteFolders(
 
 /**
  * Moves the selected folders and recipes to the destination in one transaction (one Undo step).
- * Nothing but `parent_folder_id` changes on what moves. Unknown ids are skipped.
+ * Nothing but `parent_folder_id` changes on what moves. Ids the book does not have (deleted on
+ * another device while they were ticked here) are skipped with a warning.
  * @throws if the destination does not exist, or is a selected folder or inside one.
  */
 export function moveRecipesAndFolders(
@@ -127,6 +128,14 @@ export function moveRecipesAndFolders(
   }
 
   const recipes = getRecipes(doc);
+  const recipeIds = new Set(recipes.map((r) => r.id));
+  const unknown = [
+    ...selection.folder_ids.filter((id) => !byId.has(id)),
+    ...selection.recipe_ids.filter((id) => !recipeIds.has(id)),
+  ];
+  if (unknown.length > 0) {
+    console.warn(`Not moving ids that are no longer in the book: ${unknown.join(", ")}`);
+  }
   const { moving, movingRecipes, incomplete, closest, selectedAbove } = planMove(
     flat,
     recipes,
