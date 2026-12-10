@@ -1,11 +1,12 @@
-import type {
-  Recipe,
-  RecipeFolder,
-  RecipeFolderId,
-  RecipeId,
-  RecipeVersion,
-  RecipeVersionId,
-  RecipeVersionRef,
+import {
+  folderDescendantIds,
+  type Recipe,
+  type RecipeFolder,
+  type RecipeFolderId,
+  type RecipeId,
+  type RecipeVersion,
+  type RecipeVersionId,
+  type RecipeVersionRef,
 } from "@recipe-book/shared";
 import { useId, Fragment, type FormEvent, useLayoutEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
@@ -315,6 +316,20 @@ export function BulkRecipeEditorPage() {
   const someFoldersSelected = selectedFolderArray.length > 0;
   // Recipes deleted on their own go first, so what the folders do to their contents leaves them out.
   const recipesLeftForFolders = recipes.filter((r) => !selectedRecipeIds.has(r.id));
+  const recipesDeletedWithFolders = recipes.filter((r) => selectedRecipeIds.has(r.id));
+  // Everything inside the ticked folders, at any depth, that is not ticked yet.
+  const childFolderIds = folderDescendantIds(flatFolders, selectedFolderArray);
+  const unselectedChildFolderIds = [...childFolderIds].filter((id) => !selectedFolderIds.has(id));
+  const unselectedChildRecipeIds = recipes
+    .filter(
+      (r) =>
+        r.parent_folder_id !== undefined &&
+        childFolderIds.has(r.parent_folder_id) &&
+        !selectedRecipeIds.has(r.id),
+    )
+    .map((r) => r.id);
+  const hasUnselectedChildren =
+    unselectedChildFolderIds.length > 0 || unselectedChildRecipeIds.length > 0;
 
   // What the Delete button and its confirmation call the selection.
   const deleteParts = [
@@ -383,6 +398,11 @@ export function BulkRecipeEditorPage() {
       else next.add(id);
       return next;
     });
+  }
+
+  function selectAllChildren(): void {
+    setSelectedFolderIds((prev) => new Set([...prev, ...unselectedChildFolderIds]));
+    setSelectedRecipeIds((prev) => new Set([...prev, ...unselectedChildRecipeIds]));
   }
 
   function toggleAll(): void {
@@ -543,6 +563,15 @@ export function BulkRecipeEditorPage() {
           <button type="button" className="bulk-recipe-editor-bulk-clear" onClick={clearSelection}>
             Clear
           </button>
+          {hasUnselectedChildren && (
+            <button
+              type="button"
+              className="bulk-recipe-editor-bulk-btn"
+              onClick={selectAllChildren}
+            >
+              Select all children
+            </button>
+          )}
           {someSelected && (
             <span className="bulk-recipe-editor-bulk-count">{selectedArray.length} selected</span>
           )}
@@ -679,6 +708,7 @@ export function BulkRecipeEditorPage() {
               flatFolders={flatFolders}
               folderTree={folders}
               recipes={recipesLeftForFolders}
+              deletedRecipes={recipesDeletedWithFolders}
               value={folderDeleteChoice}
               onChange={setFolderDeleteChoice}
             />

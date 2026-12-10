@@ -56,9 +56,11 @@ const RECIPES = [recipe("Cake", BAKING), recipe("Bread", BAKING), recipe("Stew",
 
 function Harness({
   folderIds,
+  deletedRecipes = [],
   onChange,
 }: {
   folderIds: RecipeFolderId[];
+  deletedRecipes?: Recipe[];
   onChange?: (value: FolderDeleteChoice) => void;
 }) {
   const [value, setValue] = useState<FolderDeleteChoice>(DEFAULT_FOLDER_DELETE_CHOICE);
@@ -67,7 +69,8 @@ function Harness({
       folderIds={folderIds}
       flatFolders={FLAT}
       folderTree={TREE}
-      recipes={RECIPES}
+      recipes={RECIPES.filter((r) => !deletedRecipes.some((d) => d.id === r.id))}
+      deletedRecipes={deletedRecipes}
       value={value}
       onChange={(next) => {
         setValue(next);
@@ -82,6 +85,22 @@ describe("FolderDeleteChoices", () => {
     render(<Harness folderIds={[DINNER]} />);
     expect(screen.getByText("This folder is empty.")).toBeInTheDocument();
     expect(screen.queryByRole("radio")).not.toBeInTheDocument();
+  });
+
+  it("does not call a folder empty when everything inside it is selected too", () => {
+    render(<Harness folderIds={[SOUPS]} deletedRecipes={[recipe("Stew", SOUPS)]} />);
+    expect(
+      screen.getByText("Everything inside this folder is also selected, so it will be deleted."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("This folder is empty.")).not.toBeInTheDocument();
+    expect(screen.queryByRole("radio")).not.toBeInTheDocument();
+  });
+
+  it("says the same for several folders whose subfolders are selected", () => {
+    render(<Harness folderIds={[PANTRY, BAKING, SOUPS]} deletedRecipes={RECIPES} />);
+    expect(
+      screen.getByText("Everything inside these folders is also selected, so it will be deleted."),
+    ).toBeInTheDocument();
   });
 
   it("defaults to moving what is inside to the folder's own parent", () => {

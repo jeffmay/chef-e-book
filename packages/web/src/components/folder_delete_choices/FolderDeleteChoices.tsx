@@ -74,20 +74,24 @@ export type FolderDeleteChoicesProps = ReadonlyDeep<{
   folderTree: readonly RecipeFolder[];
   /** The recipes that are staying in the picture (ones being deleted on their own are left out). */
   recipes: readonly Recipe[];
+  /** The recipes being deleted on their own, so a folder holding only those is not called empty. */
+  deletedRecipes: readonly Recipe[];
   value: FolderDeleteChoice;
   onChange: (value: FolderDeleteChoice) => void;
 }>;
 
 /**
  * The folder half of a delete confirmation: what is inside the folders, and a choice between
- * moving it to a new parent (default: each folder's own parent) or deleting it all. A folder with
- * nothing in it needs no choice, so only a sentence is shown.
+ * moving it to a new parent (default: each folder's own parent) or deleting it all. When nothing is
+ * left to decide about (the folder is empty, or everything inside is ticked too) only a sentence is
+ * shown.
  */
 export function FolderDeleteChoices({
   folderIds,
   flatFolders,
   folderTree,
   recipes,
+  deletedRecipes,
   value,
   onChange,
 }: FolderDeleteChoicesProps) {
@@ -97,16 +101,24 @@ export function FolderDeleteChoices({
   const destinationId = `${uid}-destination`;
 
   const everything = countFolderContents(flatFolders, recipes, folderIds, "delete");
+  const doomed = folderDescendantIds(flatFolders, folderIds);
   if (everything.subfolders === 0 && everything.recipes === 0) {
+    const chosen = new Set(folderIds);
+    const isChosen = (id: RecipeFolderId | undefined) => id !== undefined && chosen.has(id);
+    const selectedInside =
+      flatFolders.some((f) => chosen.has(f.id) && isChosen(f.parent_folder_id)) ||
+      deletedRecipes.some((r) => isChosen(r.parent_folder_id));
+    const subject = folderIds.length !== 1 ? "these folders" : "this folder";
     return (
       <p className="folder-delete-choices-note">
-        {folderIds.length !== 1 ? "These folders are" : "This folder is"} empty.
+        {selectedInside
+          ? `Everything inside ${subject} is also selected, so it will be deleted.`
+          : `${folderIds.length !== 1 ? "These folders are" : "This folder is"} empty.`}
       </p>
     );
   }
 
   const moving = countFolderContents(flatFolders, recipes, folderIds, "move");
-  const doomed = folderDescendantIds(flatFolders, folderIds);
   const removedRecipes = recipes.filter(
     (r) => r.parent_folder_id !== undefined && doomed.has(r.parent_folder_id),
   );

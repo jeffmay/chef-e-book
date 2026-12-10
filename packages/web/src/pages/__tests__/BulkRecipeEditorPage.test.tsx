@@ -823,6 +823,97 @@ describe("BulkRecipeEditorPage — delete folders", () => {
     expect(screen.queryByRole("button", { name: "Merge selected recipes" })).toBeNull();
   });
 
+  const checkbox = (name: string) => screen.getByRole("checkbox", { name });
+  const selectAllChildren = () => screen.queryByRole("button", { name: "Select all children" });
+
+  async function clickSelectAllChildren() {
+    await userEvent.click(screen.getByRole("button", { name: "Select all children" }));
+  }
+
+  it("selects every subfolder and recipe below a ticked folder", async () => {
+    seedFolders();
+    setup();
+    await flushAsyncEffects();
+
+    await tickFolder("Pantry");
+    await clickSelectAllChildren();
+
+    expect(checkbox("Select folder Baking")).toBeChecked();
+    expect(checkbox("Select folder Soups")).toBeChecked();
+    for (const title of ["Cake", "Bread", "Stew"]) {
+      expect(checkbox(`Select recipe ${title}`)).toBeChecked();
+    }
+    expect(checkbox("Select folder Dinner")).not.toBeChecked();
+    expect(screen.getByText("3 selected")).toBeInTheDocument();
+    expect(screen.getByText("3 folders selected")).toBeInTheDocument();
+    // Nothing is left to add, so the button goes away.
+    expect(selectAllChildren()).not.toBeInTheDocument();
+  });
+
+  it("selects the children of all ticked folders, keeping what was already ticked", async () => {
+    seedFolders();
+    createRecipe(bookDoc, { title: "Loose", description: "v1" });
+    setup();
+    await flushAsyncEffects();
+
+    await userEvent.click(checkbox("Select recipe Loose"));
+    await tickFolder("Baking");
+    await tickFolder("Soups");
+    await clickSelectAllChildren();
+
+    for (const title of ["Cake", "Bread", "Stew", "Loose"]) {
+      expect(checkbox(`Select recipe ${title}`)).toBeChecked();
+    }
+    expect(checkbox("Select folder Pantry")).not.toBeChecked();
+    expect(screen.getByText("4 selected")).toBeInTheDocument();
+    expect(screen.getByText("2 folders selected")).toBeInTheDocument();
+  });
+
+  it("selects children hidden inside a collapsed folder", async () => {
+    seedFolders();
+    setup();
+    await flushAsyncEffects();
+
+    await userEvent.click(screen.getByRole("button", { name: "Collapse folder Pantry" }));
+    await tickFolder("Pantry");
+    await clickSelectAllChildren();
+
+    expect(screen.getByText("3 selected")).toBeInTheDocument();
+    expect(screen.getByText("3 folders selected")).toBeInTheDocument();
+  });
+
+  it("offers no select all children without a ticked folder that holds something", async () => {
+    seedFolders();
+    setup();
+    await flushAsyncEffects();
+
+    await userEvent.click(checkbox("Select recipe Cake"));
+    expect(selectAllChildren()).not.toBeInTheDocument();
+    await tickFolder("Dinner");
+    expect(selectAllChildren()).not.toBeInTheDocument();
+  });
+
+  it("deletes a folder and all its selected children together", async () => {
+    seedFolders();
+    setup();
+    await flushAsyncEffects();
+
+    await tickFolder("Pantry");
+    await clickSelectAllChildren();
+    await openDelete("recipes and folders");
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText("Delete 3 recipes and 3 folders?")).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(
+        "Everything inside these folders is also selected, so it will be deleted.",
+      ),
+    ).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Confirm delete" }));
+
+    expect(folderNames()).toEqual(["Dinner"]);
+    expect(getRecipes(bookDoc)).toEqual([]);
+  });
+
   it("moves what is inside to the folder's own parent by default", async () => {
     const { pantry } = seedFolders();
     setup();
