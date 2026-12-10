@@ -1,0 +1,27 @@
+/* The same `--tree-toggle-size` square as the row's ▼/▶ toggle, so the two read as a pair and
+   a stylus can aim at either. `margin-left: auto` floats it to the right end of the flex row
+   it sits in. */
+.expand-collapse-all-button {
+  flex: none;
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--tree-toggle-size);
+  height: var(--tree-toggle-size);
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--color-fg);
+  cursor: pointer;
+}
+
+.expand-collapse-all-button__icon {
+  width: 70%;
+  height: 70%;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}

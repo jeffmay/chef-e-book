@@ -11,6 +11,7 @@ import { useId, Fragment, type FormEvent, useLayoutEffect, useRef, useState } fr
 import { useNavigate } from "react-router";
 import { AcceptOrCancelEditor } from "../components/accept_or_cancel_editor/AcceptOrCancelEditor.tsx";
 import { ButtonMenu } from "../components/button_menu/ButtonMenu.tsx";
+import { ExpandCollapseAllButton } from "../components/expand_collapse_all_button/ExpandCollapseAllButton.tsx";
 import {
   DEFAULT_FOLDER_DELETE_CHOICE,
   FolderDeleteChoices,
@@ -33,8 +34,11 @@ import "./BulkRecipeEditorPage.css";
 import {
   BULK_RECIPE_VIEW_KEY,
   BulkRecipeViewState,
+  collapseAllBelow,
   collapsedFolderIds,
   collapsedRecipeIds,
+  expandAllBelow,
+  expandCollapseAllAction,
   fullyExpandedBulkRecipeView,
   toggleFolderCollapsed,
   toggleRecipeCollapsed,
@@ -329,6 +333,29 @@ export function BulkRecipeEditorPage() {
 
   function toggleRecipeExpand(id: RecipeId): void {
     setViewState((prev) => toggleRecipeCollapsed(prev, id));
+  }
+
+  // What the collapse/expand icon on a folder (the root when undefined) does: collapses everything
+  // below it while any of it is open, otherwise expands it all (and the row itself).
+  function collapseOrExpandBelow(parentId: RecipeFolderId | undefined): void {
+    setViewState((prev) =>
+      expandCollapseAllAction(prev, parentId, flatFolders, recipes) === "collapse_all"
+        ? collapseAllBelow(prev, parentId, flatFolders, recipes)
+        : expandAllBelow(prev, parentId, flatFolders, recipes),
+    );
+  }
+
+  // The icon for a folder row (or the root), or nothing when there is nothing below to toggle.
+  function renderExpandCollapseAll(parentId: RecipeFolderId | undefined, rowName: string) {
+    const action = expandCollapseAllAction(viewState, parentId, flatFolders, recipes);
+    if (action === undefined) return null;
+    return (
+      <ExpandCollapseAllButton
+        action={action}
+        label={`${action === "collapse_all" ? "Collapse" : "Expand"} all below ${rowName}`}
+        onClick={() => collapseOrExpandBelow(parentId)}
+      />
+    );
   }
 
   function toggleRecipeSelect(id: RecipeId): void {
@@ -717,6 +744,7 @@ export function BulkRecipeEditorPage() {
                   📁
                 </span>
                 <span className="bulk-recipe-editor-name">Recipes</span>
+                {renderExpandCollapseAll(undefined, "Recipes")}
               </div>
             </td>
             <td className="bulk-recipe-editor-td bulk-recipe-editor-td--date">—</td>
@@ -869,6 +897,10 @@ export function BulkRecipeEditorPage() {
                                 {folder.name}
                               </span>
                             )}
+                            {!(
+                              editingFolder.kind === "editing" &&
+                              editingFolder.folderId === folder.id
+                            ) && renderExpandCollapseAll(folder.id, `folder ${folder.name}`)}
                           </div>
                         </td>
                         <td className="bulk-recipe-editor-td bulk-recipe-editor-td--date">—</td>

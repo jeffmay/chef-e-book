@@ -7,6 +7,7 @@ import {
   createRecipeFolder,
   DEFAULT_VERSION_DESCRIPTION,
   deleteRecipe,
+  deleteRecipeVersions,
   getRecipeFoldersFlat,
   getRecipeLabels,
   getSessions,
@@ -281,6 +282,186 @@ describe("BulkRecipeEditorPage — folder rows", () => {
     setup();
     await flushAsyncEffects();
     expect(screen.getByText("Beef Stew")).toBeInTheDocument();
+  });
+});
+
+describe("BulkRecipeEditorPage — collapse/expand all below", () => {
+  function seedTree() {
+    const soups = createRecipeFolder(bookDoc, "Soups");
+    const stews = createRecipeFolder(bookDoc, "Stews", soups.id);
+    const desserts = createRecipeFolder(bookDoc, "Desserts");
+    createRecipe(bookDoc, {
+      title: "Tomato Soup",
+      parent_folder_id: soups.id,
+      description: "Soup version",
+    });
+    createRecipe(bookDoc, {
+      title: "Beef Stew",
+      parent_folder_id: stews.id,
+      description: "Stew version",
+    });
+    createRecipe(bookDoc, {
+      title: "Cake",
+      parent_folder_id: desserts.id,
+      description: "Cake version",
+    });
+  }
+
+  const collapseRoot = () => screen.getByRole("button", { name: "Collapse all below Recipes" });
+  const expandRoot = () => screen.getByRole("button", { name: "Expand all below Recipes" });
+  const collapseSoups = () =>
+    screen.getByRole("button", { name: "Collapse all below folder Soups" });
+  const expandSoups = () => screen.getByRole("button", { name: "Expand all below folder Soups" });
+
+  it("offers Collapse all while rows below are open, since the tree starts expanded", async () => {
+    seedTree();
+    setup();
+    await flushAsyncEffects();
+    expect(collapseRoot()).toBeInTheDocument();
+    expect(collapseSoups()).toBeInTheDocument();
+  });
+
+  it("puts the icon in the row's Name cell", async () => {
+    seedTree();
+    setup();
+    await flushAsyncEffects();
+    const nameCell = collapseSoups().closest("td");
+    expect(nameCell).toHaveClass("bulk-recipe-editor-td--name");
+    expect(within(nameCell as HTMLElement).getByText("Soups")).toBeInTheDocument();
+  });
+
+  it("no longer lists collapse or expand in the folder menus", async () => {
+    seedTree();
+    setup();
+    await userEvent.click(screen.getByRole("button", { name: "New item in folder Soups" }));
+    expect(await screen.findByRole("menuitem", { name: "📂 Folder" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: /Collapse all|Expand all/ })).toBeNull();
+  });
+
+  it("a folder's icon hides its recipes' versions and collapses its subfolders", async () => {
+    seedTree();
+    setup();
+    await userEvent.click(collapseSoups());
+    // The folder stays open, so its recipe shows, but its versions are hidden.
+    expect(screen.getByText("Tomato Soup")).toBeInTheDocument();
+    expect(screen.queryByText("Soup version")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Expand versions of Tomato Soup" })).toBeVisible();
+    // The subfolder is collapsed, so its recipe is hidden.
+    expect(screen.getByRole("button", { name: "Expand folder Stews" })).toBeInTheDocument();
+    expect(screen.queryByText("Beef Stew")).not.toBeInTheDocument();
+  });
+
+  it("leaves rows outside the folder alone", async () => {
+    seedTree();
+    setup();
+    await userEvent.click(collapseSoups());
+    expect(screen.getByText("Cake version")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Collapse folder Desserts" })).toBeInTheDocument();
+  });
+
+  it("the root's icon collapses every folder and recipe but keeps the root open", async () => {
+    seedTree();
+    setup();
+    await userEvent.click(collapseRoot());
+    expect(screen.getByRole("button", { name: "Collapse Recipes folder" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Expand folder Soups" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Expand folder Desserts" })).toBeInTheDocument();
+    expect(screen.queryByText("Tomato Soup")).not.toBeInTheDocument();
+  });
+
+  it("turns into Expand all once everything below is collapsed", async () => {
+    seedTree();
+    setup();
+    await userEvent.click(collapseSoups());
+    expect(expandSoups()).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Collapse all below folder Soups" })).toBeNull();
+    // Desserts was not touched, so the root still has something open to collapse.
+    expect(collapseRoot()).toBeInTheDocument();
+  });
+
+  it("a second press expands everything below, versions included", async () => {
+    seedTree();
+    setup();
+    await userEvent.click(collapseSoups());
+    await userEvent.click(expandSoups());
+    expect(screen.getByText("Soup version")).toBeInTheDocument();
+    expect(screen.getByText("Beef Stew")).toBeInTheDocument();
+    expect(screen.getByText("Stew version")).toBeInTheDocument();
+    expect(collapseSoups()).toBeInTheDocument();
+  });
+
+  it("offers Expand all on a collapsed folder, and pressing it opens the folder", async () => {
+    seedTree();
+    setup();
+    await userEvent.click(screen.getByRole("button", { name: "Collapse folder Soups" }));
+    expect(screen.queryByText("Tomato Soup")).not.toBeInTheDocument();
+    await userEvent.click(expandSoups());
+    expect(screen.getByRole("button", { name: "Collapse folder Soups" })).toBeInTheDocument();
+    expect(screen.getByText("Tomato Soup")).toBeInTheDocument();
+    expect(screen.getByText("Soup version")).toBeInTheDocument();
+  });
+
+  it("Expand all on a folder leaves rows outside it collapsed", async () => {
+    seedTree();
+    setup();
+    await userEvent.click(collapseRoot());
+    await userEvent.click(expandSoups());
+    expect(screen.getByRole("button", { name: "Expand folder Desserts" })).toBeInTheDocument();
+    expect(screen.queryByText("Cake")).not.toBeInTheDocument();
+  });
+
+  it("the root's icon expands a collapsed root and everything below it", async () => {
+    seedTree();
+    setup();
+    await userEvent.click(collapseRoot());
+    await userEvent.click(screen.getByRole("button", { name: "Collapse Recipes folder" }));
+    expect(screen.queryByText("Soups")).not.toBeInTheDocument();
+    await userEvent.click(expandRoot());
+    expect(screen.getByRole("button", { name: "Collapse Recipes folder" })).toBeInTheDocument();
+    expect(screen.getByText("Soup version")).toBeInTheDocument();
+    expect(screen.getByText("Stew version")).toBeInTheDocument();
+    expect(screen.getByText("Cake version")).toBeInTheDocument();
+  });
+
+  it("shows no icon on a folder with nothing below it", async () => {
+    createRecipeFolder(bookDoc, "Empty");
+    setup();
+    await flushAsyncEffects();
+    expect(screen.queryByRole("button", { name: /all below folder Empty/ })).toBeNull();
+  });
+
+  it("shows no icon on the root of an empty book", async () => {
+    setup();
+    await flushAsyncEffects();
+    expect(screen.queryByRole("button", { name: /all below Recipes/ })).toBeNull();
+  });
+
+  it("ignores a recipe with no versions, which has nothing to collapse", async () => {
+    const folder = createRecipeFolder(bookDoc, "Drafts");
+    const recipe = createRecipe(bookDoc, {
+      title: "Blank",
+      parent_folder_id: folder.id,
+      description: "Only version",
+    });
+    const version = recipe.versions[0];
+    if (version === undefined) throw new Error("expected a first version");
+    act(() => {
+      deleteRecipeVersions(bookDoc, [{ recipe_id: recipe.id, version_id: version.id }]);
+    });
+    setup();
+    await flushAsyncEffects();
+    expect(screen.queryByRole("button", { name: /all below folder Drafts/ })).toBeNull();
+  });
+
+  it("persists the collapsed state across a reload", async () => {
+    seedTree();
+    const { unmount } = setup();
+    await userEvent.click(collapseRoot());
+    unmount();
+    setup();
+    await flushAsyncEffects();
+    expect(screen.getByRole("button", { name: "Expand folder Soups" })).toBeInTheDocument();
+    expect(expandRoot()).toBeInTheDocument();
   });
 });
 
