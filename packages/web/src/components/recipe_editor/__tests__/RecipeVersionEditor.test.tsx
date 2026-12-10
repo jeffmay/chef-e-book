@@ -257,6 +257,33 @@ describe("InstructionRow — summary view", () => {
   });
 });
 
+describe("InstructionRow — description", () => {
+  it("shows the description under the collapsed summary", async () => {
+    setup(sectionWith([{ ...MIX_INSTRUCTION, description: "Until no lumps remain." }]));
+    await flushAsyncEffects();
+
+    const row = screen.getByRole("group", { name: "Instruction: Mix" });
+    expect(within(row).getByText("Until no lumps remain.")).toBeInTheDocument();
+  });
+
+  it("commits a typed description, and removes a cleared one", async () => {
+    const { onSectionsChange } = setup(sectionWith([MIX_INSTRUCTION]));
+    await userEvent.click(screen.getByRole("button", { name: "Edit instruction: Mix" }));
+    await userEvent.type(screen.getByRole("textbox", { name: "Description" }), "Gently.");
+    await userEvent.click(screen.getByRole("button", { name: "Accept changes to instruction" }));
+
+    expect(lastSections(onSectionsChange)?.[0]?.contents[0]).toMatchObject({
+      description: "Gently.",
+    });
+
+    await userEvent.click(screen.getByRole("button", { name: "Edit instruction: Mix" }));
+    await userEvent.clear(screen.getByRole("textbox", { name: "Description" }));
+    await userEvent.click(screen.getByRole("button", { name: "Accept changes to instruction" }));
+
+    expect(lastSections(onSectionsChange)?.[0]?.contents[0]).not.toHaveProperty("description");
+  });
+});
+
 describe("InstructionRow — accept and cancel", () => {
   it("does not commit edits until they are accepted", async () => {
     const { onSectionsChange } = setup(sectionWith([MIX_INSTRUCTION]));

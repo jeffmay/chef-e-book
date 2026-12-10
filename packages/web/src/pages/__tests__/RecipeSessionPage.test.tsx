@@ -195,6 +195,31 @@ function progressValue(): string | null {
 // ---------------------------------------------------------------------------
 
 describe("RecipeSessionPage — run view", () => {
+  it("shows an instruction's description with its checkbox", async () => {
+    const { recipe, version } = seedRecipe({
+      sections: [
+        {
+          kind: "section",
+          id: fixedId(SectionItemId, "s-main"),
+          contents: [
+            {
+              kind: "instruction",
+              id: ITEM_MIX,
+              instruction: "Mix",
+              description: "Mix until no lumps remain.",
+            },
+          ],
+        },
+      ],
+    });
+    await setup(createSession(bookDoc, recipe.id, version.id).id);
+
+    expect(screen.getByText("Mix until no lumps remain.")).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "Mark Mix done" })).toHaveAccessibleDescription(
+      "Mix until no lumps remain.",
+    );
+  });
+
   it("renders the recipe, all checkable items, container, and text block", async () => {
     const { session } = seedSession();
     await setup(session.id);

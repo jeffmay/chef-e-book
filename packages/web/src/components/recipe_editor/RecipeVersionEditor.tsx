@@ -801,6 +801,11 @@ function InstructionRow({
           {instructionDetails !== "" && (
             <span className="recipe-editor-instruction-summary-details"> {instructionDetails}</span>
           )}
+          {item.description !== undefined && (
+            <span className="recipe-editor-instruction-summary-description">
+              {item.description}
+            </span>
+          )}
         </span>
         {/* After the summary it removes, matching the container row: the
             floated "✕" reads last rather than interrupting the row's text. */}
@@ -839,6 +844,25 @@ function InstructionRow({
             />
           </label>
         </div>
+
+        <label className="recipe-editor-instruction-description-label">
+          Description
+          {/* Enter inserts a newline, as in the text block editor. */}
+          <textarea
+            id={`${uid}-description`}
+            className="recipe-editor-instruction-description"
+            value={draft.description ?? ""}
+            rows={2}
+            onChange={(e) => {
+              if (e.target.value !== "") {
+                setDraft({ ...draft, description: e.target.value });
+              } else {
+                const { description: _, ...rest } = draft;
+                setDraft(rest);
+              }
+            }}
+          />
+        </label>
 
         <label className="recipe-editor-instruction-equipment-label">
           Equipment
