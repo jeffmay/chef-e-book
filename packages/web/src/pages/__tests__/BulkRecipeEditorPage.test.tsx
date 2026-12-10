@@ -12,6 +12,7 @@ import {
   getRecipeFoldersFlat,
   getRecipeLabels,
   getSessions,
+  putRecipeFolder,
   findOrCreateRecipeLabelByName,
   randomId,
   fixedId,
@@ -1870,5 +1871,29 @@ describe("BulkRecipeEditorPage — recipes in a missing folder", () => {
     act(() => deleteRecipeFolder(bookDoc, soups.id));
     expect(screen.queryByRole("checkbox", { name: "Select folder Soups" })).toBeNull();
     expect(checkbox("Select recipe Stew")).toBeInTheDocument();
+  });
+});
+
+// One device can delete a folder while another moves a folder into it, leaving the moved folder
+// naming a parent the book no longer has.
+describe("BulkRecipeEditorPage — folders whose parent is missing", () => {
+  it("collapses it with everything else below the top row", async () => {
+    putRecipeFolder(bookDoc, {
+      id: fixedId(RecipeFolderId, "stews"),
+      name: "Stews",
+      parent_folder_id: fixedId(RecipeFolderId, "missing"),
+      tags: [],
+      sort_order: "manual",
+    });
+    createRecipe(bookDoc, {
+      title: "Goulash",
+      description: DEFAULT_VERSION_DESCRIPTION,
+      parent_folder_id: fixedId(RecipeFolderId, "stews"),
+    });
+    setup();
+    await flushAsyncEffects();
+    await userEvent.click(screen.getByRole("button", { name: "Collapse all below Recipes" }));
+    expect(screen.getByRole("checkbox", { name: "Select folder Stews" })).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: "Select recipe Goulash" })).toBeNull();
   });
 });

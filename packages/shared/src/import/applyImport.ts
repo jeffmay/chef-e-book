@@ -7,7 +7,7 @@ import { addContainer } from "../yjs/containerStore.ts";
 import { addIngredient } from "../yjs/ingredientStore.ts";
 import { putLabel, setLabelKinds } from "../yjs/labelStore.ts";
 import { putRecipeLabel } from "../yjs/recipeLabelStore.ts";
-import { putRecipeFolder } from "../yjs/recipeFolderStore.ts";
+import { putRecipeFolder, repairFolderParents } from "../yjs/recipeFolderStore.ts";
 import { addRecipe, appendRecipeVersion } from "../yjs/recipeStore.ts";
 import { runAsUndoStep } from "../yjs/undo.ts";
 import {
@@ -40,6 +40,9 @@ export function applyImportPlan(doc: Y.Doc, plan: ImportPlan, undoManager?: Y.Un
     for (const ingredient of plan.ingredients_to_update) addIngredient(doc, ingredient);
     for (const container of plan.containers_to_create) addContainer(doc, container);
     for (const container of plan.containers_to_update) addContainer(doc, container);
+    // A new folder can take the id of a missing parent, which would pull the folders naming it
+    // inside, away from where the plan matched them.
+    if (plan.folders_to_create.length > 0) repairFolderParents(doc);
     for (const folder of plan.folders_to_create) putRecipeFolder(doc, folder);
     for (const recipe of plan.recipes_to_create) addRecipe(doc, recipe);
     for (const { recipe_id, version } of plan.versions_to_add) {

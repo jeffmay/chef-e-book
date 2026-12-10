@@ -54,7 +54,7 @@ function validateStored(
 
 type FlatFolder = Omit<RecipeFolder, "children">;
 
-/** Every folder exactly as stored, loops of parents included. */
+/** Every folder exactly as stored, loops of parents and missing parents included. */
 function readStoredFolders(doc: Y.Doc): FlatFolder[] {
   const map = getRecipeFolderYmap(doc);
   const results: FlatFolder[] = [];
@@ -98,60 +98,72 @@ function withoutParent({ parent_folder_id: _, ...folder }: Readonly<FlatFolder>)
 }
 
 /**
- * Puts every folder that is in a loop of parents at the top level. Two devices can each move a
- * folder into the other, which is valid on each and a loop once merged, and nothing in a loop is
- * reachable from the top. All of its members are detached, so the result does not depend on the
- * order of the list and every device shows the same thing. Folders hanging off a loop stay inside
- * their parent.
+ * The folders that cannot be shown inside the parent they name: those in a loop of parents, and
+ * those whose parent is not in the list.
  */
-export function breakFolderLoops(flat: readonly FlatFolder[]): FlatFolder[] {
-  const looped = foldersInLoops(flat);
-  return flat.map((f) => (looped.has(f.id) ? withoutParent(f) : f));
+function strandedFolders(folders: readonly FlatFolder[]): Set<RecipeFolderId> {
+  const ids = new Set(folders.map((f) => f.id));
+  const stranded = foldersInLoops(folders);
+  for (const { id, parent_folder_id } of folders) {
+    if (parent_folder_id !== undefined && !ids.has(parent_folder_id)) stranded.add(id);
+  }
+  return stranded;
 }
 
 /**
- * Returns a flat list of all folders (without the children array), with any loop of parents broken
- * (see {@link breakFolderLoops}). Nothing is written: the stored loop stays until a folder is next
- * edited.
+ * Puts at the top level every folder that cannot be reached from there. Merged updates can leave
+ * both kinds: two devices can each move a folder into the other, and one can delete a folder while
+ * another moves a folder into it. All members of a loop are detached, so the result does not depend
+ * on the order of the list and every device shows the same thing. Folders hanging off a detached
+ * folder stay inside it.
+ */
+export function detachStrandedFolders(flat: readonly FlatFolder[]): FlatFolder[] {
+  const stranded = strandedFolders(flat);
+  return flat.map((f) => (stranded.has(f.id) ? withoutParent(f) : f));
+}
+
+/**
+ * Returns a flat list of all folders (without the children array), each either at the top level or
+ * inside a folder in the list (see {@link detachStrandedFolders}). Nothing is written: the stored
+ * parent stays until a folder is next edited, so until then a parent that comes back (an Undo of
+ * its deletion) takes its folders with it.
  */
 export function getRecipeFoldersFlat(doc: Y.Doc): FlatFolder[] {
-  return breakFolderLoops(readStoredFolders(doc));
+  return detachStrandedFolders(readStoredFolders(doc));
 }
 
 /**
- * Stores what {@link getRecipeFoldersFlat} shows for the folders in a loop. Every edit or removal
+ * Stores what {@link getRecipeFoldersFlat} shows for the folders it detached. Every edit or removal
  * of a folder calls this first, in the same transaction: otherwise changing one folder of a loop
- * would put the others back inside it.
+ * would put the others back inside it, and a parent written under a missing id would take folders
+ * in with it.
  */
-export function repairFolderLoops(doc: Y.Doc): void {
+export function repairFolderParents(doc: Y.Doc): void {
   const stored = readStoredFolders(doc);
-  const looped = foldersInLoops(stored);
+  const stranded = strandedFolders(stored);
   doc.transact(() => {
     for (const folder of stored) {
-      if (looped.has(folder.id)) putRecipeFolder(doc, withoutParent(folder));
+      if (stranded.has(folder.id)) putRecipeFolder(doc, withoutParent(folder));
     }
   });
 }
 
 /**
  * Builds the folder hierarchy from a flat list. Returns root-level folders. It takes any list, so it
- * breaks loops itself; one from {@link getRecipeFoldersFlat} has none left, so nothing changes.
+ * detaches stranded folders itself; one from {@link getRecipeFoldersFlat} has none left, so nothing
+ * changes.
  */
 export function buildFolderTree(flat: FlatFolder[]): RecipeFolder[] {
   const byId = new Map<string, RecipeFolder>();
-  for (const f of breakFolderLoops(flat)) {
+  for (const f of detachStrandedFolders(flat)) {
     byId.set(f.id, { ...f, children: [] });
   }
   const roots: RecipeFolder[] = [];
   for (const folder of byId.values()) {
-    if (folder.parent_folder_id !== undefined) {
-      const parent = byId.get(folder.parent_folder_id);
-      if (parent !== undefined) {
-        (parent.children ??= []).push(folder);
-        continue;
-      }
-    }
-    roots.push(folder);
+    const parent =
+      folder.parent_folder_id === undefined ? undefined : byId.get(folder.parent_folder_id);
+    if (parent === undefined) roots.push(folder);
+    else (parent.children ??= []).push(folder);
   }
   return roots;
 }
@@ -187,14 +199,14 @@ export function updateRecipeFolder(doc: Y.Doc, folder: RecipeFolder): void {
   const map = getRecipeFolderYmap(doc);
   if (!map.has(folder.id)) return;
   doc.transact(() => {
-    repairFolderLoops(doc);
+    repairFolderParents(doc);
     map.set(folder.id, toStored(folder));
   });
 }
 
 export function deleteRecipeFolder(doc: Y.Doc, id: RecipeFolderId): void {
   doc.transact(() => {
-    repairFolderLoops(doc);
+    repairFolderParents(doc);
     getRecipeFolderYmap(doc).delete(id);
   });
 }

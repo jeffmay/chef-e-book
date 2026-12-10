@@ -6,9 +6,9 @@ import { type RecipeFolder, RecipeFolderId } from "../../types/recipeFolder.ts";
 import { deleteRecipeFolders } from "../recipeFolderDeletion.ts";
 import { moveRecipesAndFolders } from "../recipeFolderMove.ts";
 import {
-  breakFolderLoops,
   buildFolderTree,
   deleteRecipeFolder,
+  detachStrandedFolders,
   getRecipeFolders,
   getRecipeFoldersFlat,
   putRecipeFolder,
@@ -127,7 +127,7 @@ describe("reading a looped book", () => {
       folder(BROTHS, "Broths", SOUPS),
     ];
     const listed = order.flatMap((id) => loop.filter((f) => f.id === id));
-    expect(breakFolderLoops(listed).filter((f) => f.parent_folder_id !== undefined)).toEqual([
+    expect(detachStrandedFolders(listed).filter((f) => f.parent_folder_id !== undefined)).toEqual([
       folder(BROTHS, "Broths", SOUPS),
     ]);
   });
@@ -159,13 +159,9 @@ describe("reading a looped book", () => {
     expect(paths(buildFolderTree([...flat].reverse()))).toEqual(expected);
   });
 
-  it("leaves a list with no loop as it was", () => {
-    const flat = [
-      folder(SOUPS, "Soups"),
-      folder(STEWS, "Stews", SOUPS),
-      folder(BROTHS, "Broths", DINNER), // The parent is missing, which is not a loop.
-    ];
-    expect(breakFolderLoops(flat)).toEqual(flat);
+  it("leaves a list with no loop or missing parent as it was", () => {
+    const flat = [folder(SOUPS, "Soups"), folder(STEWS, "Stews", SOUPS)];
+    expect(detachStrandedFolders(flat)).toEqual(flat);
   });
 
   it("exports the folders without the loop", () => {
