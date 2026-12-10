@@ -2,7 +2,12 @@ import type * as Y from "yjs";
 import type { ReadonlyDeep } from "type-fest";
 import type { Recipe } from "../types/recipe.ts";
 import type { RecipeFolder, RecipeFolderId } from "../types/recipeFolder.ts";
-import { getRecipeFoldersFlat, getRecipeFolderYmap, putRecipeFolder } from "./recipeFolderStore.ts";
+import {
+  getRecipeFoldersFlat,
+  getRecipeFolderYmap,
+  putRecipeFolder,
+  repairFolderLoops,
+} from "./recipeFolderStore.ts";
 import { deleteRecipes, getRecipes, getRecipeYmap } from "./recipeStore.ts";
 
 /** What happens to the subfolders and recipes inside a folder that is deleted. */
@@ -114,6 +119,7 @@ export function deleteRecipeFolders(
   doc.transact(() => {
     const inDoomed = (parent: RecipeFolderId | undefined): parent is RecipeFolderId =>
       parent !== undefined && doomed.has(parent);
+    repairFolderLoops(doc);
 
     if (contents.kind === "delete") {
       const recipeIds = recipes.filter((r) => inDoomed(r.parent_folder_id)).map((r) => r.id);

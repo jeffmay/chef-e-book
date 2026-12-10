@@ -15,6 +15,7 @@ import {
   randomId,
   RecipeVersionId,
   saveRecipe,
+  updateRecipeFolder,
 } from "@recipe-book/shared";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -238,6 +239,28 @@ describe("BulkRecipeEditorPage — folder rows", () => {
     setup();
     await flushAsyncEffects();
     expect(screen.getByText("Desserts")).toBeInTheDocument();
+  });
+
+  it("lists folders that are each other's parent, and their recipes", async () => {
+    const soups = createRecipeFolder(bookDoc, "Soups");
+    const stews = createRecipeFolder(bookDoc, "Stews", soups.id);
+    // What merging two devices' moves can leave behind: each folder inside the other.
+    updateRecipeFolder(bookDoc, { ...soups, parent_folder_id: stews.id });
+    for (const [title, folder] of [
+      ["Minestrone", soups],
+      ["Goulash", stews],
+    ] as const) {
+      createRecipe(bookDoc, {
+        title,
+        parent_folder_id: folder.id,
+        description: DEFAULT_VERSION_DESCRIPTION,
+      });
+    }
+    setup();
+    await flushAsyncEffects();
+    for (const name of ["Soups", "Stews", "Minestrone", "Goulash"]) {
+      expect(screen.getByText(name)).toBeInTheDocument();
+    }
   });
 
   it("shows recipes inside a folder without expanding, because folders start expanded", async () => {
