@@ -1,0 +1,40 @@
+.move-dialog-note {
+  margin: 0;
+}
+
+.move-dialog-list {
+  margin: 0;
+  padding-left: 1.5em;
+  max-height: 12em;
+  overflow-y: auto;
+}
+
+.move-dialog-fieldset {
+  margin: var(--spacing-sm) 0 0;
+  padding: var(--spacing-xs) var(--spacing-sm);
+  border: var(--border-width) solid var(--color-border);
+  max-width: 60vw;
+}
+
+.move-dialog-legend {
+  font-weight: bold;
+  padding: 0 var(--spacing-xs);
+}
+
+.move-dialog-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--spacing-xs);
+  margin: var(--spacing-xs) 0;
+}
+
+.move-dialog-choice > input {
+  width: unset;
+  flex-shrink: 0;
+}
+
+@media (max-width: 600px) {
+  .move-dialog-fieldset {
+    max-width: 100%;
+  }
+}

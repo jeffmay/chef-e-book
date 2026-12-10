@@ -9,6 +9,9 @@ import {
   getRecipeFolderYmap,
   getRecipeFolders,
   getRecipeFoldersFlat,
+  type MoveSelection,
+  moveRecipesAndFolders,
+  type OrphanHandling,
   updateRecipeFolder,
 } from "@recipe-book/shared";
 import type { ReadonlyDeep } from "type-fest";
@@ -28,6 +31,8 @@ export interface RecipeFolderStore {
     ids: readonly RecipeFolderId[],
     contents: ReadonlyDeep<FolderContents>,
   ) => { folders: number; recipes: number };
+  /** Moves folders and recipes to another folder in one transaction (one undo step). */
+  moveItems: (selection: ReadonlyDeep<MoveSelection>, orphans: OrphanHandling) => void;
 }
 
 export function useRecipeFolderStore(): RecipeFolderStore {
@@ -56,5 +61,6 @@ export function useRecipeFolderStore(): RecipeFolderStore {
     updateFolder: (folder) => updateRecipeFolder(doc, folder),
     deleteFolder: (id) => deleteRecipeFolder(doc, id),
     deleteFolders: (ids, contents) => deleteRecipeFolders(doc, ids, contents),
+    moveItems: (selection, orphans) => moveRecipesAndFolders(doc, selection, orphans),
   };
 }

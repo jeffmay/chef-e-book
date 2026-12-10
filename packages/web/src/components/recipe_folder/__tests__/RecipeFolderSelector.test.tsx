@@ -207,3 +207,21 @@ describe("RecipeFolderSelector — adding folders", () => {
     expect(onCreateFolder).toHaveBeenCalledWith("Quick", undefined);
   });
 });
+
+describe("RecipeFolderSelector — rootLabel", () => {
+  beforeEach(() => onChange.mockClear());
+
+  it("adds a top-level entry that is shown while no folder is chosen", () => {
+    setup({ rootLabel: "Top level" });
+    expect(screen.getByRole("option", { name: "Top level" })).toHaveProperty("selected", true);
+  });
+
+  it("reports no folder when the top-level entry is picked", async () => {
+    setup({ rootLabel: "Top level", value: SUB_ID });
+    await userEvent.selectOptions(
+      screen.getByRole("combobox", { name: "Select folder" }),
+      "Top level",
+    );
+    expect(onChange).toHaveBeenCalledWith(undefined);
+  });
+});

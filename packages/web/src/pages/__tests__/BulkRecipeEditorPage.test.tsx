@@ -1690,3 +1690,108 @@ describe("BulkRecipeEditorPage — import", () => {
     expect(await screen.findByText("Imported Pie")).toBeInTheDocument();
   });
 });
+
+describe("BulkRecipeEditorPage — move", () => {
+  function seed() {
+    const dinner = createRecipeFolder(bookDoc, "Dinner");
+    const soups = createRecipeFolder(bookDoc, "Soups", dinner.id);
+    const stew = createRecipe(bookDoc, {
+      title: "Stew",
+      description: DEFAULT_VERSION_DESCRIPTION,
+      parent_folder_id: soups.id,
+    });
+    return { dinner, soups, stew };
+  }
+
+  const checkbox = (name: string) => screen.getByRole("checkbox", { name });
+  const folderParent = (name: string) =>
+    getRecipeFoldersFlat(bookDoc).find((f) => f.name === name)?.parent_folder_id;
+  const stewFolder = () => getRecipes(bookDoc)[0]?.parent_folder_id;
+
+  it("offers Move for recipes and folders, not for versions alone", async () => {
+    seed();
+    setup();
+    await flushAsyncEffects();
+    await userEvent.click(checkbox(`Select version ${DEFAULT_VERSION_DESCRIPTION} of Stew`));
+    expect(screen.queryByRole("button", { name: /^Move selected/ })).toBeNull();
+    await userEvent.click(checkbox("Select recipe Stew"));
+    expect(screen.getByRole("button", { name: "Move selected recipes" })).toBeInTheDocument();
+    await userEvent.click(checkbox("Select folder Soups"));
+    expect(
+      screen.getByRole("button", { name: "Move selected recipes and folders" }),
+    ).toBeInTheDocument();
+  });
+
+  it("moves a recipe to the top level and clears the selection", async () => {
+    seed();
+    setup();
+    await flushAsyncEffects();
+    await userEvent.click(checkbox("Select recipe Stew"));
+    await userEvent.click(screen.getByRole("button", { name: "Move selected recipes" }));
+    await userEvent.click(screen.getByRole("button", { name: "Confirm move" }));
+    expect(stewFolder()).toBeUndefined();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("region", { name: "Recipe bulk actions" })).toBeNull();
+  });
+
+  it("moves a folder alone, sending what was not ticked to its old parent", async () => {
+    const { dinner } = seed();
+    setup();
+    await flushAsyncEffects();
+    await userEvent.click(checkbox("Select folder Soups"));
+    await userEvent.click(screen.getByRole("button", { name: "Move selected folders" }));
+    await userEvent.click(screen.getByRole("button", { name: "Confirm move" }));
+    await userEvent.click(screen.getByRole("button", { name: "Confirm move" }));
+    expect(folderParent("Soups")).toBeUndefined();
+    expect(stewFolder()).toBe(dinner.id);
+  });
+
+  it("takes a ticked recipe along with its ticked folder, past an unticked one", async () => {
+    const dinner = createRecipeFolder(bookDoc, "Dinner");
+    const pantry = createRecipeFolder(bookDoc, "Pantry", dinner.id);
+    const baking = createRecipeFolder(bookDoc, "Baking", pantry.id);
+    createRecipe(bookDoc, {
+      title: "Cake",
+      description: DEFAULT_VERSION_DESCRIPTION,
+      parent_folder_id: baking.id,
+    });
+    setup();
+    await flushAsyncEffects();
+    await userEvent.click(checkbox("Select folder Pantry"));
+    await userEvent.click(checkbox("Select recipe Cake"));
+    await userEvent.click(
+      screen.getByRole("button", { name: "Move selected recipes and folders" }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Confirm move" }));
+    await userEvent.click(screen.getByRole("button", { name: "Confirm move" }));
+
+    expect(folderParent("Pantry")).toBeUndefined();
+    expect(folderParent("Baking")).toBe(dinner.id);
+    expect(getRecipes(bookDoc)[0]?.parent_folder_id).toBe(pantry.id);
+  });
+
+  it("clones a folder when the unticked contents are to stay", async () => {
+    const { soups } = seed();
+    setup();
+    await flushAsyncEffects();
+    await userEvent.click(checkbox("Select folder Soups"));
+    await userEvent.click(screen.getByRole("button", { name: "Move selected folders" }));
+    await userEvent.click(screen.getByRole("button", { name: "Confirm move" }));
+    await userEvent.click(screen.getByRole("radio", { name: /^Clone the folder structure/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Confirm move" }));
+    expect(getRecipeFoldersFlat(bookDoc).filter((f) => f.name === "Soups")).toHaveLength(2);
+    expect(stewFolder()).toBe(soups.id);
+  });
+
+  it("changes nothing when cancelled, and keeps the selection", async () => {
+    const { soups } = seed();
+    setup();
+    await flushAsyncEffects();
+    await userEvent.click(checkbox("Select recipe Stew"));
+    await userEvent.click(screen.getByRole("button", { name: "Move selected recipes" }));
+    await userEvent.click(screen.getByRole("button", { name: "Cancel move" }));
+    expect(stewFolder()).toBe(soups.id);
+    expect(checkbox("Select recipe Stew")).toBeChecked();
+    expect(screen.getByRole("button", { name: "Move selected recipes" })).toHaveFocus();
+  });
+});
