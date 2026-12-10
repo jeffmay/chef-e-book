@@ -1,0 +1,254 @@
+import {
+  addIngredient,
+  type AiStatusResponse,
+  createBookUndoManager,
+  ensureBookMeta,
+  exportIngredients,
+  fixedId,
+  getIngredients,
+  type Ingredient,
+  IngredientId,
+  type OrganizeIngredientsResponse,
+  RecipeBookId,
+  runAsUndoStep,
+  serializeRecipeBookExport,
+} from "@recipe-book/shared";
+import { act, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import type { ReactNode } from "react";
+import * as Y from "yjs";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { BookDocContext } from "../../../contexts/docContext.ts";
+import { BookUndoContext, type BookUndo } from "../../../contexts/undoContext.ts";
+import type { ServerResult } from "../../../server/serverAiClient.ts";
+import { flushAsyncEffects } from "../../../testUtils.ts";
+
+const client = vi.hoisted(() => ({
+  fetchAiStatus: vi.fn<() => Promise<AiStatusResponse>>(),
+  organizeIngredients: vi.fn(),
+}));
+vi.mock("../../../server/serverAiClient.ts", () => client);
+vi.mock("../../../config.ts", () => ({ SERVER_URL: "http://server.test" }));
+vi.mock("../../../storage/bookSource.ts", () => ({ loadBookSource: vi.fn() }));
+
+const { ImportModal } = await import("../ImportModal.tsx");
+
+type OrganizeResult = ServerResult<OrganizeIngredientsResponse>;
+
+const CHEESE_ID = fixedId(IngredientId, "cheese");
+const CHEDDAR_ID = fixedId(IngredientId, "cheddar");
+const CREAM_ID = fixedId(IngredientId, "cream-cheese");
+
+function ingredient(id: IngredientId, name: string): Ingredient {
+  return {
+    kind: "ingredient",
+    id,
+    name,
+    default_measurement_value: { value: { numerator: 1, denominator: 1 }, unit: "cup" },
+    labels: new Set(),
+  };
+}
+
+/** A file with two cheeses, imported into a book that has "Cheese". */
+function cheeseFile(): File {
+  const source = new Y.Doc();
+  addIngredient(source, ingredient(CHEDDAR_ID, "Cheddar Cheese"));
+  addIngredient(source, ingredient(CREAM_ID, "Cream Cheese"));
+  return new File([serializeRecipeBookExport(exportIngredients(source, "all"))], "cheese.json", {
+    type: "application/json",
+  });
+}
+
+const under = (child: IngredientId) => ({
+  item_id: child,
+  decision: "existing" as const,
+  parent_id: CHEESE_ID,
+});
+
+const BOTH: OrganizeResult = {
+  ok: true,
+  value: { suggestions: [under(CHEDDAR_ID), under(CREAM_ID)] },
+};
+
+let doc: Y.Doc;
+let undoManager: ReturnType<typeof createBookUndoManager>;
+
+beforeEach(() => {
+  localStorage.clear();
+  doc = new Y.Doc();
+  ensureBookMeta(doc, { id: fixedId(RecipeBookId, "active-book"), name: "Active" });
+  addIngredient(doc, ingredient(CHEESE_ID, "Cheese"));
+  undoManager = createBookUndoManager(doc);
+  client.fetchAiStatus.mockReset().mockResolvedValue({ available: true, engine: "ollama" });
+  client.organizeIngredients.mockReset().mockResolvedValue(BOTH);
+});
+
+afterEach(() => {
+  undoManager.destroy();
+});
+
+async function renderModal() {
+  const undo: BookUndo = {
+    undo: () => undoManager.undo(),
+    redo: () => undoManager.redo(),
+    stopCapturing: () => undoManager.stopCapturing(),
+    runAsStep: (fn) => runAsUndoStep(undoManager, doc, fn),
+    canUndo: true,
+    canRedo: false,
+  };
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <BookDocContext.Provider value={{ doc, whenSynced: Promise.resolve() }}>
+      <BookUndoContext.Provider value={undo}>{children}</BookUndoContext.Provider>
+    </BookDocContext.Provider>
+  );
+  render(<ImportModal scope="ingredients" onClose={() => {}} />, { wrapper });
+  await flushAsyncEffects();
+  return userEvent.setup();
+}
+
+type User = ReturnType<typeof userEvent.setup>;
+
+async function toOptions(user: User) {
+  await user.upload(screen.getByLabelText("Export file"), cheeseFile());
+  await screen.findByRole("group", { name: "Server AI" });
+}
+
+async function organize(user: User) {
+  await toOptions(user);
+  await user.click(screen.getByRole("checkbox", { name: "Use server AI" }));
+  await user.click(screen.getByRole("checkbox", { name: "Organize ingredients" }));
+  await user.click(screen.getByRole("button", { name: "Next" }));
+}
+
+const parentOf = (name: string) => {
+  const all = getIngredients(doc);
+  const parent = all.find((i) => i.name === name)?.parent_id;
+  return all.find((i) => i.id === parent)?.name;
+};
+
+const suggestion = (name: string) =>
+  screen.getByRole("checkbox", { name: `Put ${name} under Cheese` });
+
+describe("server AI options", () => {
+  it("are disabled with the reason when the server cannot run them", async () => {
+    client.fetchAiStatus.mockResolvedValue({
+      available: false,
+      engine: "ollama",
+      reason: "Ollama is not reachable from the server.",
+    });
+    const user = await renderModal();
+
+    await user.upload(screen.getByLabelText("Export file"), cheeseFile());
+
+    // With nothing to choose, an ingredients import goes straight to the preview
+    expect(await screen.findByRole("button", { name: "Import" })).toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "Server AI" })).not.toBeInTheDocument();
+    expect(client.organizeIngredients).not.toHaveBeenCalled();
+  });
+
+  it("only offer jobs once server AI is ticked", async () => {
+    const user = await renderModal();
+    await toOptions(user);
+
+    expect(
+      screen.queryByRole("checkbox", { name: "Organize ingredients" }),
+    ).not.toBeInTheDocument();
+    await user.click(screen.getByRole("checkbox", { name: "Use server AI" }));
+    expect(screen.getByRole("checkbox", { name: "Organize ingredients" })).not.toBeChecked();
+  });
+
+  it("do not ask the server unless a job is ticked", async () => {
+    const user = await renderModal();
+    await toOptions(user);
+
+    await user.click(screen.getByRole("button", { name: "Next" }));
+
+    expect(screen.getByRole("button", { name: "Import" })).toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "AI suggestions" })).not.toBeInTheDocument();
+    expect(client.organizeIngredients).not.toHaveBeenCalled();
+  });
+});
+
+describe("organizing ingredients", () => {
+  it("imports the accepted suggestions, as one undo step", async () => {
+    const user = await renderModal();
+    await organize(user);
+
+    await screen.findByRole("group", { name: "AI suggestions" });
+    expect(suggestion("Cheddar Cheese")).toBeChecked();
+    await user.click(suggestion("Cream Cheese"));
+    await user.click(screen.getByRole("button", { name: "Import" }));
+
+    expect(parentOf("Cheddar Cheese")).toBe("Cheese");
+    expect(parentOf("Cream Cheese")).toBeUndefined();
+
+    act(() => {
+      undoManager.undo();
+    });
+    expect(getIngredients(doc).map((i) => i.name)).toEqual(["Cheese"]);
+  });
+
+  it("only moves an ingredient the book has when overwriting", async () => {
+    addIngredient(doc, ingredient(CHEDDAR_ID, "Cheddar Cheese"));
+    const user = await renderModal();
+    await organize(user);
+    await screen.findByRole("group", { name: "AI suggestions" });
+
+    expect(suggestion("Cheddar Cheese")).toBeDisabled();
+    await user.click(
+      screen.getByRole("checkbox", {
+        name: "Overwrite my kitchenware with the file's versions",
+      }),
+    );
+    expect(suggestion("Cheddar Cheese")).toBeChecked();
+    await user.click(screen.getByRole("button", { name: "Import" }));
+
+    expect(parentOf("Cheddar Cheese")).toBe("Cheese");
+  });
+
+  it("shows how far it has got, and can be skipped", async () => {
+    client.organizeIngredients.mockReturnValue(new Promise<OrganizeResult>(() => {}));
+    const user = await renderModal();
+    await organize(user);
+
+    expect(screen.getByRole("status")).toHaveTextContent("Organizing ingredients: 0 of 2");
+    await user.click(screen.getByRole("button", { name: "Skip AI" }));
+
+    expect(screen.getByRole("button", { name: "Import" })).toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "AI suggestions" })).not.toBeInTheDocument();
+  });
+
+  it("can go back to the options while waiting", async () => {
+    client.organizeIngredients.mockReturnValue(new Promise<OrganizeResult>(() => {}));
+    const user = await renderModal();
+    await organize(user);
+
+    await user.click(screen.getByRole("button", { name: "Back" }));
+
+    expect(screen.getByRole("checkbox", { name: "Organize ingredients" })).toBeChecked();
+  });
+
+  it("shows an error and can try again", async () => {
+    client.organizeIngredients.mockResolvedValueOnce({
+      ok: false,
+      reason: "timeout",
+      message: "Ollama did not answer.",
+    });
+    const user = await renderModal();
+    await organize(user);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Ollama did not answer.");
+    expect(screen.getByRole("button", { name: "Continue without AI" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+
+    expect(await screen.findByRole("group", { name: "AI suggestions" })).toBeInTheDocument();
+  });
+
+  it("says when there is nothing to suggest", async () => {
+    client.organizeIngredients.mockResolvedValue({ ok: true, value: { suggestions: [] } });
+    const user = await renderModal();
+    await organize(user);
+
+    expect(await screen.findByText("The AI had no suggestions.")).toBeInTheDocument();
+  });
+});

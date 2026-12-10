@@ -1,0 +1,103 @@
+import { Companion, type OrganizeItem, type ParentSuggestion } from "@recipe-book/shared";
+import { type } from "arktype";
+import { AiRunnerError, type AiRunner } from "../aiRunner.ts";
+
+/** How many ingredients go in one prompt; small models lose track of longer lists. */
+export const ITEMS_PER_PROMPT = 10;
+
+/**
+ * What the model answers with. It picks by number rather than by id, which small models copy
+ * badly, and the shape is flat because they do better with it than with a union.
+ */
+const OrganizeModelOutput = Companion(
+  "OrganizeModelOutput",
+  type({
+    answers: type({
+      item: "number.integer",
+      decision: "'keep' | 'existing' | 'new_parent'",
+      "candidate?": "number.integer",
+      "parent_name?": "string",
+      "siblings?": "number.integer[]",
+    }).array(),
+  }),
+);
+type OrganizeModelOutput = typeof OrganizeModelOutput.type.infer;
+
+const SYSTEM = `You organize a cook's ingredient list into a hierarchy where each parent is a broader kind of its child, such as Cheddar Cheese under Cheese.
+
+For each numbered item, choose one decision:
+- "existing": one of its candidates is a broader kind of the item. Set "candidate" to its number.
+- "new_parent": the item and one or more candidates are kinds of the same thing that is not listed. Set "parent_name" to that thing and "siblings" to the candidates' numbers.
+- "keep": neither. Choose this when unsure.
+
+A parent is a kind of food, never an ingredient the item is made from: Tomato is not the parent of Tomato Sauce.
+
+Examples:
+Item "Shredded Cheddar Cheese", candidates 1 "Cheddar Cheese", 2 "Cheese" -> {"decision":"existing","candidate":1}
+Item "Red Onion", candidates 1 "Green Onion", 2 "White Onion" -> {"decision":"new_parent","parent_name":"Onion","siblings":[1,2]}
+Item "Peanut Butter", candidates 1 "Butter" -> {"decision":"keep"}
+Item "Coconut Milk", candidates 1 "Whole Milk" -> {"decision":"keep"}`;
+
+function describe(item: OrganizeItem, index: number): string {
+  const current = item.parent_name === undefined ? "" : ` (now under "${item.parent_name}")`;
+  const candidates = item.candidates.map((c, i) => `${i + 1} "${c.name}"`).join(", ");
+  return `Item ${index + 1}: "${item.name}"${current}, candidates ${candidates}`;
+}
+
+/** The model's answers as suggestions, keeping only those about things it was actually offered. */
+function toSuggestions(
+  items: readonly OrganizeItem[],
+  output: OrganizeModelOutput,
+): ParentSuggestion[] {
+  const suggestions: ParentSuggestion[] = [];
+  const answered = new Set<string>();
+  for (const answer of output.answers) {
+    const item = items[answer.item - 1];
+    if (item === undefined || answered.has(item.id)) continue;
+    answered.add(item.id);
+    const candidateId = (n: number) => item.candidates[n - 1]?.id;
+    if (answer.decision === "existing") {
+      const parent = answer.candidate === undefined ? undefined : candidateId(answer.candidate);
+      if (parent !== undefined) {
+        suggestions.push({ item_id: item.id, decision: "existing", parent_id: parent });
+      }
+    } else if (answer.decision === "new_parent") {
+      const name = answer.parent_name?.trim() ?? "";
+      const siblings = (answer.siblings ?? []).flatMap((n) => candidateId(n) ?? []);
+      if (name !== "") {
+        suggestions.push({
+          item_id: item.id,
+          decision: "new_parent",
+          parent_name: name,
+          sibling_ids: [...new Set(siblings)],
+        });
+      }
+    }
+  }
+  return suggestions;
+}
+
+export async function organizeIngredients(
+  runner: AiRunner,
+  items: readonly OrganizeItem[],
+  signal?: AbortSignal,
+): Promise<ParentSuggestion[]> {
+  const suggestions: ParentSuggestion[] = [];
+  for (let start = 0; start < items.length; start += ITEMS_PER_PROMPT) {
+    const batch = items.slice(start, start + ITEMS_PER_PROMPT);
+    try {
+      const output = await runner.generateObject({
+        system: SYSTEM,
+        prompt: batch.map(describe).join("\n"),
+        schema: OrganizeModelOutput,
+        ...(signal && { signal }),
+      });
+      suggestions.push(...toSuggestions(batch, output));
+    } catch (error) {
+      // One garbled batch only loses its own suggestions; anything else would repeat
+      if (!(error instanceof AiRunnerError) || error.reason !== "invalid_output") throw error;
+      console.warn("Skipped a batch of ingredients:", error.message);
+    }
+  }
+  return suggestions;
+}

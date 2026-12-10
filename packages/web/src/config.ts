@@ -18,3 +18,10 @@ export function parseSecondsPerIngredient(raw: string | undefined): number {
 export const BUILD_SECONDS_PER_INGREDIENT = parseSecondsPerIngredient(
   import.meta.env.VITE_DEFAULT_SECONDS_PER_INGREDIENT,
 );
+
+/**
+ * Where the sync server is, such as `http://localhost:3001`. Unset means there is none, and the
+ * features that need it (server AI) are unavailable.
+ */
+export const SERVER_URL: string | undefined =
+  import.meta.env.VITE_SERVER_URL?.replace(/\/+$/, "") || undefined;
