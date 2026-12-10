@@ -43,6 +43,12 @@
      floating "✕" can never spill past the row it belongs to. */
   --row-action-size: 2rem;
 
+  /* The square of the tree rows' ▼/▶ toggle and of the collapse/expand-all icon beside the
+     name. Smaller than `--row-action-size` — these sit inline in the name rather than at the
+     row's edge — but big enough to hit with a stylus; both share it so they read as a pair.
+     `rem` for the same reason as above. */
+  --tree-toggle-size: 1.5rem;
+
   /* Blank space reserved at the bottom of every page for the PineNote
      on-screen keyboard (468px) plus breathing room. */
   --keyboard-clearance: 468px;
