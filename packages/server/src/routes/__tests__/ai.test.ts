@@ -94,6 +94,28 @@ describe("POST /ai/organize-ingredients", () => {
     expect(response.body).toEqual({ suggestions: [] });
   });
 
+  it("does not take a sibling for a parent", async () => {
+    const { runner } = fakeRunner(() => ({
+      answers: [
+        { item: 1, decision: "existing", candidate: 1 },
+        { item: 2, decision: "existing", candidate: 2 },
+      ],
+    }));
+    const sugars = [
+      item("w", "White Sugar", ["b", "Packed Brown Sugar"]),
+      item("b", "Packed Brown Sugar", ["w", "White Sugar"], ["s", "Sugar"]),
+    ];
+
+    const response = await request(createTestApp(runner))
+      .post("/ai/organize-ingredients")
+      .send({ items: sugars });
+
+    // The first answer names a sibling; the second picks the broader "Sugar"
+    expect(response.body.suggestions).toEqual([
+      { item_id: "b", decision: "existing", parent_id: "s" },
+    ]);
+  });
+
   it("asks about a long list in several prompts", async () => {
     const { runner, prompts } = fakeRunner(() => ({ answers: [] }));
     const many = Array.from({ length: 25 }, (_, i) => item(`i${i}`, `Salt ${i}`, ["s", "Salt"]));
