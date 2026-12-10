@@ -2,7 +2,12 @@ import type * as Y from "yjs";
 import type { ReadonlyDeep } from "type-fest";
 import type { Recipe } from "../types/recipe.ts";
 import type { RecipeFolder, RecipeFolderId } from "../types/recipeFolder.ts";
-import { getRecipeFoldersFlat, getRecipeFolderYmap, putRecipeFolder } from "./recipeFolderStore.ts";
+import {
+  getRecipeFoldersFlat,
+  getRecipeFolderYmap,
+  putRecipeFolder,
+  repairFolderLoops,
+} from "./recipeFolderStore.ts";
 import { deleteRecipes, getRecipes, getRecipeYmap } from "./recipeStore.ts";
 
 /** What happens to the subfolders and recipes inside a folder that is deleted. */
@@ -20,7 +25,10 @@ export type FolderContents =
 type FolderLike = ReadonlyDeep<Pick<RecipeFolder, "id" | "parent_folder_id">>;
 type RecipeLike = ReadonlyDeep<Pick<Recipe, "parent_folder_id">>;
 
-/** `ids` together with every folder nested anywhere beneath them. */
+/**
+ * `ids` together with every folder nested anywhere beneath them. Safe on a loop of parents: each
+ * folder is added once, and the folders in a loop all count as beneath each other.
+ */
 export function folderDescendantIds(
   folders: readonly FolderLike[],
   ids: readonly RecipeFolderId[],
@@ -114,6 +122,7 @@ export function deleteRecipeFolders(
   doc.transact(() => {
     const inDoomed = (parent: RecipeFolderId | undefined): parent is RecipeFolderId =>
       parent !== undefined && doomed.has(parent);
+    repairFolderLoops(doc);
 
     if (contents.kind === "delete") {
       const recipeIds = recipes.filter((r) => inDoomed(r.parent_folder_id)).map((r) => r.id);
