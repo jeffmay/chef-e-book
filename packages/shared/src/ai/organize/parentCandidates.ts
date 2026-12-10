@@ -13,6 +13,15 @@ const within = (inner: ReadonlySet<string>, outer: ReadonlySet<string>) =>
   [...inner].every((word) => outer.has(word));
 
 /**
+ * Whether `parentName` could name a broader kind of `childName`: every word of it is in the
+ * child's name. The siblings {@link parentCandidates} also offers fail this, so a model that picks
+ * one as the parent ("White Sugar" for "Brown Sugar") is not believed.
+ */
+export function isBroaderName(parentName: string, childName: string): boolean {
+  return within(wordsOf(parentName).all, wordsOf(childName).all);
+}
+
+/**
  * The entries of `pool` that could plausibly be a parent or a sibling of `target`, judged on their
  * words alone, so a model is only ever shown a short list:
  *
