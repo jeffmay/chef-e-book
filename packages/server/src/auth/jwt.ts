@@ -91,8 +91,7 @@ export type VerifyJwtOptions = {
 };
 
 export type JwtVerification =
-  | { ok: true; claims: AccessTokenClaims }
-  | { ok: false; reason: string };
+  { ok: true; claims: AccessTokenClaims } | { ok: false; reason: string };
 
 /**
  * Checks a token: its shape, that its header names exactly ML-DSA-65 and one of the ring's keys
@@ -135,7 +134,7 @@ export function verifyJwt(
   if (key === undefined) return { ok: false, reason: "unknown signing key" };
   if (signature.length !== ml_dsa65.lengths.signature)
     return { ok: false, reason: "bad signature" };
-  let valid = false;
+  let valid: boolean;
   try {
     valid = ml_dsa65.verify(
       signature,
