@@ -1,0 +1,86 @@
+import { fixedId, UserId } from "@recipe-book/shared";
+import { describe, expect, it } from "vitest";
+import { LocalMemoryStore } from "../../storage/localMemory.ts";
+import { AuthorizationCodes, pkceChallenge, RefreshTokens } from "../oauth.ts";
+
+const userId = fixedId(UserId, "user-1");
+const verifier = "v".repeat(43);
+const pkce = {
+  client_id: "web",
+  code_challenge: pkceChallenge(verifier),
+  code_challenge_method: "S256" as const,
+};
+
+describe("pkceChallenge", () => {
+  it("matches the RFC 7636 appendix B example", () => {
+    expect(pkceChallenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk")).toBe(
+      "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+    );
+  });
+});
+
+describe("AuthorizationCodes", () => {
+  it("redeems a code once, for the matching client and verifier", () => {
+    const codes = new AuthorizationCodes();
+    const code = codes.issue(userId, pkce);
+    expect(codes.redeem(code, "web", verifier)).toBe(userId);
+    expect(codes.redeem(code, "web", verifier)).toBeUndefined();
+  });
+
+  it("spends a code even when the verifier is wrong", () => {
+    const codes = new AuthorizationCodes();
+    const code = codes.issue(userId, pkce);
+    expect(codes.redeem(code, "web", "w".repeat(43))).toBeUndefined();
+    expect(codes.redeem(code, "web", verifier)).toBeUndefined();
+  });
+
+  it("refuses another client and a malformed verifier", () => {
+    const codes = new AuthorizationCodes();
+    expect(codes.redeem(codes.issue(userId, pkce), "other", verifier)).toBeUndefined();
+    expect(codes.redeem(codes.issue(userId, pkce), "web", "short")).toBeUndefined();
+  });
+
+  it("expires a code after a minute", () => {
+    const clock = { now: 0 };
+    const codes = new AuthorizationCodes(() => clock.now);
+    const code = codes.issue(userId, pkce);
+    clock.now = 60_000;
+    expect(codes.redeem(code, "web", verifier)).toBeUndefined();
+  });
+});
+
+describe("RefreshTokens", () => {
+  it("rotates a token into a new one and spends the old", async () => {
+    const tokens = new RefreshTokens(new LocalMemoryStore(), 1000);
+    const first = await tokens.issue(userId, "web");
+    const rotated = await tokens.rotate(first, "web");
+    expect(rotated?.user_id).toBe(userId);
+    expect(rotated?.token).not.toBe(first);
+    expect(await tokens.rotate(first, "web")).toBeUndefined();
+  });
+
+  it("lets only one of two concurrent rotations of the same token succeed", async () => {
+    const tokens = new RefreshTokens(new LocalMemoryStore(), 1000);
+    const token = await tokens.issue(userId, "web");
+    const results = await Promise.all([tokens.rotate(token, "web"), tokens.rotate(token, "web")]);
+    expect(results.filter((r) => r !== undefined)).toHaveLength(1);
+  });
+
+  it("refuses an expired token, another client's, and a revoked one", async () => {
+    const clock = { now: 0 };
+    const tokens = new RefreshTokens(new LocalMemoryStore(), 1000, () => clock.now);
+    const expiring = await tokens.issue(userId, "web");
+    clock.now = 1000;
+    expect(await tokens.rotate(expiring, "web")).toBeUndefined();
+    expect(await tokens.rotate(await tokens.issue(userId, "web"), "other")).toBeUndefined();
+    const revoked = await tokens.issue(userId, "web");
+    await tokens.revoke(revoked);
+    expect(await tokens.rotate(revoked, "web")).toBeUndefined();
+  });
+
+  it("stores only a hash of the token", async () => {
+    const store = new LocalMemoryStore();
+    const token = await new RefreshTokens(store, 1000).issue(userId, "web");
+    expect(await store.load(`refresh-${token}`)).toBeNull();
+  });
+});
