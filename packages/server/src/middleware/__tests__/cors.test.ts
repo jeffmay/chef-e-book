@@ -33,7 +33,8 @@ describe("createCors", () => {
       .set("Access-Control-Request-Method", "POST");
 
     expect(response.status).toBe(204);
-    expect(response.headers["access-control-allow-headers"]).toBe("Content-Type");
+    expect(response.headers["access-control-allow-headers"]).toBe("Content-Type, Authorization");
+    expect(response.headers["access-control-allow-credentials"]).toBe("true");
     expect(response.headers["access-control-allow-methods"]).toContain("POST");
   });
 });

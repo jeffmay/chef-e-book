@@ -31,6 +31,22 @@ export const ServerConfig = type({
   ACCESS_TOKEN_TTL_SECONDS: PositiveInteger.default("3600"),
   /** How many days a token signing key signs new tokens before a new key replaces it. */
   TOKEN_KEY_ROTATION_DAYS: PositiveInteger.default("90"),
+  /** How many days a refresh token lasts (each use replaces it with a new one). */
+  REFRESH_TOKEN_TTL_DAYS: PositiveInteger.default("30"),
+  /**
+   * The web app's domain, which passkeys are bound to (WebAuthn relying party id). Ceremonies must
+   * come from one of `CORS_ORIGINS`, whose hosts must be this domain or under it.
+   */
+  WEBAUTHN_RP_ID: type("string > 0").default("localhost"),
+  /** The name a passkey prompt shows. */
+  WEBAUTHN_RP_NAME: type("string > 0").default("Recipe Book"),
+  /** The OAuth client id of the web app, the only client this server serves. */
+  OAUTH_CLIENT_ID: type("string > 0").default("chefe-web"),
+  /**
+   * `SameSite` of the token cookies. `lax` works when the web app and the server share a site
+   * (localhost:5173 and localhost:3001 do); use `none` when they are on different sites.
+   */
+  COOKIE_SAME_SITE: type("'lax' | 'strict' | 'none'").default("lax"),
 });
 export type ServerConfig = typeof ServerConfig.infer;
 

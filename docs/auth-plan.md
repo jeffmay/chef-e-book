@@ -137,9 +137,10 @@ BookAccess = {
 - Access tokens are JWS compact JWTs signed with **ML-DSA-65** (`alg: "ML-DSA-65"`, as in
   draft-ietf-cose-dilithium), verified with the server's key set at `/.well-known/jwks.json`
   (`kty: "AKP"` keys).
-- An ML-DSA-65 signature is 3309 bytes, so a token is about 4.8 KB, over the ~4 KB a browser keeps
-  per cookie. The token is therefore split across numbered cookies (`chefe_token.0`, `…1`), each
+- An ML-DSA-65 signature is 3309 bytes, so a token is about 4.6 KB, over the ~4 KB a browser keeps
+  per cookie. The token is therefore split across numbered cookies (`chefe_at.0`, `…1`), each
   `HttpOnly; Secure; SameSite=Lax` (`None` when the web app is on another site), and joined on read.
+  The refresh token (opaque, rotated on use) is `chefe_rt`, sent only to `/oauth`.
   Non-browser clients may send `Authorization: Bearer`.
 - Signing keys are seeds in the server's key store, with a `kid`; rotation adds a key and keeps the
   old public key in the JWKS until its tokens expire.
@@ -173,7 +174,7 @@ which is PQC-signed.
 
 ## Pull requests
 
-Status: 1 and 2 are done.
+Status: 1–3 are done.
 
 1. **Shared account model** — ids, `UserAccount`, the signed account log and its replay, the user
    document and its update check, device keys, short password hashing, book roles. This document.
