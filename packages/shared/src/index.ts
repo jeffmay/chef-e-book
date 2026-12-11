@@ -32,6 +32,7 @@ export * from "./yjs/recipeFolderMove.ts";
 export * from "./yjs/sessionStore.ts";
 export * from "./yjs/bookSettingsStore.ts";
 export * from "./yjs/bookMetaStore.ts";
+export * from "./yjs/bookAccessStore.ts";
 export * from "./yjs/defaultKitchenware.ts";
 export * from "./yjs/nameKeys.ts";
 export * from "./export/recipeBookExport.ts";
