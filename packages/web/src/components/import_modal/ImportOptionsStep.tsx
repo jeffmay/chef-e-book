@@ -5,6 +5,7 @@ import type { ImportScope } from "./ImportModal.tsx";
 import { ACTION_TEXT, MATCH_ACTIONS, matchActionOf } from "./importText.ts";
 import type { ReadonlyDeep } from "type-fest";
 import { Modal } from "../modal/Modal.tsx";
+import { keepOpen } from "./keepOpen.ts";
 
 export type ImportOptionsStepProps = ReadonlyDeep<{
   title: string;
@@ -21,7 +22,8 @@ export type ImportOptionsStepProps = ReadonlyDeep<{
   onMatchChange: (action: RecipeMatchAction) => void;
   onBack: () => void;
   onNext: () => void;
-  onClose: () => boolean;
+  /** Closes the import, from a button: see `keepOpen`. */
+  onClose: () => void;
 }> & {
   readonly children: ReactNode;
 };
@@ -48,7 +50,7 @@ export function ImportOptionsStep({
   return (
     <Modal
       title={title}
-      onClose={onClose}
+      onClose={keepOpen}
       onEnterClickId="next"
       buttons={{
         back: {

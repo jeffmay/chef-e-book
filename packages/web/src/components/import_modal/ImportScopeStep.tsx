@@ -1,6 +1,7 @@
 import type { ImportScope } from "./ImportModal.tsx";
 import type { ReadonlyDeep } from "type-fest";
 import { Modal } from "../modal/Modal.tsx";
+import { keepOpen } from "./keepOpen.ts";
 
 export type ImportScopeStepProps = ReadonlyDeep<{
   title: string;
@@ -11,7 +12,8 @@ export type ImportScopeStepProps = ReadonlyDeep<{
   onPickedChange: (picked: Set<string>) => void;
   onBack: () => void;
   onNext: () => void;
-  onClose: () => boolean;
+  /** Closes the import, from a button: see `keepOpen`. */
+  onClose: () => void;
 }>;
 
 /** What to bring from a book on this device. */
@@ -36,7 +38,7 @@ export function ImportScopeStep({
   return (
     <Modal
       title={title}
-      onClose={onClose}
+      onClose={keepOpen}
       onEnterClickId="next"
       buttons={{
         back: { text: "Back", dangerous: false, onClick: onBack },

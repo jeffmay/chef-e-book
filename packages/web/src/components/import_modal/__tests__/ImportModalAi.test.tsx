@@ -135,7 +135,10 @@ afterEach(() => {
   undoManager.destroy();
 });
 
-async function renderModal(scope: "recipes" | "ingredients" = "ingredients") {
+async function renderModal(
+  scope: "recipes" | "ingredients" = "ingredients",
+  onClose: () => void = () => {},
+) {
   const undo: BookUndo = {
     undo: () => undoManager.undo(),
     redo: () => undoManager.redo(),
@@ -149,7 +152,7 @@ async function renderModal(scope: "recipes" | "ingredients" = "ingredients") {
       <BookUndoContext.Provider value={undo}>{children}</BookUndoContext.Provider>
     </BookDocContext.Provider>
   );
-  render(<ImportModal scope={scope} onClose={() => {}} />, { wrapper });
+  render(<ImportModal scope={scope} onClose={onClose} />, { wrapper });
   await flushAsyncEffects();
   return userEvent.setup();
 }
@@ -538,6 +541,23 @@ describe("merging duplicates", () => {
 
     expect(parentOf("Parsley for garnish")).toBe("Parsley");
     expect(soupRow()).not.toHaveProperty("notes");
+  });
+});
+
+describe("closing while the server is asked", () => {
+  it("ignores Escape and the backdrop, and gives up from Cancel", async () => {
+    client.organizeIngredients.mockReturnValue(new Promise(() => {}));
+    const onClose = vi.fn();
+    const user = await renderModal("ingredients", onClose);
+    await organize(user);
+    await screen.findByText(/Organizing ingredients/);
+
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByTestId("modal-overlay"));
+    expect(onClose).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });
 
