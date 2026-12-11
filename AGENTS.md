@@ -128,7 +128,7 @@ recipe-book/
 │   │           ├── sessions.$session_id.tsx               # /sessions/:session_id
 │           ├── settings.tsx                           # /settings (book settings)
 │   │           └── profile.tsx                            # /profile
-│   └── server/        # Node.js sync server (Yjs document store per user)
+│   └── server/        # Node.js sync server (Yjs document store per user) + Ollama AI endpoints
 ├── AGENTS.md
 └── PROJECT_SUMMARY.md
 ```
@@ -148,9 +148,19 @@ The app uses **React Router v7 in Framework mode** via `@react-router/dev/vite` 
 
 - **One document per book:** a recipe book is a single `Y.Doc` holding every root map (`book_meta`, `ingredients`, `containers`, `labels`, `recipe_labels`, `recipes`, `recipe_folders`, `sessions`, `session_item_states`, `book_settings`). `useBookDoc(bookId)` (`hooks/useYjsDoc.ts`) creates it and provides it through `BookDocContext` (`contexts/docContext.ts`); every `use*Store` hook reads it with `useBookDoc()` from that context. See `docs/single-document-book-plan.md` for the roadmap (migration, `book_meta`, device book registry, undo, export/import).
 - **Local persistence:** `y-indexeddb` (browser IndexedDB), one database named `book-<book_id>`. Data written by earlier builds under `kitchenware-<book_id>` and `recipes-<book_id>` is merged into the book document on open (`storage/legacyBookMigration.ts`, idempotent, written with `MIGRATION_ORIGIN` so it is never undoable) before `whenSynced` resolves; the old databases are left in place until a later release removes them
-- **Cross-browser sync:** Optional Node.js server; URL configurable via Vite env var (`VITE_SYNC_SERVER_URL`) stored in localStorage
+- **Cross-browser sync:** Optional Node.js server. The web app does not sync with it yet (planned)
 - **Server:** Single `/sync` endpoint exchanges Yjs updates for a user's document and sends back updates to the default kitchenware list
 - **Conflict resolution:** On kitchenware conflicts, user is prompted to accept incoming, keep local, or rename local and accept incoming
+
+### Server AI
+
+The sync server runs a local language model through Ollama (`packages/server/src/ai/`); `docs/server-ai.md` covers setup and the environment variables.
+
+- `AiRunner` (`ai/aiRunner.ts`) is the seam: `status()` (never rejects) and `generateObject({ system, prompt, schema, signal })`, where `schema` is a `Companion` that is sent to the model as the answer format and checked on the way back. It rejects with an `AiRunnerError` whose `reason` is `unavailable | timeout | invalid_output`. Schemas for model answers use plain strings (not branded ids) so they convert to JSON Schema; endpoints check ids themselves.
+- `createAiRunner(config)` picks `createOllamaRunner` or `createDisabledRunner` (`AI_ENGINE=none`). The Ollama runner caps concurrency, times out, and asks once more after a malformed answer.
+- `createAiRouter(runner)` (`routes/ai.ts`) serves `GET /ai/status`. Tests inject a fake runner.
+- `middleware/cors.ts` allows only the `CORS_ORIGINS` web origins. **There is no authentication.**
+- The request and response shapes both sides validate live in `packages/shared/src/ai/`.
 
 ### Books on This Device (`useBookRegistry`)
 

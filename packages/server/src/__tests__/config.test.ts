@@ -26,4 +26,24 @@ describe("parseServerConfig", () => {
   it("rejects an unknown storage engine", () => {
     expect(() => parseServerConfig({ STORAGE_ENGINE: "s3" })).toThrow(/STORAGE_ENGINE/);
   });
+
+  it("defaults the AI settings to a local Ollama", () => {
+    expect(parseServerConfig({})).toMatchObject({
+      AI_ENGINE: "ollama",
+      OLLAMA_URL: "http://localhost:11434",
+      OLLAMA_MODEL: "qwen2.5:3b",
+      AI_TIMEOUT_MS: 30000,
+      AI_MAX_CONCURRENCY: 1,
+      CORS_ORIGINS: "http://localhost:5173",
+    });
+  });
+
+  it.each([
+    ["AI_ENGINE", "openai"],
+    ["OLLAMA_URL", "not a url"],
+    ["AI_TIMEOUT_MS", "0"],
+    ["AI_MAX_CONCURRENCY", "two"],
+  ])("rejects an invalid %s", (key, value) => {
+    expect(() => parseServerConfig({ [key]: value })).toThrow(key);
+  });
 });
