@@ -137,13 +137,45 @@ describe("server AI options", () => {
       reason: "Ollama is not reachable from the server.",
     });
     const user = await renderModal();
+    await toOptions(user);
 
-    await user.upload(screen.getByLabelText("Export file"), cheeseFile());
+    expect(screen.getByRole("checkbox", { name: "Use server AI" })).toBeDisabled();
+    expect(screen.getByText("Ollama is not reachable from the server.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Next" }));
 
-    // With nothing to choose, an ingredients import goes straight to the preview
-    expect(await screen.findByRole("button", { name: "Import" })).toBeInTheDocument();
-    expect(screen.queryByRole("group", { name: "Server AI" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Import" })).toBeInTheDocument();
     expect(client.organizeIngredients).not.toHaveBeenCalled();
+  });
+
+  it("can ask the server again once it has started", async () => {
+    client.fetchAiStatus.mockResolvedValueOnce({
+      available: false,
+      engine: "ollama",
+      reason: "Ollama is not reachable from the server.",
+    });
+    const user = await renderModal();
+    await toOptions(user);
+
+    await user.click(screen.getByRole("button", { name: "Check again" }));
+    await flushAsyncEffects();
+
+    const useAi = screen.getByRole("checkbox", { name: "Use server AI" });
+    expect(useAi).toBeEnabled();
+    expect(useAi).toHaveFocus();
+    expect(screen.queryByRole("button", { name: "Check again" })).not.toBeInTheDocument();
+  });
+
+  it("keep the button, and its focus, while the server is asked again", async () => {
+    client.fetchAiStatus
+      .mockResolvedValueOnce({ available: false, engine: "ollama", reason: "Not yet." })
+      .mockReturnValue(new Promise<AiStatusResponse>(() => {}));
+    const user = await renderModal();
+    await toOptions(user);
+
+    await user.click(screen.getByRole("button", { name: "Check again" }));
+
+    expect(screen.getByRole("status")).toHaveTextContent("Checking the server…");
+    expect(screen.getByRole("button", { name: "Check again" })).toHaveFocus();
   });
 
   it("only offer jobs once server AI is ticked", async () => {
