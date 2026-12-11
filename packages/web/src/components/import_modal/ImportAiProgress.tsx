@@ -12,6 +12,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ReadonlyDeep } from "type-fest";
 import { interpretInstructions, organizeIngredients } from "../../server/serverAiClient.ts";
 import { Modal } from "../modal/Modal.tsx";
+import { keepOpen } from "./keepOpen.ts";
 import "./ImportAiProgress.css";
 
 /** What there is to ask the server; `null` for a job that was not ticked. */
@@ -33,7 +34,8 @@ export type ImportAiProgressProps = ReadonlyDeep<{
   onBack: () => void;
   /** Carry on to the preview without any suggestions. */
   onSkip: () => void;
-  onClose: () => boolean;
+  /** Closes the import, from a button: see `keepOpen`. */
+  onClose: () => void;
 }>;
 
 /**
@@ -126,7 +128,7 @@ export function ImportAiProgress({
   return (
     <Modal
       title={title}
-      onClose={onClose}
+      onClose={keepOpen}
       buttons={{
         back: { text: "Back", dangerous: false, onClick: onBack },
         skip: {
@@ -135,6 +137,7 @@ export function ImportAiProgress({
           onClick: onSkip,
         },
         retry: { text: "Retry", dangerous: false, onClick: retry, disabled: error === null },
+        cancel: { text: "Cancel", dangerous: false, onClick: onClose },
       }}
     >
       <div className="import-ai-progress">

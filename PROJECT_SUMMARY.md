@@ -13,6 +13,7 @@
 - [x] Organize ingredients on import — with "Use server AI", the server's model suggests parent ingredients (including new ones that group two or more) for what is being imported. Duplicates that differ by serving words ("for garnish") are suggested as merges, keeping the words as recipe notes. Each suggestion is reviewed with a checkbox, and can be edited, before anything is written; ingredients already in the book move only with "Overwrite my kitchenware"; the import is still one Undo step. Needs `VITE_SERVER_URL`
 - [x] Instruction descriptions — an instruction can say what to do in words, edited in the recipe editor and always shown on the session page
 - [x] Interpret instructions on import — with "Use server AI", the server's model reads each recipe's written method into instructions (verb, ingredients, equipment, duration), keeping the original words as their descriptions. Each block is reviewed before anything is written
+- [x] The import window closes only from its buttons — Escape and clicks outside it are ignored, so a stray press never loses a part-finished import
 - [x] User selection (first-load page, localStorage persistence, per-user Yjs doc via y-indexeddb)
 - [x] Top nav bar: hamburger NavMenu, Undo button, UserMenu with profile settings link
 - [x] ProfileSettingsPage (rename user, persists to localStorage)

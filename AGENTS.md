@@ -384,7 +384,7 @@ A recipe book can export a slice of itself as JSON: some ingredients, or some re
 
 ### Import (`packages/shared/src/import/`)
 
-An "Import" button on the recipes page and the ingredients page opens `ImportModal`, which brings recipes (with what they need) or ingredients into the open book from an **export file** or from **another book on this device** (the device source reads the other book with `loadBookSource` → `loadBookDoc` and narrows it with a checklist). Steps: source → (device book: what to bring) → (recipes: destination and options) → preview → done.
+An "Import" button on the recipes page and the ingredients page opens `ImportModal`, which brings recipes (with what they need) or ingredients into the open book from an **export file** or from **another book on this device** (the device source reads the other book with `loadBookSource` → `loadBookDoc` and narrows it with a checklist). Steps: source → (device book: what to bring) → (recipes: destination and options) → preview → done. **Only its buttons close it:** every step gives its `Modal` `keepOpen` as `onClose`, so a stray Escape or backdrop click never loses the import.
 
 `ImportModal` holds the dialog's state and the work; each step is drawn by its own component (`ImportSourceStep`, `ImportScopeStep`, `ImportOptionsStep`, `ImportAiProgress`, `ImportPreviewStep`, `ImportDoneStep`), each with its own `Modal`. The words for rows and recipe choices are in `importText.ts`.
 

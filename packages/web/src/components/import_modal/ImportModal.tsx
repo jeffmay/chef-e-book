@@ -170,11 +170,6 @@ export function ImportModal({ scope, onClose }: ImportModalProps) {
   }, [step, bundle, doc, optionsAt, withSuggestions]);
   const plan: ImportPlan | null = preview?.plan ?? null;
 
-  function close(): boolean {
-    onClose();
-    return true;
-  }
-
   // ----- step: source -----------------------------------------------------------------------
   async function handleFile(event: ChangeEvent<HTMLInputElement>) {
     const input = event.target;
@@ -349,7 +344,7 @@ export function ImportModal({ scope, onClose }: ImportModalProps) {
         onSourceKindChange={setSourceKind}
         onFile={(event) => void handleFile(event)}
         onBook={(book) => void handleBook(book)}
-        onClose={close}
+        onClose={onClose}
       />
     );
   }
@@ -365,7 +360,7 @@ export function ImportModal({ scope, onClose }: ImportModalProps) {
         onPickedChange={setPicked}
         onBack={() => setStep("source")}
         onNext={continueFromScope}
-        onClose={close}
+        onClose={onClose}
       />
     );
   }
@@ -387,7 +382,7 @@ export function ImportModal({ scope, onClose }: ImportModalProps) {
         onMatchChange={setOnMatch}
         onBack={() => setStep(chosen?.source === null ? "source" : "scope")}
         onNext={continueFromOptions}
-        onClose={close}
+        onClose={onClose}
       >
         <ImportAiOptions
           status={aiStatus}
@@ -418,7 +413,7 @@ export function ImportModal({ scope, onClose }: ImportModalProps) {
         }}
         onBack={() => setStep("options")}
         onSkip={() => setStep("preview")}
-        onClose={close}
+        onClose={onClose}
       />
     );
   }
@@ -455,11 +450,11 @@ export function ImportModal({ scope, onClose }: ImportModalProps) {
           )
         }
         onImport={runImport}
-        onClose={close}
+        onClose={onClose}
       />
     );
   }
 
   // step === "done"
-  return <ImportDoneStep title={title} applied={applied} onClose={close} />;
+  return <ImportDoneStep title={title} applied={applied} onClose={onClose} />;
 }

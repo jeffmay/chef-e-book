@@ -12,6 +12,7 @@ import { ImportAiSuggestions } from "./ImportAiSuggestions.tsx";
 import { ACTION_TEXT, actionText, MATCH_ACTIONS, matchActionOf } from "./importText.ts";
 import type { ReadonlyDeep } from "type-fest";
 import { Modal } from "../modal/Modal.tsx";
+import { keepOpen } from "./keepOpen.ts";
 
 export type ImportPreviewStepProps = ReadonlyDeep<{
   title: string;
@@ -31,7 +32,8 @@ export type ImportPreviewStepProps = ReadonlyDeep<{
   onRecipeActionChange: (id: string, action: RecipeMatchAction) => void;
   onBack: () => void;
   onImport: () => void;
-  onClose: () => boolean;
+  /** Closes the import, from a button: see `keepOpen`. */
+  onClose: () => void;
 }>;
 
 /** What the import would do, with a choice for each recipe the book has and each AI suggestion. */
@@ -63,7 +65,7 @@ export function ImportPreviewStep({
   return (
     <Modal
       title={title}
-      onClose={onClose}
+      onClose={keepOpen}
       buttons={{
         back: {
           text: "Back",

@@ -186,16 +186,10 @@ describe("ImportModal — source step", () => {
     expect(screen.getByRole("radio", { name: "From an export file" })).toBeChecked();
   });
 
-  it("closes on Cancel and on Escape", async () => {
+  it("closes on Cancel", async () => {
     renderModal("recipes");
     await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(onClose).toHaveBeenCalledTimes(1);
-  });
-
-  it("closes on Escape", async () => {
-    renderModal("recipes");
-    await userEvent.keyboard("{Escape}");
-    expect(onClose).toHaveBeenCalled();
   });
 
   it("says so when there are no other books on the device", async () => {
@@ -741,5 +735,78 @@ describe("ImportModal — overwriting my kitchenware", () => {
     await userEvent.click(screen.getByRole("button", { name: "Import" }));
 
     expect(readExportSource(doc).containers.map((c) => c.name)).toEqual(["Mixing Bowl"]);
+  });
+});
+
+describe("ImportModal — closing", () => {
+  /** What would close any other modal: Escape, and a click on the backdrop. */
+  async function pressOutside() {
+    await userEvent.keyboard("{Escape}");
+    await userEvent.click(screen.getByTestId("modal-overlay"));
+  }
+
+  const expectStillOpen = () => {
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+  };
+
+  it("stays open on the first step", async () => {
+    renderModal("recipes");
+
+    await pressOutside();
+
+    expectStillOpen();
+  });
+
+  it("keeps the preview, and closes from Cancel", async () => {
+    renderModal("ingredients");
+    await userEvent.upload(screen.getByLabelText("Export file"), ingredientsFile(makeSourceDoc()));
+    await screen.findByRole("button", { name: "Import" });
+
+    await pressOutside();
+
+    expectStillOpen();
+    expect(screen.getByRole("button", { name: "Import" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the options, and what was typed in them", async () => {
+    renderModal("recipes");
+    await userEvent.upload(screen.getByLabelText("Export file"), recipesFile(makeSourceDoc()));
+    const folder = await screen.findByLabelText("New folder inside it (optional)");
+    await userEvent.type(folder, "Holiday");
+
+    await pressOutside();
+
+    expectStillOpen();
+    expect(folder).toHaveValue("Holiday");
+  });
+
+  it("keeps the choice of what to bring from another book", async () => {
+    registerBooks([ACTIVE_ID, "Active"], [OTHER_ID, "Other"]);
+    mockLoadBookSource.mockResolvedValue(readExportSource(makeSourceDoc()));
+    renderModal("ingredients");
+    await userEvent.click(screen.getByRole("radio", { name: "From another book on this device" }));
+    await userEvent.click(screen.getByRole("button", { name: "Choose book Other" }));
+    const flour = await screen.findByRole("checkbox", { name: /Flour/ });
+    await userEvent.click(flour);
+
+    await pressOutside();
+
+    expectStillOpen();
+    expect(flour).toBeChecked();
+  });
+
+  it("closes a finished import from its Close button only", async () => {
+    renderModal("ingredients");
+    await userEvent.upload(screen.getByLabelText("Export file"), ingredientsFile(makeSourceDoc()));
+    await userEvent.click(await screen.findByRole("button", { name: "Import" }));
+
+    await pressOutside();
+
+    expectStillOpen();
+    await userEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

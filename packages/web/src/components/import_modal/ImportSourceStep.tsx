@@ -2,6 +2,7 @@ import type { ChangeEvent } from "react";
 import type { BookRegistryEntry } from "../../storage/bookRegistry.ts";
 import type { ReadonlyDeep } from "type-fest";
 import { Modal } from "../modal/Modal.tsx";
+import { keepOpen } from "./keepOpen.ts";
 
 export type ImportSourceStepProps = ReadonlyDeep<{
   title: string;
@@ -12,7 +13,8 @@ export type ImportSourceStepProps = ReadonlyDeep<{
   onSourceKindChange: (kind: "file" | "book") => void;
   onFile: (event: ChangeEvent<HTMLInputElement>) => void;
   onBook: (book: ReadonlyDeep<BookRegistryEntry>) => void;
-  onClose: () => boolean;
+  /** Closes the import, from a button: see `keepOpen`. */
+  onClose: () => void;
 }>;
 
 /** The first step: an export file, or another book on this device. */
@@ -30,7 +32,7 @@ export function ImportSourceStep({
   return (
     <Modal
       title={title}
-      onClose={onClose}
+      onClose={keepOpen}
       buttons={{ cancel: { text: "Cancel", dangerous: false, onClick: onClose } }}
     >
       <div className="import-modal-body">

@@ -1,11 +1,13 @@
 import { type ImportPlan, summarizeImportPlan } from "@recipe-book/shared";
 import type { ReadonlyDeep } from "type-fest";
 import { Modal } from "../modal/Modal.tsx";
+import { keepOpen } from "./keepOpen.ts";
 
 export type ImportDoneStepProps = ReadonlyDeep<{
   title: string;
   applied: ImportPlan | null;
-  onClose: () => boolean;
+  /** Closes the import, from a button: see `keepOpen`. */
+  onClose: () => void;
 }>;
 
 /** What the import did. */
@@ -14,7 +16,7 @@ export function ImportDoneStep({ title, applied, onClose }: ImportDoneStepProps)
   return (
     <Modal
       title={title}
-      onClose={onClose}
+      onClose={keepOpen}
       onEnterClickId="close"
       buttons={{ close: { text: "Close", dangerous: false, onClick: onClose } }}
     >
