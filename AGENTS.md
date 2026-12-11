@@ -161,7 +161,7 @@ The sync server runs a local language model through Ollama (`packages/server/src
 - `createAiRouter(runner)` (`routes/ai.ts`) serves `GET /ai/status`. Tests inject a fake runner.
 - `middleware/cors.ts` allows only the `CORS_ORIGINS` web origins. **There is no authentication.**
 - The request and response shapes both sides validate live in `packages/shared/src/ai/`.
-- The web app reaches the server only through `server/serverAiClient.ts`, at the `VITE_SERVER_URL` build variable (`SERVER_URL` in `config.ts`). Its calls never reject: each returns a `ServerResult`, or an unavailable status. `useServerAiStatus` asks once on mount, and knows at once that there is nothing to ask when no server is configured.
+- The web app reaches the server only through `server/serverAiClient.ts`, at the `VITE_SERVER_URL` build variable (`SERVER_URL` in `config.ts`). Its calls never reject: each returns a `ServerResult`, or an unavailable status. `useServerAiStatus` asks on mount and again on `recheck`, and knows at once that there is nothing to ask when no server is configured (`recheck` is then absent). The import dialog's "Check again" button calls it, and with a server configured an ingredients import stops at the options even when the server cannot run AI, so the button can be reached.
 - **The AI only suggests.** The model runs ahead of planning, its answers are plain data, and a pure function applies the accepted ones to a copy of the export before `planImport` sees it. A slow or failed model can never leave a half-written import.
 
 ### Books on This Device (`useBookRegistry`)
@@ -381,6 +381,8 @@ A recipe book can export a slice of itself as JSON: some ingredients, or some re
 ### Import (`packages/shared/src/import/`)
 
 An "Import" button on the recipes page and the ingredients page opens `ImportModal`, which brings recipes (with what they need) or ingredients into the open book from an **export file** or from **another book on this device** (the device source reads the other book with `loadBookSource` → `loadBookDoc` and narrows it with a checklist). Steps: source → (device book: what to bring) → (recipes: destination and options) → preview → done.
+
+`ImportModal` holds the dialog's state and the work; each step is drawn by its own component (`ImportSourceStep`, `ImportScopeStep`, `ImportOptionsStep`, `ImportAiProgress`, `ImportPreviewStep`, `ImportDoneStep`), each with its own `Modal`. The words for rows and recipe choices are in `importText.ts`.
 
 - **Pipeline:** source → a validated `RecipeBookExport` (a file is parsed with `readImportFile`: 10 MB cap, never throws; a device book goes through `buildRecipeExport` / `buildIngredientExport`, so a book is just another export producer) → `planImport` (pure: works out every write, id and reference, one `ImportRow` per thing) → preview → `applyImportPlan` (only writes). `importBundle` plans against the book as it is at the moment of import, so a stale preview can never be written.
 - **Local wins by default, and kitchenware can be overwritten on request.** An ingredient, container, or label the book already has (by id, else by name key — `ingredientNameKey` for ingredients and containers, `labelNameKey` for labels; the file's own keys are never trusted) is reused untouched; a label only gains kinds. New entries keep the file's id when free and get a fresh one when not, so importing the same file twice finds everything again and writes **nothing**.

@@ -1,0 +1,38 @@
+import { type ImportPlan, summarizeImportPlan } from "@recipe-book/shared";
+import type { ReadonlyDeep } from "type-fest";
+import { Modal } from "../modal/Modal.tsx";
+
+export type ImportDoneStepProps = ReadonlyDeep<{
+  title: string;
+  applied: ImportPlan | null;
+  onClose: () => boolean;
+}>;
+
+/** What the import did. */
+export function ImportDoneStep({ title, applied, onClose }: ImportDoneStepProps) {
+  const result = applied === null ? null : summarizeImportPlan(applied, "done");
+  return (
+    <Modal
+      title={title}
+      onClose={onClose}
+      onEnterClickId="close"
+      buttons={{ close: { text: "Close", dangerous: false, onClick: onClose } }}
+    >
+      <div className="import-modal-body">
+        {result !== null && (
+          <>
+            <p className="import-modal-summary" role="status">
+              {result.message}
+            </p>
+            {result.warnings.map((warning) => (
+              <p key={warning} className="field-error">
+                {warning}
+              </p>
+            ))}
+          </>
+        )}
+        <p>"Undo" in the header takes the whole import back.</p>
+      </div>
+    </Modal>
+  );
+}

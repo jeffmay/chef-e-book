@@ -1,4 +1,5 @@
 import type { AiStatusResponse } from "@recipe-book/shared";
+import { useEffect, useRef, useState } from "react";
 import type { ReadonlyDeep } from "type-fest";
 import "./ImportAiOptions.css";
 
@@ -9,6 +10,8 @@ export type ImportAiOptionsProps = ReadonlyDeep<{
   organize: boolean;
   onUseAiChange: (useAi: boolean) => void;
   onOrganizeChange: (organize: boolean) => void;
+  /** Asks the server again. Absent when there is none to ask. */
+  onRecheck?: (() => void) | undefined;
 }>;
 
 /** Whether to have the server's model tidy up what is imported, and which jobs to give it. */
@@ -18,13 +21,21 @@ export function ImportAiOptions({
   organize,
   onUseAiChange,
   onOrganizeChange,
+  onRecheck,
 }: ImportAiOptionsProps) {
   const available = status?.available === true;
+  const useAiRef = useRef<HTMLInputElement>(null);
+  const [askedAgain, setAskedAgain] = useState(false);
+  // "Check again" goes away once the server answers; focus must not fall out of the dialog with it
+  useEffect(() => {
+    if (askedAgain && available) useAiRef.current?.focus();
+  }, [askedAgain, available]);
   return (
     <fieldset className="import-ai-options">
       <legend>Server AI</legend>
       <label className="import-ai-options-choice">
         <input
+          ref={useAiRef}
           type="checkbox"
           id="import-use-server-ai"
           checked={useAi && available}
@@ -35,6 +46,19 @@ export function ImportAiOptions({
       </label>
       {status === null && <small role="status">Checking the server…</small>}
       {status !== null && !status.available && <small>{status.reason}</small>}
+      {/* Stays while it is asking, so the button that was pressed keeps the focus */}
+      {onRecheck !== undefined && !available && (status !== null || askedAgain) && (
+        <button
+          type="button"
+          className="import-ai-options-recheck"
+          onClick={() => {
+            setAskedAgain(true);
+            onRecheck();
+          }}
+        >
+          Check again
+        </button>
+      )}
       {useAi && available && (
         <div className="import-ai-options-tasks">
           <label className="import-ai-options-choice">
