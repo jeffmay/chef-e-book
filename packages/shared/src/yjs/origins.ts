@@ -13,3 +13,9 @@ export const MIGRATION_ORIGIN = "migration" as const;
  * and (later) seeding the default kitchenware.
  */
 export const SETUP_ORIGIN = "setup" as const;
+
+/**
+ * What a sync server writes into a document itself: the access lists it mirrors into a book, a sync
+ * failure it records on a user. Never a user's edit, so never undoable.
+ */
+export const SERVER_ORIGIN = "server" as const;
