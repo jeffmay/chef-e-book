@@ -28,17 +28,25 @@ what is missing.
 
 ## Point the web app at the server
 
-The web app only offers server AI when it was started knowing where the server is:
+The web app only offers server AI when it was started knowing where the server is. Copy the web
+app's [env template](../packages/web/.env.example), which points at a local server, then restart it:
 
 ```bash
-VITE_SERVER_URL=http://localhost:3001 npm run web
+cp packages/web/.env.example packages/web/.env
+```
+
+```bash
+npm run web
 ```
 
 Then, on the import dialog, tick **Use server AI** and choose the jobs to give it.
 
 ## Settings
 
-Environment variables of the server (`packages/server/src/config.ts`):
+Environment variables of the server
+([`ServerConfig`](../packages/server/src/config.ts)). To keep your own, copy the
+[env template](../packages/server/.env.example) to `packages/server/.env`, which `npm run server`
+reads:
 
 | Variable             | Default                  | Meaning                                              |
 | -------------------- | ------------------------ | ---------------------------------------------------- |

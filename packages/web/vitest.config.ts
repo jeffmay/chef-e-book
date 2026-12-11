@@ -1,6 +1,8 @@
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
+  // Tests see no `.env` files: a developer's own settings must not change what they find
+  envDir: false,
   esbuild: {
     jsx: "automatic",
     jsxImportSource: "react",

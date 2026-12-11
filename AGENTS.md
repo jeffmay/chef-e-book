@@ -48,6 +48,10 @@ npm run setup
 - **ArkType 3** cannot type a Type built from a generic parameter, so generic helpers use an overload or `.as<T>()` (see `types/enums.ts`, `types/sets.ts`, `types/ids.ts`). Errors are read with `errors.summary`; `ArkErrors` is not an array.
 - **Server settings** are validated with ArkType directly (`parseServerConfig` in `packages/server/src/config.ts`).
 
+### Local settings (`.env`)
+
+Each package has its own template, listing its variables and pointing at the code that holds the defaults: [`packages/web/.env.example`](packages/web/.env.example) (read by Vite from that folder, not the repository root) and [`packages/server/.env.example`](packages/server/.env.example) (read by the server's `dev` script with `--env-file-if-exists`; `start` takes the real environment only). Copy a template to `.env` beside it. A new variable goes in its template too; a test in each package checks that.
+
 ## Common Development Tasks
 
 Run the following in order before every commit:
