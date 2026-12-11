@@ -163,11 +163,34 @@ The sync server runs a local language model through Ollama (`packages/server/src
 - `AiRunner` (`ai/aiRunner.ts`) is the seam: `status()` (never rejects) and `generateObject({ system, prompt, schema, signal })`, where `schema` is a `Companion` that is sent to the model as the answer format and checked on the way back. It rejects with an `AiRunnerError` whose `reason` is `unavailable | timeout | invalid_output`. Schemas for model answers use plain strings (not branded ids) so they convert to JSON Schema; endpoints check ids themselves.
 - `createAiRunner(config)` picks `createOllamaRunner` or `createDisabledRunner` (`AI_ENGINE=none`). The Ollama runner caps concurrency, times out, and asks once more after a malformed answer.
 - `createAiRouter(runner)` (`routes/ai.ts`) serves `GET /ai/status`. Tests inject a fake runner.
-- `middleware/cors.ts` allows only the `CORS_ORIGINS` web origins. **There is no authentication.**
+- `middleware/cors.ts` allows only the `CORS_ORIGINS` web origins. It is not authentication (see Server Authentication).
 - The request and response shapes both sides validate live in `packages/shared/src/ai/`.
 - The web app reaches the server only through `server/serverAiClient.ts`, at the `VITE_SERVER_URL` build variable (`SERVER_URL` in `config.ts`). Its calls never reject: each returns a `ServerResult`, or an unavailable status. `useServerAiStatus` asks on mount and again on `recheck`, and knows at once that there is nothing to ask when no server is configured (`recheck` is then absent). The import dialog's "Check again" button calls it, and with a server configured an ingredients import stops at the options even when the server cannot run AI, so the button can be reached.
 - **A single failure never stops a run.** The organize and interpret prompts skip what times out or answers unusably (`isSkippable` in `ai/skippable.ts`; a failed batch of ingredients is asked again one by one) and return its ids as `skipped`; `unavailable` still fails the request. `maxTokens` caps every answer (`num_predict`) so a repeating model is cut off long before `AI_TIMEOUT_MS`, thinking is off, and the one retry samples differently. The default model is `gemma4`; the measurements are in `docs/server-ai.md`.
 - **The AI only suggests.** The model runs ahead of planning, its answers are plain data, and a pure function applies the accepted ones to a copy of the export before `planImport` sees it. A slow or failed model can never leave a half-written import.
+
+### Server Authentication (`packages/server/src/auth/`)
+
+Being built as a stack of PRs (`docs/auth-plan.md`). In place so far: post-quantum access tokens.
+
+- **Tokens** (`auth/jwt.ts`): JWS compact JWTs signed with **ML-DSA-65** (`alg: "ML-DSA-65"`,
+  `@noble/post-quantum`). `issueAccessToken(ring, { issuer, user_id, ttl_seconds })` and
+  `verifyJwt(token, ring, { issuer, audience })`, which never throws and accepts only that exact
+  `alg` and a `kid` in the ring (no `alg: none`, no algorithm swap). Claims are `AccessTokenClaims`
+  (`iss`, `sub`, `aud`, `iat`, `exp`, `jti`, `scope`, `device_id?`); `iat`/`exp` are JWT NumericDates
+  in **seconds** (RFC 7519), the one exception to `number.epoch` milliseconds. A token is ~4.6 KB.
+- **Signing keys** (`auth/signingKeys.ts`): `loadSigningKeys(store, options)` keeps 32-byte seeds in the
+  `server_keys` store, makes the first key on a new server, rotates after `TOKEN_KEY_ROTATION_DAYS`,
+  and drops a retired key once its tokens have expired. It refuses to overwrite keys it cannot read.
+  The server reloads them hourly. Whoever can read that store can mint tokens.
+- `GET /.well-known/jwks.json` (`routes/wellKnown.ts`) publishes the public keys (`kty: "AKP"`).
+- Settings: `PUBLIC_URL` (the server's own address: token `iss`/`aud`; must not change once in use),
+  `ACCESS_TOKEN_TTL_SECONDS` (3600), `TOKEN_KEY_ROTATION_DAYS` (90).
+- **Storage namespaces** (`createDocumentStore(engine, namespace)`): `books` keeps its original
+  layout (`./data/<id>.yjs`, Netlify `recipe-books`); `users`, `server_keys`, `book_access` and
+  `auth_state` get `./data/<namespace>/` or a `chefe-<namespace>` Netlify store. Every store refuses
+  a key outside `[A-Za-z0-9_-]{1,128}` (`assertSafeKey`), so a request can never name a path, and
+  `/sync` refuses such a `book_id` with 400.
 
 ### Books on This Device (`useBookRegistry`)
 

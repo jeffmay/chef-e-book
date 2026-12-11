@@ -1,4 +1,4 @@
-import { AiEngine, EnumCompanion } from "@recipe-book/shared";
+import { AiEngine, EnumCompanion, ServerUrl } from "@recipe-book/shared";
 import { type } from "arktype";
 
 export const StorageEngine = EnumCompanion("StorageEngine", [
@@ -22,6 +22,15 @@ export const ServerConfig = type({
   AI_MAX_CONCURRENCY: PositiveInteger.default("1"),
   /** Comma-separated origins of the web app, allowed to call the server from a browser. */
   CORS_ORIGINS: type("string").default("http://localhost:5173"),
+  /**
+   * The address clients reach this server at. It names the server in the tokens it issues (`iss`
+   * and `aud`) and in the access lists it mirrors into books, so it must not change once in use.
+   */
+  PUBLIC_URL: ServerUrl.type.default("http://localhost:3001"),
+  /** How long an access token is valid, in seconds. */
+  ACCESS_TOKEN_TTL_SECONDS: PositiveInteger.default("3600"),
+  /** How many days a token signing key signs new tokens before a new key replaces it. */
+  TOKEN_KEY_ROTATION_DAYS: PositiveInteger.default("90"),
 });
 export type ServerConfig = typeof ServerConfig.infer;
 

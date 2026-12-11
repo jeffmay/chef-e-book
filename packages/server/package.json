@@ -17,10 +17,13 @@
     "@types/supertest": "^7.2.1",
     "supertest": "^7.3.2",
     "tsx": "^4.23.15",
+    "type-fest": "^6.0.3",
     "vitest": "^5.1.2"
   },
   "dependencies": {
     "@netlify/blobs": "^11.1.12",
+    "@noble/hashes": "^2.5.0",
+    "@noble/post-quantum": "^0.8.0",
     "arkenv": "^1.0.0-rc.3",
     "arktype": "^3.0.6",
     "express": "^5.3.0",

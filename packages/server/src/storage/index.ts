@@ -6,19 +6,34 @@ import { NetlifyBlobStore } from "./netlifyBlobs.ts";
 import type { DocumentStore } from "./types.ts";
 
 export type { DocumentStore };
+export { assertSafeKey } from "./types.ts";
 
-export function createDocumentStore(engine?: StorageEngine): DocumentStore {
+/**
+ * What a store holds. Books keep the layout they had before namespaces existed (`./data/<id>.yjs`,
+ * Netlify store `recipe-books`), so no data moves; every other namespace gets its own folder or
+ * Netlify store.
+ */
+export type StoreNamespace = "books" | "users" | "server_keys" | "book_access" | "auth_state";
+
+export function createDocumentStore(
+  engine?: StorageEngine,
+  namespace: StoreNamespace = "books",
+): DocumentStore {
   const storageEngine = engine ?? config.STORAGE_ENGINE;
 
   switch (storageEngine) {
     case "local-file":
-      return new LocalFileStore("./data");
+      return namespace === "books"
+        ? new LocalFileStore("./data")
+        : new LocalFileStore(`./data/${namespace}`, ".bin");
     case "netlify-blobs": {
       const projectId = config.NETLIFY_PROJECT_ID;
       if (!projectId) {
         throw new Error("NETLIFY_PROJECT_ID is required when STORAGE_ENGINE=netlify-blobs");
       }
-      return new NetlifyBlobStore(projectId);
+      return namespace === "books"
+        ? new NetlifyBlobStore(projectId)
+        : new NetlifyBlobStore(projectId, `chefe-${namespace}`, "");
     }
     case "local-memory":
     default:

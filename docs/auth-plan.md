@@ -173,6 +173,8 @@ which is PQC-signed.
 
 ## Pull requests
 
+Status: 1 and 2 are done.
+
 1. **Shared account model** — ids, `UserAccount`, the signed account log and its replay, the user
    document and its update check, device keys, short password hashing, book roles. This document.
 2. **Server tokens** — ML-DSA JWS/JWT, key store, JWKS endpoint.

@@ -46,4 +46,26 @@ describe("parseServerConfig", () => {
   ])("rejects an invalid %s", (key, value) => {
     expect(() => parseServerConfig({ [key]: value })).toThrow(key);
   });
+
+  it("defaults the token settings for a local server", () => {
+    expect(parseServerConfig({})).toMatchObject({
+      PUBLIC_URL: "http://localhost:3001",
+      ACCESS_TOKEN_TTL_SECONDS: 3600,
+      TOKEN_KEY_ROTATION_DAYS: 90,
+    });
+  });
+
+  it("normalizes PUBLIC_URL", () => {
+    expect(parseServerConfig({ PUBLIC_URL: "https://Sync.Example.com/chefe/" }).PUBLIC_URL).toBe(
+      "https://sync.example.com/chefe",
+    );
+  });
+
+  it.each([
+    ["PUBLIC_URL", "ftp://example.com"],
+    ["ACCESS_TOKEN_TTL_SECONDS", "0"],
+    ["TOKEN_KEY_ROTATION_DAYS", "soon"],
+  ])("rejects an invalid %s", (key, value) => {
+    expect(() => parseServerConfig({ [key]: value })).toThrow(key);
+  });
 });
