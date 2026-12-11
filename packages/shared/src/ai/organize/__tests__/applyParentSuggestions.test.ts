@@ -383,6 +383,63 @@ describe("merging", () => {
   });
 });
 
+describe("several ingredients merged into one new name", () => {
+  const label = (key: string) => fixedId(KitchenwareLabelId, key);
+  const herbs: Ingredient[] = [
+    { ...ingredient("p", "Parsley Herb"), labels: new Set([label("leafy")]) },
+    {
+      ...ingredient("d", "Dill Herb"),
+      default_measurement_value: { value: { numerator: 2, denominator: 1 }, unit: "tbsp" },
+      labels: new Set([label("fresh")]),
+    },
+  ];
+  const apply = (action: "merge" | "parent") =>
+    applyParentSuggestions(
+      makeBundle({ ingredients: herbs, recipes: [makeRecipe("soup", herbs[1]!)] }),
+      book(),
+      [newParent("p", "Herb", "d"), newParent("d", "Herb", "p")],
+      {
+        overwrite: false,
+        edits: {
+          [id("p")]: { action, target_name: "Greens" },
+          [id("d")]: { action: "merge", target_name: "Greens" },
+        },
+      },
+    );
+
+  it("keeps the labels of every ingredient merged into it", () => {
+    const [greens] = apply("merge").bundle.ingredients;
+
+    expect([...(greens?.labels ?? [])].sort()).toEqual([label("fresh"), label("leafy")].sort());
+  });
+
+  it("keeps them when another ingredient is only put under it", () => {
+    const greens = apply("parent").bundle.ingredients.find((i) => i.name === "Greens");
+
+    expect([...(greens?.labels ?? [])]).toEqual([label("fresh")]);
+  });
+
+  it("keeps a row's amount when the new ingredient took another default", () => {
+    // Greens takes its default from Parsley, so Dill's rows have to keep their own
+    const result = applyParentSuggestions(
+      makeBundle({ ingredients: herbs, recipes: [makeRecipe("salad", herbs[1]!)] }),
+      book(),
+      [newParent("p", "Herb", "d"), newParent("d", "Herb", "p")],
+      {
+        overwrite: false,
+        edits: {
+          [id("p")]: { action: "merge", target_name: "Greens" },
+          [id("d")]: { action: "merge", target_name: "Greens" },
+        },
+      },
+    );
+
+    expect(result.bundle.recipes[0]?.versions[0]?.ingredients[0]?.amount).toEqual(
+      herbs[1]!.default_measurement_value,
+    );
+  });
+});
+
 describe("editing a suggestion", () => {
   const onions = [ingredient("r", "Red Onion"), ingredient("w", "White Onion")];
   const both = [newParent("r", "Onion", "w"), newParent("w", "Onion", "r")];
