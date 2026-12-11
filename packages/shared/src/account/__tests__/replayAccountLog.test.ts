@@ -4,7 +4,13 @@ import { testDevice, testUser } from "../../fixtures/account.ts";
 import { DeviceId, ServerUrl, Username } from "../../types/account.ts";
 import { fixedId } from "../../types/ids.ts";
 import { UserId } from "../../types/recipeBook.ts";
-import { signAccountEntry, type SignedAccountEntry } from "../accountEntry.ts";
+import { signWithDeviceKey } from "../../crypto/deviceKeys.ts";
+import {
+  ACCOUNT_ENTRY_CONTEXT,
+  accountEntryId,
+  signAccountEntry,
+  type SignedAccountEntry,
+} from "../accountEntry.ts";
 import { replayAccountLog } from "../replayAccountLog.ts";
 
 const server = ServerUrl.type.assert("https://sync.example.com");
@@ -213,6 +219,26 @@ describe("replayAccountLog", () => {
     expect(account?.name).toBe("Ada");
     expect(rejected).toHaveLength(1);
     expect(rejected[0]?.index).toBe(0);
+  });
+
+  it("rejects a signed payload or entry that carries keys it does not declare", () => {
+    const user = testUser("u1", "Ada");
+    const rename = user.sign({ change_type: "rename_user", name: "B" });
+    const extra = JSON.stringify({ ...JSON.parse(rename.payload), grants_admin: true });
+    const signedExtra: SignedAccountEntry = {
+      entry_id: accountEntryId(extra),
+      payload: extra,
+      signature: signWithDeviceKey(user.device.secret_key, extra, ACCOUNT_ENTRY_CONTEXT),
+    };
+    const wrapped = { ...user.sign({ change_type: "rename_user", name: "C" }), note: "x" };
+    const { account, rejected } = replayAccountLog(user.user_id, [
+      user.genesis,
+      signedExtra,
+      wrapped,
+    ]);
+    expect(account?.name).toBe("Ada");
+    expect(rejected.map((r) => r.index)).toEqual([1, 2]);
+    expect(rejected[0]?.reason).toContain("grants_admin");
   });
 
   it("does not let another user id be smuggled in", () => {

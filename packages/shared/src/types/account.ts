@@ -101,6 +101,7 @@ export type UserAccount = {
   updated_at: number;
   /** The devices allowed to sign account changes, oldest first. */
   devices: DeviceKey[];
+  /** The ids of `devices`, in the same order: a convenience copy, not a history of removed devices. */
   known_device_ids: DeviceId[];
   short_password_hash?: ShortPasswordHash;
   /** Required before the user can link a server. */
