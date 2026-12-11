@@ -73,4 +73,13 @@ describe("POST /sync", () => {
       error: "book_id must be non-empty",
     });
   });
+
+  it("returns 400 when book_id could name a path", async () => {
+    const { app } = createTestApp();
+    const res = await request(app).post("/sync").send({ book_id: "../../etc" });
+    expect(res.status).toBe(400);
+    expect(res.body).toMatchObject({
+      error: "book_id must be an id of letters, digits, _ or -",
+    });
+  });
 });

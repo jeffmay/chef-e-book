@@ -8,7 +8,10 @@ import type { DocumentStore } from "../storage/types.ts";
 const SyncRequestBody = Companion(
   "SyncRequestBody",
   type({
-    book_id: "string > 0",
+    book_id: type("string > 0").narrow(
+      (id, ctx) =>
+        /^[A-Za-z0-9_-]{1,128}$/.test(id) || ctx.mustBe("an id of letters, digits, _ or -"),
+    ),
     "update?": "string.base64",
   }),
 );

@@ -1,22 +1,23 @@
 import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { DocumentStore } from "./types.ts";
-
-const FILE_SUFFIX = ".yjs";
+import { assertSafeKey, type DocumentStore } from "./types.ts";
 
 export class LocalFileStore implements DocumentStore {
   private readonly dir: string;
+  private readonly suffix: string;
   private createDir: Promise<string | undefined | Error>;
 
-  constructor(dir: string) {
+  constructor(dir: string, suffix = ".yjs") {
     this.dir = dir;
+    this.suffix = suffix;
     this.createDir = mkdir(this.dir, { recursive: true }).catch(
       (e) => new Error(`Could not create directory: ${dir}`, e),
     );
   }
 
-  private pathFor(bookId: string): string {
-    return join(this.dir, `${bookId}${FILE_SUFFIX}`);
+  private pathFor(key: string): string {
+    assertSafeKey(key);
+    return join(this.dir, `${key}${this.suffix}`);
   }
 
   async load(bookId: string): Promise<Uint8Array | null> {
