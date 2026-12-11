@@ -39,7 +39,11 @@ export const AccountChange = Companion(
 export type AccountChange = typeof AccountChange.type.infer;
 export type AccountChangeType = AccountChange["change_type"];
 
-/** What a device signs: the change, and who made it, for whom, and when. */
+/**
+ * What a device signs: the change, and who made it, for whom, and when. Unknown keys are refused
+ * at every depth: a new field needs a new `version`, so an older replica never accepts an entry
+ * that means more than it can read.
+ */
 export const AccountEntryPayload = Companion(
   "AccountEntryPayload",
   type({
@@ -49,7 +53,7 @@ export const AccountEntryPayload = Companion(
     device_id: DeviceId.type,
     signed_at: "number.epoch",
     change: AccountChange.type,
-  }),
+  }).onDeepUndeclaredKey("reject"),
 );
 export type AccountEntryPayload = typeof AccountEntryPayload.type.infer;
 
@@ -63,7 +67,7 @@ export const SignedAccountEntry = Companion(
     entry_id: Base64Url.type,
     payload: "string > 0",
     signature: Base64Url.type,
-  }),
+  }).onUndeclaredKey("reject"),
 );
 export type SignedAccountEntry = typeof SignedAccountEntry.type.infer;
 

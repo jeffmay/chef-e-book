@@ -1,10 +1,13 @@
 import { type } from "arktype";
 import { Companion } from "../types/companion.ts";
 
-/** `btoa` works on "binary strings"; build one in chunks so large inputs do not overflow the stack. */
+/**
+ * `btoa` works on "binary strings"; build one in chunks, because each chunk is spread into a call's
+ * arguments and some engines allow far fewer than the usual ~65k.
+ */
 function bytesToBinary(bytes: Uint8Array): string {
   let binary = "";
-  const chunk = 0x8000;
+  const chunk = 0x2000;
   for (let i = 0; i < bytes.length; i += chunk) {
     binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
   }
@@ -37,7 +40,7 @@ export function toBase64Url(bytes: Uint8Array): string {
   return toBase64NoPad(bytes).replace(/\+/g, "-").replace(/\//g, "_");
 }
 
-/** Reads base64url without padding. Throws on anything else. */
+/** Reads base64url without padding (`""` is zero bytes). Throws on anything else. */
 export function fromBase64Url(text: string): Uint8Array<ArrayBuffer> {
   if (!/^[A-Za-z0-9_-]*$/.test(text) || text.length % 4 === 1) {
     throw new Error("Not base64url");
@@ -45,9 +48,13 @@ export function fromBase64Url(text: string): Uint8Array<ArrayBuffer> {
   return binaryToBytes(atob(text.replace(/-/g, "+").replace(/_/g, "/")));
 }
 
+/**
+ * A non-empty base64url string. Empty is valid base64url, but every value stored with this type
+ * (keys, signatures, ids) has at least one byte, so an empty one is refused.
+ */
 export const Base64Url = Companion(
   "Base64Url",
-  type(/^[A-Za-z0-9_-]*$/).narrow(
+  type(/^[A-Za-z0-9_-]+$/).narrow(
     (s, ctx) => s.length % 4 !== 1 || ctx.mustBe("a whole number of base64url bytes"),
   ),
 );

@@ -446,7 +446,8 @@ shared model is in place, the server and web parts follow). In short:
   root, removes or invalidates an entry, adds an entry that does not verify, leaves no account, or
   stores a malformed failure.
 - **Short password** (`crypto/shortPassword.ts`): argon2id PHC string (`m=19456,t=2,p=1`) via
-  `@noble/hashes`, 4–64 characters, NFKC-normalized. It unlocks a user on a device, never a server.
+  `@noble/hashes`, 4–64 characters, NFKC-normalized; hashing and verifying take an optional
+  `AbortSignal`, since they take seconds on the tablet. It unlocks a user on a device, never a server.
 - **Ids and names** (`types/account.ts`): `DeviceId` (12), `ServerUrl` (normalized http(s) origin +
   path), `Username` (3–32 of `a-z 0-9 _ . -`, lowercased), `DeviceKey`, `Passkey`, `SyncFailure`.
 - **Book roles** (`types/bookAccess.ts`): `BookRole` (`owner | editor | viewer`), `BookMember`,

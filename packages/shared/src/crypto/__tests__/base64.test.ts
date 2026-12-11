@@ -35,6 +35,9 @@ describe("base64url", () => {
     expect(Base64Url.type("-_8")).toBe("-_8");
     expect(typeof Base64Url.type("a=")).not.toBe("string");
     expect(typeof Base64Url.type("abcde")).not.toBe("string");
+    // Empty is zero bytes to the decoder, but never a valid key, signature or id.
+    expect(fromBase64Url("")).toEqual(new Uint8Array());
+    expect(typeof Base64Url.type("")).not.toBe("string");
   });
 });
 

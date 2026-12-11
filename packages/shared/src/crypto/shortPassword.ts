@@ -57,14 +57,42 @@ function normalize(password: string): string {
  *
  * `params` exists so tests can use a cheap configuration; production code should take the default.
  */
+export type ShortPasswordOptions = {
+  /** Cost settings; defaults to {@link SHORT_PASSWORD_PARAMS}. Tests pass cheaper ones. */
+  params?: Argon2idParams;
+  /**
+   * Stops the work (which takes seconds on a slow tablet) when the user leaves: the promise then
+   * rejects with the signal's reason.
+   */
+  signal?: AbortSignal;
+};
+
+/** Runs argon2id, checking `signal` before it starts and as it progresses. */
+function argon2id(
+  password: string,
+  salt: Uint8Array,
+  params: Argon2idParams & { dkLen: number },
+  signal: AbortSignal | undefined,
+): Promise<Uint8Array> {
+  if (signal === undefined) return argon2idAsync(password, salt, params);
+  signal.throwIfAborted();
+  return argon2idAsync(password, salt, { ...params, onProgress: () => signal.throwIfAborted() });
+}
+
 export async function hashShortPassword(
   password: string,
-  params: Argon2idParams = SHORT_PASSWORD_PARAMS,
+  options: ShortPasswordOptions = {},
 ): Promise<ShortPasswordHash> {
+  const params = options.params ?? SHORT_PASSWORD_PARAMS;
   const problem = shortPasswordProblem(password);
   if (problem !== undefined) throw new Error(problem);
   const salt = randomBytes(SALT_BYTES);
-  const hash = await argon2idAsync(normalize(password), salt, { ...params, dkLen: HASH_BYTES });
+  const hash = await argon2id(
+    normalize(password),
+    salt,
+    { ...params, dkLen: HASH_BYTES },
+    options.signal,
+  );
   return ShortPasswordHash.type.assert(
     `$argon2id$v=${ARGON2_VERSION}$m=${params.m},t=${params.t},p=${params.p}$${toBase64NoPad(salt)}$${toBase64NoPad(hash)}`,
   );
@@ -72,9 +100,14 @@ export async function hashShortPassword(
 
 /**
  * Whether `password` matches `stored`. The parameters come from the stored string, so hashes made
- * with older settings keep working. Returns `false` (never throws) for a malformed hash.
+ * with older settings keep working. Returns `false` for a malformed hash; rejects only when `signal`
+ * aborts.
  */
-export async function verifyShortPassword(password: string, stored: string): Promise<boolean> {
+export async function verifyShortPassword(
+  password: string,
+  stored: string,
+  signal?: AbortSignal,
+): Promise<boolean> {
   const match = PHC_PATTERN.exec(stored);
   if (match === null) return false;
   const [, m, t, p, saltText, hashText] = match;
@@ -90,14 +123,15 @@ export async function verifyShortPassword(password: string, stored: string): Pro
   try {
     const salt = fromBase64NoPad(saltText);
     const expected = fromBase64NoPad(hashText);
-    const actual = await argon2idAsync(normalize(password), salt, {
-      m: Number(m),
-      t: Number(t),
-      p: Number(p),
-      dkLen: expected.length,
-    });
+    const actual = await argon2id(
+      normalize(password),
+      salt,
+      { m: Number(m), t: Number(t), p: Number(p), dkLen: expected.length },
+      signal,
+    );
     return equalBytes(actual, expected);
-  } catch {
+  } catch (error) {
+    if (signal?.aborted === true) throw error;
     return false;
   }
 }
