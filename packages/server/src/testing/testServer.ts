@@ -15,6 +15,7 @@ import { createDisabledRunner } from "../ai/aiRunner.ts";
 import { createApp } from "../app.ts";
 import { pkceChallenge } from "../auth/oauth.ts";
 import type { AuthServices } from "../auth/services.ts";
+import type { BookService } from "../books/bookService.ts";
 import { SigningKeyRing } from "../auth/signingKeys.ts";
 import { parseServerConfig } from "../config.ts";
 import { LocalMemoryStore } from "../storage/localMemory.ts";
@@ -31,7 +32,13 @@ export type TestServer = {
   app: Express;
   auth: AuthServices;
   ring: SigningKeyRing;
-  stores: { books: LocalMemoryStore; users: LocalMemoryStore; auth_state: LocalMemoryStore };
+  books: BookService;
+  stores: {
+    books: LocalMemoryStore;
+    users: LocalMemoryStore;
+    auth_state: LocalMemoryStore;
+    book_access: LocalMemoryStore;
+  };
   clock: { now: number };
 };
 
@@ -49,15 +56,16 @@ export function createTestServer(env: Record<string, string> = {}): TestServer {
     books: new LocalMemoryStore(),
     users: new LocalMemoryStore(),
     auth_state: new LocalMemoryStore(),
+    book_access: new LocalMemoryStore(),
   };
-  const { app, auth } = createApp({
+  const { app, auth, books } = createApp({
     config,
     stores,
     ring: () => ring,
     aiRunner: createDisabledRunner(),
     now: () => clock.now,
   });
-  return { app, auth, ring, stores, clock };
+  return { app, auth, books, ring, stores, clock };
 }
 
 export function pkce(): { verifier: string; challenge: string } {
@@ -169,4 +177,36 @@ export async function login(
     })
     .expect(200);
   return { code: Text.assert(res.body.code), verifier };
+}
+
+/** A user who has joined the server and holds a cookie for it. */
+export type SignedIn = TestClient & { cookie: string };
+
+/** Creates a user, joins the server and logs them in, returning the `Cookie` header to send. */
+export async function signUp(
+  server: TestServer,
+  user: TestUser,
+  username: string,
+): Promise<SignedIn> {
+  const client = testClient(user, username);
+  const { code, verifier } = await join(server, client);
+  return { ...client, cookie: await redeem(server, code, verifier) };
+}
+
+/** A cookie-authenticated request from the web app's origin. */
+export function asUser(
+  server: TestServer,
+  who: { cookie: string },
+  method: "get" | "post" | "put" | "delete",
+  path: string,
+) {
+  return request(server.app)[method](path).set("Cookie", who.cookie).set("Origin", WEB_ORIGIN);
+}
+
+/** Syncs a book as `who`, sending `doc`'s whole state (or nothing). */
+export function syncBook(server: TestServer, who: { cookie: string }, bookId: string, doc?: Y.Doc) {
+  return asUser(server, who, "post", "/sync").send({
+    book_id: bookId,
+    ...(doc !== undefined ? { update: b64(Y.encodeStateAsUpdate(doc)) } : {}),
+  });
 }

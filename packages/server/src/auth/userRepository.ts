@@ -3,6 +3,7 @@ import {
   Companion,
   readUserAccount,
   recordSyncFailure,
+  SERVER_ORIGIN,
   UserId,
   type ServerUrl,
   type UserAccount,
@@ -13,9 +14,6 @@ import * as Y from "yjs";
 import type { DocumentStore } from "../storage/types.ts";
 import { KeyedMutex } from "./keyedMutex.ts";
 import { hashedKey, loadJson, saveJson } from "./storeKeys.ts";
-
-/** Origin of what the server writes into a user document (a sync failure it records). */
-export const SERVER_ORIGIN = "server";
 
 const USERNAMES_LOCK = "\u0000usernames";
 

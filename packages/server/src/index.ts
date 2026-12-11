@@ -27,6 +27,7 @@ const { app } = createApp({
     books: createDocumentStore(),
     users: createDocumentStore(undefined, "users"),
     auth_state: createDocumentStore(undefined, "auth_state"),
+    book_access: createDocumentStore(undefined, "book_access"),
   },
   ring: () => signingKeys,
   aiRunner: createAiRunner(config),
