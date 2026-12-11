@@ -31,3 +31,9 @@
   align-items: center;
   gap: var(--spacing-xs);
 }
+
+.import-ai-suggestions-line {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--spacing-xs);
+}

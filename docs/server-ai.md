@@ -74,6 +74,20 @@ therefore never asked whether "Cheddar" belongs under "Cheese" unless one name c
 words. A sibling is only offered so a new parent can be suggested for the two: an answer that makes
 one the parent of the other is dropped (`isBroaderName`).
 
+### Merging duplicates
+
+An ingredient that only adds a serving phrase to another ("Chopped Parsley for garnish" beside
+"Chopped Parsley") is suggested as a **merge** without asking the model (`servingPhraseMerges`). The
+model can suggest merges too, between names where one has all the other's words. Only ingredients
+being imported can be merged away. Their imported recipes use the other ingredient and keep the
+extra words as a note. A merge is not remembered: importing the same file again without the AI
+creates the ingredient.
+
+### Changing a suggestion
+
+On the preview, "✎" changes what a suggestion does (merge into, or put under) and with which
+ingredient: one the book or the file has, or a new name.
+
 ## Security
 
 The server has **no authentication**. `CORS_ORIGINS` only limits which web pages a browser will let

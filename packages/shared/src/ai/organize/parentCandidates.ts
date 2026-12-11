@@ -4,7 +4,8 @@ import { ORGANIZE_CANDIDATE_LIMIT, type OrganizeCandidate } from "./organizeWire
 type Words = { readonly all: ReadonlySet<string>; readonly head: string; readonly key: string };
 
 function wordsOf(name: string): Words {
-  const key = ingredientNameKey(name);
+  // "Parsley, for garnish" says the word "parsley"
+  const key = ingredientNameKey(name.replace(/[^\p{L}\p{M}\p{N}'’-]+/gu, " "));
   const words = key.split(" ");
   return { all: new Set(words), head: words.at(-1) ?? "", key };
 }

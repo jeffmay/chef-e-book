@@ -2,14 +2,18 @@ import {
   addIngredient,
   type AiStatusResponse,
   createBookUndoManager,
+  createRecipe,
   ensureBookMeta,
   exportIngredients,
+  exportRecipes,
   fixedId,
   getIngredients,
+  getRecipes,
   type Ingredient,
   IngredientId,
   type OrganizeIngredientsResponse,
   RecipeBookId,
+  SectionItemId,
   runAsUndoStep,
   serializeRecipeBookExport,
 } from "@recipe-book/shared";
@@ -87,7 +91,7 @@ afterEach(() => {
   undoManager.destroy();
 });
 
-async function renderModal() {
+async function renderModal(scope: "recipes" | "ingredients" = "ingredients") {
   const undo: BookUndo = {
     undo: () => undoManager.undo(),
     redo: () => undoManager.redo(),
@@ -101,20 +105,20 @@ async function renderModal() {
       <BookUndoContext.Provider value={undo}>{children}</BookUndoContext.Provider>
     </BookDocContext.Provider>
   );
-  render(<ImportModal scope="ingredients" onClose={() => {}} />, { wrapper });
+  render(<ImportModal scope={scope} onClose={() => {}} />, { wrapper });
   await flushAsyncEffects();
   return userEvent.setup();
 }
 
 type User = ReturnType<typeof userEvent.setup>;
 
-async function toOptions(user: User) {
-  await user.upload(screen.getByLabelText("Export file"), cheeseFile());
+async function toOptions(user: User, file: File = cheeseFile()) {
+  await user.upload(screen.getByLabelText("Export file"), file);
   await screen.findByRole("group", { name: "Server AI" });
 }
 
-async function organize(user: User) {
-  await toOptions(user);
+async function organize(user: User, file?: File) {
+  await toOptions(user, file);
   await user.click(screen.getByRole("checkbox", { name: "Use server AI" }));
   await user.click(screen.getByRole("checkbox", { name: "Organize ingredients" }));
   await user.click(screen.getByRole("button", { name: "Next" }));
@@ -282,5 +286,213 @@ describe("organizing ingredients", () => {
     await organize(user);
 
     expect(await screen.findByText("The AI had no suggestions.")).toBeInTheDocument();
+  });
+});
+
+const editButton = (name: string) =>
+  screen.getByRole("button", { name: `Edit suggestion for ${name}` });
+const targetField = (name: string) =>
+  screen.getByRole("combobox", { name: `Ingredient for ${name}` });
+const acceptButton = (name: string) =>
+  screen.getByRole("button", { name: `Accept changes to suggestion for ${name}` });
+const importButton = () => screen.getByRole("button", { name: "Import" });
+
+/** Opens a suggestion's editor and names a new ingredient in it. */
+async function retarget(user: User, child: string, name: string) {
+  await user.click(editButton(child));
+  await user.type(targetField(child), name);
+  await user.click(screen.getByText(`New ingredient "${name}"`));
+}
+
+describe("editing a suggestion", () => {
+  async function toPreview() {
+    const user = await renderModal();
+    await organize(user);
+    await screen.findByRole("group", { name: "AI suggestions" });
+    return user;
+  }
+
+  it("puts the ingredient under a new parent the person names", async () => {
+    const user = await toPreview();
+
+    await retarget(user, "Cheddar Cheese", "Hard Cheese");
+    expect(screen.getByText('"Hard Cheese" will be created.')).toBeInTheDocument();
+    await user.click(acceptButton("Cheddar Cheese"));
+    await user.click(importButton());
+
+    expect(parentOf("Cheddar Cheese")).toBe("Hard Cheese");
+    expect(parentOf("Cream Cheese")).toBe("Cheese");
+  });
+
+  it("can pick an ingredient the book has, which also accepts a rejected row", async () => {
+    addIngredient(doc, ingredient(fixedId(IngredientId, "dairy"), "Dairy"));
+    const user = await toPreview();
+    await user.click(suggestion("Cheddar Cheese"));
+
+    await user.click(editButton("Cheddar Cheese"));
+    await user.type(targetField("Cheddar Cheese"), "Dai");
+    await user.click(screen.getByRole("option", { name: "Dairy" }));
+    await user.click(acceptButton("Cheddar Cheese"));
+
+    expect(screen.getByRole("checkbox", { name: "Put Cheddar Cheese under Dairy" })).toBeChecked();
+  });
+
+  it("keeps a name typed and not picked from the list", async () => {
+    const user = await toPreview();
+
+    await user.click(editButton("Cheddar Cheese"));
+    await user.type(targetField("Cheddar Cheese"), "Hard Cheese");
+    await user.click(acceptButton("Cheddar Cheese"));
+
+    expect(
+      screen.getByRole("checkbox", { name: "Put Cheddar Cheese under Hard Cheese (new)" }),
+    ).toBeChecked();
+  });
+
+  it("holds the import while open, and Escape leaves the suggestion as it was", async () => {
+    const user = await toPreview();
+    await user.click(editButton("Cheddar Cheese"));
+    expect(importButton()).toBeDisabled();
+
+    await user.keyboard("{Escape}");
+
+    expect(suggestion("Cheddar Cheese")).toBeChecked();
+    expect(importButton()).toBeEnabled();
+  });
+
+  it("will not take the ingredient itself as the target", async () => {
+    const user = await toPreview();
+    await user.click(editButton("Cheddar Cheese"));
+
+    await user.type(targetField("Cheddar Cheese"), "cheddar cheese");
+
+    expect(screen.queryByText(/New ingredient/)).not.toBeInTheDocument();
+  });
+});
+
+function fileOf(...names: string[]): File {
+  const source = new Y.Doc();
+  for (const name of names) addIngredient(source, ingredient(fixedId(IngredientId, name), name));
+  return new File([serializeRecipeBookExport(exportIngredients(source, "all"))], "file.json", {
+    type: "application/json",
+  });
+}
+
+describe("a new parent shared by suggestions", () => {
+  const RED = fixedId(IngredientId, "Red Onion");
+  const WHITE = fixedId(IngredientId, "White Onion");
+
+  async function toPreview() {
+    client.organizeIngredients.mockResolvedValue({
+      ok: true,
+      value: {
+        suggestions: [
+          { item_id: RED, decision: "new_parent", parent_name: "Onion", sibling_ids: [WHITE] },
+          { item_id: WHITE, decision: "new_parent", parent_name: "Onion", sibling_ids: [RED] },
+        ],
+      },
+    });
+    const user = await renderModal();
+    await organize(user, fileOf("Red Onion", "White Onion"));
+    await screen.findByRole("group", { name: "AI suggestions" });
+    return user;
+  }
+
+  it("is renamed for all of them unless the person says otherwise", async () => {
+    const user = await toPreview();
+
+    await retarget(user, "Red Onion", "Alliums");
+    expect(
+      screen.getByRole("checkbox", { name: "Also change the other 1 under Onion" }),
+    ).toBeChecked();
+    await user.click(acceptButton("Red Onion"));
+    await user.click(importButton());
+
+    expect(parentOf("Red Onion")).toBe("Alliums");
+    expect(parentOf("White Onion")).toBe("Alliums");
+  });
+
+  it("is changed for one row when the box is unticked", async () => {
+    const user = await toPreview();
+
+    await retarget(user, "Red Onion", "Alliums");
+    await user.click(screen.getByRole("checkbox", { name: "Also change the other 1 under Onion" }));
+    await user.click(acceptButton("Red Onion"));
+    await user.click(importButton());
+
+    expect(parentOf("Red Onion")).toBe("Alliums");
+    expect(parentOf("White Onion")).toBe("Onion");
+  });
+});
+
+describe("merging duplicates", () => {
+  const PARSLEY = fixedId(IngredientId, "parsley");
+
+  /** A recipe whose one ingredient is "Parsley for garnish". */
+  function soupFile(): File {
+    const source = new Y.Doc();
+    const garnish = fixedId(IngredientId, "garnish");
+    addIngredient(source, ingredient(garnish, "Parsley for garnish"));
+    const soup = createRecipe(source, {
+      title: "Soup",
+      description: "v1",
+      sections: [
+        {
+          kind: "section",
+          id: fixedId(SectionItemId, "section"),
+          contents: [
+            { kind: "ingredient", id: fixedId(SectionItemId, "row"), ingredient_id: garnish },
+          ],
+        },
+      ],
+    });
+    return new File([serializeRecipeBookExport(exportRecipes(source, [soup.id]))], "soup.json", {
+      type: "application/json",
+    });
+  }
+
+  async function toPreview() {
+    addIngredient(doc, ingredient(PARSLEY, "Parsley"));
+    const user = await renderModal("recipes");
+    await organize(user, soupFile());
+    await screen.findByRole("group", { name: "AI suggestions" });
+    return user;
+  }
+
+  const soupRow = () => getRecipes(doc)[0]?.versions[0]?.sections[0]?.contents[0];
+
+  it("uses the ingredient the book has and keeps the words as a note, in one step", async () => {
+    const user = await toPreview();
+
+    expect(
+      screen.getByRole("checkbox", { name: "Merge Parsley for garnish into Parsley" }),
+    ).toBeChecked();
+    expect(screen.getByText('Recipes keep the note "for garnish".')).toBeInTheDocument();
+    await user.click(importButton());
+
+    expect(soupRow()).toMatchObject({ ingredient_id: PARSLEY, notes: ["for garnish"] });
+    expect(getIngredients(doc).map((i) => i.name)).not.toContain("Parsley for garnish");
+    // The phrase alone settles it, so the model is not asked
+    expect(client.organizeIngredients).not.toHaveBeenCalled();
+
+    act(() => {
+      undoManager.undo();
+    });
+    expect(getRecipes(doc)).toEqual([]);
+  });
+
+  it("can be turned into putting the ingredient under the target", async () => {
+    const user = await toPreview();
+
+    await user.click(editButton("Parsley for garnish"));
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "What to do with Parsley for garnish" }),
+      "Put under",
+    );
+    await user.click(acceptButton("Parsley for garnish"));
+    await user.click(importButton());
+
+    expect(parentOf("Parsley for garnish")).toBe("Parsley");
+    expect(soupRow()).not.toHaveProperty("notes");
   });
 });

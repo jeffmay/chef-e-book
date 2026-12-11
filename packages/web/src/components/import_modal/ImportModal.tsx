@@ -16,6 +16,8 @@ import {
   RecipeFolderId,
   RecipeId,
   type RecipeMatchAction,
+  servingPhraseMerges,
+  type SuggestionEdit,
   readExportSource,
   readImportFile,
   restrictBundleToIngredients,
@@ -94,10 +96,14 @@ export function ImportModal({ scope, onClose }: ImportModalProps) {
   const { status: aiStatus, recheck: recheckAi } = useServerAiStatus();
   const [useAi, setUseAi] = useState(false);
   const [organize, setOrganize] = useState(false);
-  const [aiItems, setAiItems] = useState<OrganizeItem[]>([]);
+  const [aiItems, setAiItems] = useState<ReadonlyDeep<OrganizeItem>[]>([]);
+  /** The merges found without the model, which join its suggestions when it is done. */
+  const [phraseMerges, setPhraseMerges] = useState<ParentSuggestion[]>([]);
   /** `null` when the AI was not asked. */
   const [suggestions, setSuggestions] = useState<ParentSuggestion[] | null>(null);
   const [rejected, setRejected] = useState<ReadonlySet<string>>(new Set());
+  /** What the person chose in place of a suggestion, by `suggestion_id`. */
+  const [edits, setEdits] = useState<Record<string, SuggestionEdit>>({});
   /**
    * Whether to stop at the options for the AI's sake: whenever there is a server to ask, so that
    * one which is not answering can say why and be asked again.
@@ -131,9 +137,10 @@ export function ImportModal({ scope, onClose }: ImportModalProps) {
         ? { bundle: original, rows: null }
         : applyParentSuggestions(original, readExportSource(doc), suggestions, {
             rejected,
+            edits,
             overwrite: overwriteKitchenware,
           }),
-    [suggestions, rejected, overwriteKitchenware, doc],
+    [suggestions, rejected, edits, overwriteKitchenware, doc],
   );
   const preview = useMemo(() => {
     if (step !== "preview" || bundle === null) return null;
@@ -141,6 +148,10 @@ export function ImportModal({ scope, onClose }: ImportModalProps) {
     return {
       plan: planImportIntoDoc(doc, enhanced.bundle, optionsAt(Date.now())),
       suggestionRows: enhanced.rows,
+      /** What a suggestion can be pointed at. */
+      existingNames: [...readExportSource(doc).ingredients, ...bundle.ingredients].map(
+        (i) => i.name,
+      ),
     };
   }, [step, bundle, doc, optionsAt, withSuggestions]);
   const plan: ImportPlan | null = preview?.plan ?? null;
@@ -246,19 +257,22 @@ export function ImportModal({ scope, onClose }: ImportModalProps) {
   function continueFromOptions() {
     if (bundle === null) return;
     setRejected(new Set());
+    setEdits({});
     if (!(useAi && organize && aiStatus?.available === true)) {
       setSuggestions(null);
       setStep("preview");
       return;
     }
     const items = collectOrganizeItems(bundle, readExportSource(doc));
-    if (items.length === 0) {
-      setSuggestions([]);
+    const { suggestions: merges, remaining } = servingPhraseMerges(items);
+    if (remaining.length === 0) {
+      setSuggestions(merges);
       setStep("preview");
       return;
     }
     setSuggestions(null);
-    setAiItems(items);
+    setPhraseMerges(merges);
+    setAiItems(remaining);
     setStep("ai");
   }
 
@@ -269,6 +283,24 @@ export function ImportModal({ scope, onClose }: ImportModalProps) {
       else next.add(id);
       return next;
     });
+  }
+
+  /** Takes a person's choice for a suggestion, which also accepts it. */
+  function editSuggestion(id: string, edit: SuggestionEdit, includeShared: boolean) {
+    const rows = preview?.suggestionRows ?? [];
+    const shared = includeShared
+      ? (rows.find((r) => r.suggestion_id === id)?.shared_with ?? [])
+      : [];
+    setEdits((prev) => {
+      const next = { ...prev, [id]: edit };
+      for (const other of shared) {
+        // The others follow to the same ingredient, each still doing what it did
+        const action = rows.find((r) => r.suggestion_id === other)?.action ?? edit.action;
+        next[other] = { action, target_name: edit.target_name };
+      }
+      return next;
+    });
+    setRejected((prev) => new Set([...prev].filter((rejectedId) => rejectedId !== id)));
   }
 
   // ----- step: preview -> done --------------------------------------------------------------
@@ -351,7 +383,7 @@ export function ImportModal({ scope, onClose }: ImportModalProps) {
         title={title}
         items={aiItems}
         onDone={(found) => {
-          setSuggestions(found);
+          setSuggestions([...phraseMerges, ...found]);
           setStep("preview");
         }}
         onBack={() => setStep("options")}
@@ -372,10 +404,13 @@ export function ImportModal({ scope, onClose }: ImportModalProps) {
         overwriteKitchenware={overwriteKitchenware}
         suggestionRows={preview?.suggestionRows ?? null}
         rejected={rejected}
+        existingNames={preview?.existingNames ?? []}
+        hasRecipes={(bundle?.recipes.length ?? 0) > 0}
         onMatch={onMatch}
         recipeActions={recipeActions}
         onOverwriteChange={setOverwriteKitchenware}
         onToggleSuggestion={toggleSuggestion}
+        onEditSuggestion={editSuggestion}
         onRecipeActionChange={(id, action) =>
           setRecipeActions((prev) => ({ ...prev, [id]: action }))
         }

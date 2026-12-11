@@ -4,7 +4,13 @@ import { makeBundle, makeOptions } from "../../../import/__tests__/importFixture
 import { planImport } from "../../../import/importPlan.ts";
 import { fixedId } from "../../../types/ids.ts";
 import { type Ingredient, IngredientId, KitchenwareLabelId } from "../../../types/kitchenware.ts";
-import { applyParentSuggestions } from "../applyParentSuggestions.ts";
+import {
+  type Recipe,
+  RecipeId,
+  RecipeIngredientId,
+  RecipeVersionId,
+} from "../../../types/recipe.ts";
+import { applyParentSuggestions, type SuggestionEdit } from "../applyParentSuggestions.ts";
 import { collectOrganizeItems } from "../collectOrganizeItems.ts";
 import type { ParentSuggestion } from "../organizeWire.ts";
 
@@ -110,8 +116,11 @@ describe("applyParentSuggestions", () => {
       {
         suggestion_id: id("f"),
         child_name: "Cheddar Cheese",
-        parent_name: "Cheese",
-        new_parent: false,
+        action: "parent",
+        target_name: "Cheese",
+        new_target: false,
+        edited: false,
+        shared_with: [],
         applies: true,
       },
     ]);
@@ -132,7 +141,7 @@ describe("applyParentSuggestions", () => {
       "Red Onion": "Onion",
       "White Onion": "Onion",
     });
-    expect(result.rows.map((r) => r.new_parent)).toEqual([true, true]);
+    expect(result.rows.map((r) => r.new_target)).toEqual([true, true]);
   });
 
   it("slots a new parent between the children and the parent they shared", () => {
@@ -256,5 +265,209 @@ describe("applyParentSuggestions", () => {
     expect(result.bundle.ingredients).toEqual(bundle.ingredients);
     // The rows stay, so the person can change their mind
     expect(result.rows).toHaveLength(2);
+  });
+});
+
+const merge = (child: string, target: string): ParentSuggestion => ({
+  item_id: id(child),
+  decision: "merge",
+  target_id: id(target),
+});
+
+const edit = (child: string, action: "merge" | "parent", target_name: string) => ({
+  [id(child)]: { action, target_name },
+});
+
+/** A recipe whose one version lists the ingredient. */
+function makeRecipe(key: string, used: Ingredient): Recipe {
+  const recipe_id = fixedId(RecipeId, key);
+  return {
+    id: recipe_id,
+    title: key,
+    versions: [
+      {
+        id: fixedId(RecipeVersionId, `${key}-v1`),
+        recipe_id,
+        description: "Untested",
+        ingredients: [{ id: fixedId(RecipeIngredientId, "row"), ingredient_id: used.id }],
+        sections: [],
+        created_at: 1,
+      },
+    ],
+    created_at: 1,
+    updated_at: 1,
+  };
+}
+
+const GARNISH = [ingredient("p", "Parsley"), ingredient("g", "Parsley for garnish")];
+
+describe("merging", () => {
+  const apply = (
+    ingredients: Ingredient[],
+    suggestions: ParentSuggestion[],
+    source: ExportSource = book(),
+    overwrite = false,
+  ) => applyParentSuggestions(makeBundle({ ingredients }), source, suggestions, { overwrite });
+
+  const namesIn = (result: ReturnType<typeof applyParentSuggestions>) =>
+    result.bundle.ingredients.map((i) => i.name).sort();
+
+  it("leaves the merged ingredient out and says what it keeps", () => {
+    const result = apply(GARNISH, [merge("g", "p")]);
+
+    expect(namesIn(result)).toEqual(["Parsley"]);
+    expect(result.rows).toEqual([
+      expect.objectContaining({
+        action: "merge",
+        child_name: "Parsley for garnish",
+        target_name: "Parsley",
+        note: "for garnish",
+        applies: true,
+      }),
+    ]);
+  });
+
+  it("moves what was under the merged ingredient to its target", () => {
+    const result = apply([...GARNISH, ingredient("f", "Flat Parsley", "g")], [merge("g", "p")]);
+
+    expect(plannedParents(book(), result.bundle)).toEqual({ "Flat Parsley": "Parsley" });
+  });
+
+  it("follows a chain to its end, and drops the way back", () => {
+    const chain = [ingredient("a", "A Salt"), ingredient("b", "B Salt"), ingredient("c", "Salt")];
+    const result = apply(chain, [merge("a", "b"), merge("b", "c"), merge("c", "a")]);
+
+    expect(namesIn(result)).toEqual(["Salt"]);
+    expect(result.rows.map((r) => [r.child_name, r.target_name, r.applies])).toEqual([
+      ["A Salt", "Salt", true],
+      ["B Salt", "Salt", true],
+      ["Salt", "A Salt", false],
+    ]);
+  });
+
+  it("sends a parent suggestion to what its parent was merged into", () => {
+    const result = apply(
+      [...GARNISH, ingredient("f", "Flat Parsley")],
+      [merge("g", "p"), under("f", "g")],
+    );
+
+    expect(plannedParents(book(), result.bundle)).toEqual({ "Flat Parsley": "Parsley" });
+  });
+
+  it("will not merge away an ingredient the book has", () => {
+    const source = book(ingredient("g", "Parsley for garnish"), ingredient("p", "Parsley"));
+    const result = apply(GARNISH, [merge("g", "p")], source, true);
+
+    expect(result.rows[0]).toMatchObject({
+      applies: false,
+      reason: "Only ingredients being imported can be merged away.",
+      merge_blocked: "Only ingredients being imported can be merged away.",
+    });
+    expect(namesIn(result)).toEqual(["Parsley", "Parsley for garnish"]);
+  });
+
+  it("points the file's recipes at a target the book has", () => {
+    const source = book(ingredient("b", "Parsley"));
+    const recipe = makeRecipe("soup", ingredient("g", "Parsley for garnish"));
+    const result = applyParentSuggestions(
+      makeBundle({ ingredients: [GARNISH[1]!], recipes: [recipe] }),
+      source,
+      [merge("g", "b")],
+      { overwrite: false },
+    );
+
+    expect(result.bundle.recipes[0]?.versions[0]?.ingredients.map((i) => i.ingredient_id)).toEqual([
+      id("b"),
+    ]);
+    expect(planImport(source, result.bundle, makeOptions()).ingredients_to_create).toEqual([]);
+  });
+});
+
+describe("editing a suggestion", () => {
+  const onions = [ingredient("r", "Red Onion"), ingredient("w", "White Onion")];
+  const both = [newParent("r", "Onion", "w"), newParent("w", "Onion", "r")];
+  const apply = (
+    ingredients: Ingredient[],
+    suggestions: ParentSuggestion[],
+    edits: Record<string, SuggestionEdit>,
+    source: ExportSource = book(),
+  ) =>
+    applyParentSuggestions(makeBundle({ ingredients }), source, suggestions, {
+      overwrite: false,
+      edits,
+    });
+
+  it("says which rows share a new parent", () => {
+    const result = apply(onions, both, {});
+
+    expect(result.rows.map((r) => r.shared_with)).toEqual([[id("w")], [id("r")]]);
+  });
+
+  it("renames a new parent for the rows edited, and no others", () => {
+    const result = apply(onions, both, edit("r", "parent", "Bulb Onion"));
+
+    expect(plannedParents(book(), result.bundle)).toEqual({
+      "Red Onion": "Bulb Onion",
+      "White Onion": "Onion",
+    });
+    expect(result.rows.map((r) => r.edited)).toEqual([true, false]);
+  });
+
+  it("makes a new parent for one ingredient when a person asks for it", () => {
+    const result = apply(
+      [onions[0]!],
+      [under("r", "b")],
+      edit("r", "parent", "Alliums"),
+      book(ingredient("b", "Onion")),
+    );
+
+    expect(result.rows[0]).toMatchObject({ target_name: "Alliums", new_target: true });
+    expect(result.bundle.ingredients.map((i) => i.name).sort()).toEqual(["Alliums", "Red Onion"]);
+  });
+
+  it("uses an ingredient the name matches", () => {
+    const source = book(ingredient("b", "Vegetables"));
+    const result = apply(onions, both, edit("r", "parent", "vegetable"), source);
+
+    expect(result.rows[0]).toMatchObject({ target_name: "Vegetables", new_target: false });
+  });
+
+  it("turns a merge into putting it under the target", () => {
+    const result = apply(GARNISH, [merge("g", "p")], edit("g", "parent", "Parsley"));
+
+    expect(plannedParents(book(), result.bundle)).toEqual({ "Parsley for garnish": "Parsley" });
+  });
+
+  it("merges into a new name, which renames the ingredient and keeps its labels", () => {
+    const label = fixedId(KitchenwareLabelId, "herb");
+    const labelled = { ...GARNISH[1]!, labels: new Set([label]) };
+    const result = apply(
+      [GARNISH[0]!, labelled],
+      [merge("g", "p")],
+      edit("g", "merge", "Curly Parsley"),
+    );
+
+    const renamed = result.bundle.ingredients.find((i) => i.name === "Curly Parsley");
+    expect([...(renamed?.labels ?? [])]).toEqual([label]);
+    expect(result.bundle.ingredients.map((i) => i.name)).not.toContain("Parsley for garnish");
+  });
+
+  it("ignores a target that is the ingredient itself", () => {
+    const result = apply(GARNISH, [merge("g", "p")], edit("g", "merge", "parsley for garnish"));
+
+    expect(result.rows[0]).toMatchObject({ target_name: "Parsley", edited: false });
+  });
+
+  it("still will not make a loop", () => {
+    const result = apply(
+      [ingredient("a", "Salt"), ingredient("b", "Sea Salt", "a")],
+      [under("a", "b")],
+      edit("a", "parent", "Sea Salt"),
+    );
+
+    expect(result.rows[0]).toMatchObject({
+      applies: false,
+      reason: "Would make a loop of parents.",
+    });
   });
 });

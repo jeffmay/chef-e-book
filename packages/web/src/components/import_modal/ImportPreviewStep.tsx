@@ -1,10 +1,12 @@
 import {
   type ImportPlan,
   isEmptyImportPlan,
-  type ParentChangeRow,
+  type OrganizeRow,
   type RecipeMatchAction,
+  type SuggestionEdit,
   summarizeImportPlan,
 } from "@recipe-book/shared";
+import { useState } from "react";
 import { ImportAiSuggestions } from "./ImportAiSuggestions.tsx";
 import { ACTION_TEXT, actionText, MATCH_ACTIONS, matchActionOf } from "./importText.ts";
 import type { ReadonlyDeep } from "type-fest";
@@ -15,12 +17,15 @@ export type ImportPreviewStepProps = ReadonlyDeep<{
   plan: ImportPlan | null;
   hasKitchenware: boolean;
   overwriteKitchenware: boolean;
-  suggestionRows: ParentChangeRow[] | null;
+  suggestionRows: OrganizeRow[] | null;
   rejected: Set<string>;
+  existingNames: string[];
+  hasRecipes: boolean;
   onMatch: RecipeMatchAction;
   recipeActions: Record<string, RecipeMatchAction>;
   onOverwriteChange: (overwrite: boolean) => void;
   onToggleSuggestion: (id: string) => void;
+  onEditSuggestion: (id: string, edit: SuggestionEdit, includeShared: boolean) => void;
   onRecipeActionChange: (id: string, action: RecipeMatchAction) => void;
   onBack: () => void;
   onImport: () => void;
@@ -35,15 +40,19 @@ export function ImportPreviewStep({
   overwriteKitchenware,
   suggestionRows,
   rejected,
+  existingNames,
+  hasRecipes,
   onMatch,
   recipeActions,
   onOverwriteChange,
   onToggleSuggestion,
+  onEditSuggestion,
   onRecipeActionChange,
   onBack,
   onImport,
   onClose,
 }: ImportPreviewStepProps) {
+  const [editing, setEditing] = useState<string | null>(null);
   const summary = plan === null ? null : summarizeImportPlan(plan, "preview");
   const recipeRows = plan?.rows.filter((r) => r.entity === "recipe") ?? [];
   const otherRows = plan?.rows.filter((r) => r.entity !== "recipe") ?? [];
@@ -58,7 +67,13 @@ export function ImportPreviewStep({
           dangerous: false,
           onClick: onBack,
         },
-        import: { text: "Import", dangerous: false, disabled: empty, onClick: onImport },
+        import: {
+          text: "Import",
+          dangerous: false,
+          // A change still open would be left behind
+          disabled: empty || editing !== null,
+          onClick: onImport,
+        },
         cancel: { text: "Cancel", dangerous: false, onClick: onClose },
       }}
     >
@@ -84,7 +99,12 @@ export function ImportPreviewStep({
           <ImportAiSuggestions
             rows={suggestionRows}
             rejected={rejected}
+            existingNames={existingNames}
+            hasRecipes={hasRecipes}
+            editing={editing}
+            onEditingChange={setEditing}
             onToggle={onToggleSuggestion}
+            onEdit={onEditSuggestion}
           />
         )}
         {summary !== null && (
