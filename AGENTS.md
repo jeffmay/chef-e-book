@@ -171,7 +171,48 @@ The sync server runs a local language model through Ollama (`packages/server/src
 
 ### Server Authentication (`packages/server/src/auth/`)
 
-Being built as a stack of PRs (`docs/auth-plan.md`). In place so far: post-quantum access tokens.
+Being built as a stack of PRs (`docs/auth-plan.md`). In place so far: post-quantum access tokens,
+users, passkeys and the OAuth 2 token endpoint. `createApp(deps)` (`app.ts`) builds the whole server
+from injected stores, key ring and clock; `index.ts` only wires the real ones. Server tests drive it
+through `testing/testServer.ts` (`createTestServer`, `testClient`, `join`, `login`, `redeem`) and
+`testing/softAuthenticator.ts`, a software passkey (ES256, "none" attestation) the WebAuthn library
+verifies like a real one.
+
+- **Users** (`auth/userRepository.ts`): each user's document in the `users` store; usernames reserved
+  here and passkey counters in `auth_state` under `hashedKey(prefix, value)` (SHA-256, so dots and
+  tokens never become keys). `applyUpdate` runs `checkUserDocUpdate` under the user's lock; username
+  reservations take a second, shared lock (always after the user's). When the account's new username
+  is taken here, the signed change is kept, the old reservation stays, and the server records a
+  `SyncFailure` on the user (`SERVER_ORIGIN`). `reservedUsername` is the name this server answers to.
+- **Joining** (`routes/auth.ts`): `POST /auth/register/options` (user document with a username and
+  `link_server` for this `PUBLIC_URL`, plus a PKCE challenge) → `/register/verify` (the authenticator
+  response; returns the verified `passkey`) → `/register/complete` (the update in which the device
+  signed `add_passkey` for exactly that passkey; returns `{ code, user_doc }`). The server never signs
+  account changes. An existing user must be logged in to add a passkey.
+- **Logging in:** `POST /auth/login/options` (optional `username`; an unknown one gets the same answer
+  as none) → `/auth/login/verify` (assertion + PKCE challenge) → `{ code }`. The passkey must still be
+  in the signed account, so removing it there revokes it here; the counter is kept per server.
+- **Tokens** (`routes/oauth.ts`): `POST /oauth/token` with `authorization_code` (+ `code_verifier`,
+  S256 only) or `refresh_token` (body or cookie). `delivery: "cookie"` (the web app) sets only cookies;
+  `"body"` (default) returns `access_token`/`refresh_token`. Codes are single-use for 60 s
+  (`AuthorizationCodes`); refresh tokens are opaque, stored as hashes, and replaced on every use under
+  a per-token lock (`RefreshTokens`). `POST /oauth/logout` revokes and clears.
+  `GET /.well-known/oauth-authorization-server` describes it (no redirect `authorization_endpoint`:
+  the passkey endpoints issue the code).
+- **Cookies** (`auth/cookies.ts`): the ~4.6 KB access token is split across `chefe_at.0`, `chefe_at.1`
+  (3800 characters each); the refresh token is `chefe_rt` with `Path=/oauth`. All are `HttpOnly`,
+  `Secure` (browsers accept it from http://localhost) and `SameSite=COOKIE_SAME_SITE`.
+- **`createAuthenticate(options, required)`** (`middleware/requireUser.ts`): reads `Authorization:
+Bearer` or the cookies, checks the token against the server's clock, and stores the user for
+  `authOf(req)` / `optionalAuthOf(req)`. A cookie-authenticated change (not GET/HEAD/OPTIONS) must carry
+  an `Origin` in `CORS_ORIGINS`, else 403 (CSRF). CORS now allows credentials and `Authorization`.
+- **`/users`** (authenticated): `GET /users/me` and `POST /users/sync` (`{ update? }` → the server's
+  whole copy; 400 with the reason when `checkUserDocUpdate` refuses).
+- Challenges, pending joins and codes live in memory (`EphemeralStore`), so a login must finish on the
+  instance that started it.
+- Settings: `REFRESH_TOKEN_TTL_DAYS` (30), `WEBAUTHN_RP_ID` (the web app's domain), `WEBAUTHN_RP_NAME`,
+  `OAUTH_CLIENT_ID` (`chefe-web`), `COOKIE_SAME_SITE` (`lax`; `none` across sites). Ceremonies must come
+  from one of `CORS_ORIGINS`.
 
 - **Tokens** (`auth/jwt.ts`): JWS compact JWTs signed with **ML-DSA-65** (`alg: "ML-DSA-65"`,
   `@noble/post-quantum`). `issueAccessToken(ring, { issuer, user_id, ttl_seconds })` and
