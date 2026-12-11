@@ -174,7 +174,7 @@ which is PQC-signed.
 
 ## Pull requests
 
-Status: 1–3 are done.
+Status: 1–4 (the server side) are done.
 
 1. **Shared account model** — ids, `UserAccount`, the signed account log and its replay, the user
    document and its update check, device keys, short password hashing, book roles. This document.

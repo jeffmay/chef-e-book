@@ -1,0 +1,244 @@
+import {
+  AccessRequestId,
+  checkBookUpdate,
+  randomId,
+  roleCanManage,
+  writeBookAccessMirror,
+  type AccessRequest,
+  type BookAccess,
+  type BookRole,
+  type ServerUrl,
+  type UserId,
+} from "@recipe-book/shared";
+import * as Y from "yjs";
+import { KeyedMutex } from "../auth/keyedMutex.ts";
+import type { DocumentStore } from "../storage/types.ts";
+import type { BookAccessRepository } from "./bookAccessRepository.ts";
+
+export type BookResult<T> = ({ ok: true } & T) | { ok: false; status: number; reason: string };
+
+function refuse(status: number, reason: string): { ok: false; status: number; reason: string } {
+  return { ok: false, status, reason };
+}
+
+function ownerCount(access: BookAccess): number {
+  return Object.values(access.members).filter((m) => m.role === "owner").length;
+}
+
+/**
+ * Books and who may use them on this server. Every sync of a book and every change to its access
+ * list runs under that book's lock, and every change to the list is mirrored into the book document
+ * (under this server's URL) so members see it on their next sync.
+ */
+export class BookService {
+  private readonly books: DocumentStore;
+  private readonly access: BookAccessRepository;
+  private readonly server: ServerUrl;
+  private readonly now: () => number;
+  private readonly locks = new KeyedMutex();
+
+  constructor(
+    books: DocumentStore,
+    access: BookAccessRepository,
+    server: ServerUrl,
+    now: () => number = Date.now,
+  ) {
+    this.books = books;
+    this.access = access;
+    this.server = server;
+    this.now = now;
+  }
+
+  accessOf(bookId: string): Promise<BookAccess | undefined> {
+    return this.access.get(bookId);
+  }
+
+  booksOf(userId: UserId): Promise<{ book_id: string; role: BookRole }[]> {
+    return this.access.booksOf(userId);
+  }
+
+  async loadState(bookId: string): Promise<Uint8Array | null> {
+    return this.books.load(bookId);
+  }
+
+  /**
+   * Syncs a book for a user. The first user to sync a book to this server becomes its owner here
+   * (that includes a book stored before access lists existed). After that only members may sync:
+   * a viewer's update that would change anything is refused, as is any update to the mirrored
+   * access lists. Returns the server's whole copy and the user's role.
+   */
+  async sync(
+    bookId: string,
+    userId: UserId,
+    update: Uint8Array | undefined,
+  ): Promise<BookResult<{ state: Uint8Array; role: BookRole }>> {
+    return this.locks.run(bookId, async () => {
+      let access = await this.access.get(bookId);
+      if (access === undefined) {
+        const now = this.now();
+        access = {
+          members: { [userId]: { role: "owner", added_at: now } },
+          requests: {},
+          updated_at: now,
+        };
+        await this.access.save(bookId, access, undefined);
+      }
+      const role = access.members[userId]?.role;
+      if (role === undefined) {
+        return refuse(403, "You have no role on this book here. Ask an owner for one.");
+      }
+
+      const state = await this.books.load(bookId);
+      let changed = state === null;
+      const doc = new Y.Doc();
+      if (state !== null) Y.applyUpdate(doc, state);
+      if (update !== undefined) {
+        const check = checkBookUpdate(state, update, role);
+        if (!check.ok) return refuse(check.status, check.reason);
+        Y.applyUpdate(doc, update);
+        changed ||= check.changed;
+      }
+      changed = writeBookAccessMirror(doc, this.server, access) || changed;
+      const next = Y.encodeStateAsUpdate(doc);
+      if (changed) await this.books.save(bookId, next);
+      return { ok: true, state: next, role };
+    });
+  }
+
+  /**
+   * Changes a book's access list under its lock. `change` returns the new list or a refusal; the
+   * new list is saved and mirrored into the book.
+   */
+  private async change<T>(
+    bookId: string,
+    change: (access: BookAccess) => BookResult<{ access: BookAccess; value: T }>,
+  ): Promise<BookResult<{ value: T }>> {
+    return this.locks.run(bookId, async () => {
+      const previous = await this.access.get(bookId);
+      if (previous === undefined) return refuse(404, "This book is not on this server.");
+      const result = change(structuredClone(previous));
+      if (!result.ok) return result;
+      const access = { ...result.access, updated_at: this.now() };
+      await this.access.save(bookId, access, previous);
+      const state = await this.books.load(bookId);
+      const doc = new Y.Doc();
+      if (state !== null) Y.applyUpdate(doc, state);
+      if (writeBookAccessMirror(doc, this.server, access)) {
+        await this.books.save(bookId, Y.encodeStateAsUpdate(doc));
+      }
+      return { ok: true, value: result.value };
+    });
+  }
+
+  /**
+   * Asks for a role on a book. A second request from the same user replaces their first. A member
+   * may ask for a different role (an editor asking to own the book).
+   */
+  requestAccess(
+    bookId: string,
+    userId: UserId,
+    userName: string,
+    role: BookRole,
+  ): Promise<BookResult<{ value: AccessRequest }>> {
+    return this.change(bookId, (access) => {
+      if (access.members[userId]?.role === role) {
+        return refuse(409, `You are already a${role === "owner" ? "n" : ""} ${role} of this book.`);
+      }
+      for (const [id, request] of Object.entries(access.requests)) {
+        if (request.user_id === userId) delete access.requests[id];
+      }
+      const request: AccessRequest = {
+        id: randomId(AccessRequestId),
+        user_id: userId,
+        user_name: userName,
+        role,
+        requested_at: this.now(),
+      };
+      access.requests[request.id] = request;
+      return { ok: true, access, value: request };
+    });
+  }
+
+  /** An owner approves a request (optionally with another role): the member is added, the request removed. */
+  approve(
+    bookId: string,
+    ownerId: UserId,
+    requestId: string,
+    role: BookRole | undefined,
+  ): Promise<BookResult<{ value: { user_id: UserId; role: BookRole } }>> {
+    return this.change(bookId, (access) => {
+      if (!this.isOwner(access, ownerId)) return refuse(403, "Only an owner can approve requests.");
+      const request = access.requests[requestId];
+      if (request === undefined) return refuse(404, "That request is gone.");
+      const granted = role ?? request.role;
+      const existing = access.members[request.user_id];
+      if (existing?.role === "owner" && granted !== "owner" && ownerCount(access) === 1) {
+        return refuse(409, "A book needs at least one owner.");
+      }
+      access.members[request.user_id] = { role: granted, added_at: this.now(), added_by: ownerId };
+      delete access.requests[requestId];
+      return { ok: true, access, value: { user_id: request.user_id, role: granted } };
+    });
+  }
+
+  /** An owner declines a request, or the requester withdraws it. */
+  decline(
+    bookId: string,
+    actorId: UserId,
+    requestId: string,
+  ): Promise<BookResult<{ value: null }>> {
+    return this.change(bookId, (access) => {
+      const request = access.requests[requestId];
+      if (request === undefined) return refuse(404, "That request is gone.");
+      if (request.user_id !== actorId && !this.isOwner(access, actorId)) {
+        return refuse(403, "Only an owner or the requester can remove a request.");
+      }
+      delete access.requests[requestId];
+      return { ok: true, access, value: null };
+    });
+  }
+
+  /** An owner changes a member's role. The last owner cannot be demoted. */
+  setRole(
+    bookId: string,
+    ownerId: UserId,
+    memberId: UserId,
+    role: BookRole,
+  ): Promise<BookResult<{ value: null }>> {
+    return this.change(bookId, (access) => {
+      if (!this.isOwner(access, ownerId)) return refuse(403, "Only an owner can change roles.");
+      const member = access.members[memberId];
+      if (member === undefined) return refuse(404, "That user is not a member of this book.");
+      if (member.role === "owner" && role !== "owner" && ownerCount(access) === 1) {
+        return refuse(409, "A book needs at least one owner.");
+      }
+      access.members[memberId] = { ...member, role };
+      return { ok: true, access, value: null };
+    });
+  }
+
+  /** An owner removes a member, or a member leaves. The last owner cannot be removed. */
+  removeMember(
+    bookId: string,
+    actorId: UserId,
+    memberId: UserId,
+  ): Promise<BookResult<{ value: null }>> {
+    return this.change(bookId, (access) => {
+      if (actorId !== memberId && !this.isOwner(access, actorId)) {
+        return refuse(403, "Only an owner can remove another member.");
+      }
+      const member = access.members[memberId];
+      if (member === undefined) return refuse(404, "That user is not a member of this book.");
+      if (member.role === "owner" && ownerCount(access) === 1) {
+        return refuse(409, "A book needs at least one owner.");
+      }
+      delete access.members[memberId];
+      return { ok: true, access, value: null };
+    });
+  }
+
+  private isOwner(access: BookAccess, userId: UserId): boolean {
+    const role = access.members[userId]?.role;
+    return role !== undefined && roleCanManage(role);
+  }
+}
