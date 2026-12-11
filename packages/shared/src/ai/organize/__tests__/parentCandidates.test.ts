@@ -29,6 +29,10 @@ describe("parentCandidates", () => {
     expect(names("Red Onion", "White Onions", "Onion Powder")).toEqual(["White Onions"]);
   });
 
+  it("reads past punctuation", () => {
+    expect(names("Fresh Parsley, for garnish", "Parsley")).toEqual(["Parsley"]);
+  });
+
   it("leaves out the target itself, its other spellings, and kinds of it", () => {
     expect(names("Cheese", "Cheese", "cheeses", "Cheddar Cheese", "Cream Cheese")).toEqual([]);
   });

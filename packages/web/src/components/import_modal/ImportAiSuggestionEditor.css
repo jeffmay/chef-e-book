@@ -1,0 +1,62 @@
+.import-ai-suggestion-editor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+  border: var(--border-width) dashed var(--color-border);
+  padding: var(--spacing-xs);
+}
+
+.import-ai-suggestion-editor-fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-xs);
+}
+
+/* Takes what is left of the line, and a line of its own when that is too little. */
+.import-ai-suggestion-editor-target {
+  flex: 1 1 12em;
+  min-width: 0;
+}
+
+.import-ai-suggestion-editor-shared {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+}
+
+/* react-select's parts. Its menu is portalled to the body, so it must sit above the dialog. */
+.import-ai-suggestion-editor__menu-portal {
+  z-index: 1001 !important;
+}
+
+.import-ai-suggestion-editor__control {
+  border-color: var(--color-fg) !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+
+.import-ai-suggestion-editor__menu {
+  border: var(--border-width) solid var(--color-fg) !important;
+  border-radius: 0 !important;
+  background: var(--color-bg) !important;
+}
+
+.import-ai-suggestion-editor__option {
+  color: var(--color-fg) !important;
+}
+
+.import-ai-suggestion-editor__option--is-focused {
+  background: #ebebeb !important;
+}
+
+.import-ai-suggestion-editor__option--is-selected {
+  background: var(--color-fg) !important;
+  color: var(--color-bg) !important;
+}
+
+.import-ai-suggestion-editor__single-value,
+.import-ai-suggestion-editor__input-container,
+.import-ai-suggestion-editor__indicator > svg {
+  color: var(--color-fg) !important;
+}

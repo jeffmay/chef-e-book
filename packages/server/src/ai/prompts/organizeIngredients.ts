@@ -19,7 +19,7 @@ const OrganizeModelOutput = Companion(
   type({
     answers: type({
       item: "number.integer",
-      decision: "'keep' | 'existing' | 'new_parent'",
+      decision: "'keep' | 'same' | 'existing' | 'new_parent'",
       "candidate?": "number.integer",
       "parent_name?": "string",
       "siblings?": "number.integer[]",
@@ -31,6 +31,7 @@ type OrganizeModelOutput = typeof OrganizeModelOutput.type.infer;
 const SYSTEM = `You organize a cook's ingredient list into a hierarchy where each parent is a broader kind of its child, such as Cheddar Cheese under Cheese.
 
 For each numbered item, choose one decision:
+- "same": one of its candidates is the very same ingredient, and the item only adds how to prepare or serve it. Set "candidate" to its number.
 - "existing": one of its candidates is a broader kind of the item. Set "candidate" to its number.
 - "new_parent": the item and one or more candidates are kinds of the same thing that is not listed. Set "parent_name" to that thing and "siblings" to the candidates' numbers.
 - "keep": neither. Choose this when unsure.
@@ -38,6 +39,8 @@ For each numbered item, choose one decision:
 A parent is a kind of food, never an ingredient the item is made from: Tomato is not the parent of Tomato Sauce.
 
 Examples:
+Item "Chopped Fresh Parsley for sprinkling on top", candidates 1 "Chopped Fresh Parsley" -> {"decision":"same","candidate":1}
+Item "Mature Cheddar Cheese", candidates 1 "Cheese" -> {"decision":"existing","candidate":1}
 Item "Shredded Cheddar Cheese", candidates 1 "Cheddar Cheese", 2 "Cheese" -> {"decision":"existing","candidate":1}
 Item "Red Onion", candidates 1 "Green Onion", 2 "White Onion" -> {"decision":"new_parent","parent_name":"Onion","siblings":[1,2]}
 Item "Peanut Butter", candidates 1 "Butter" -> {"decision":"keep"}
@@ -51,7 +54,7 @@ function describe(item: OrganizeItem, index: number): string {
 
 /**
  * The model's answers as suggestions, keeping only those about things it was actually offered, and
- * only an existing parent whose name is broader than the item's.
+ * only a parent or a merge target whose name is made of words in the item's.
  */
 function toSuggestions(
   items: readonly OrganizeItem[],
@@ -64,12 +67,15 @@ function toSuggestions(
     if (item === undefined || answered.has(item.id)) continue;
     answered.add(item.id);
     const candidateId = (n: number) => item.candidates[n - 1]?.id;
-    if (answer.decision === "existing") {
-      const parent =
+    if (answer.decision === "existing" || answer.decision === "same") {
+      const target =
         answer.candidate === undefined ? undefined : item.candidates[answer.candidate - 1];
-      if (parent !== undefined && isBroaderName(parent.name, item.name)) {
-        suggestions.push({ item_id: item.id, decision: "existing", parent_id: parent.id });
-      }
+      if (target === undefined || !isBroaderName(target.name, item.name)) continue;
+      suggestions.push(
+        answer.decision === "same"
+          ? { item_id: item.id, decision: "merge", target_id: target.id }
+          : { item_id: item.id, decision: "existing", parent_id: target.id },
+      );
     } else if (answer.decision === "new_parent") {
       const name = answer.parent_name?.trim() ?? "";
       const siblings = (answer.siblings ?? []).flatMap((n) => candidateId(n) ?? []);

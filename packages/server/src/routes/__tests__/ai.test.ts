@@ -53,6 +53,29 @@ describe("GET /ai/status", () => {
 });
 
 describe("POST /ai/organize-ingredients", () => {
+  it("suggests a merge for a candidate that is the same ingredient", async () => {
+    const { runner } = fakeRunner(() => ({
+      answers: [
+        { item: 1, decision: "same", candidate: 1 },
+        // Not made of the item's words, so not the same thing
+        { item: 2, decision: "same", candidate: 1 },
+      ],
+    }));
+
+    const response = await request(createTestApp(runner))
+      .post("/ai/organize-ingredients")
+      .send({
+        items: [
+          item("a", "Parsley sprigs for the top", ["p", "Parsley"]),
+          item("b", "Brown Sugar", ["w", "White Sugar"]),
+        ],
+      });
+
+    expect(response.body.suggestions).toEqual([
+      { item_id: "a", decision: "merge", target_id: "p" },
+    ]);
+  });
+
   const items = [
     item("a", "Cheddar Cheese", ["c", "Cheese"]),
     item("b", "Red Onion", ["g", "Green Onion"]),

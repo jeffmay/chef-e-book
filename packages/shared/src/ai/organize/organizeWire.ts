@@ -46,7 +46,17 @@ const NewParent = type({
   sibling_ids: "string[]",
 });
 
-export const ParentSuggestion = Companion("ParentSuggestion", ExistingParent.or(NewParent));
+/** The ingredient is the same thing as another, with only preparation or serving words added. */
+const Merge = type({
+  item_id: "string",
+  decision: "'merge'",
+  target_id: "string",
+});
+
+export const ParentSuggestion = Companion(
+  "ParentSuggestion",
+  ExistingParent.or(NewParent).or(Merge),
+);
 export type ParentSuggestion = typeof ParentSuggestion.type.infer;
 
 /** Only the changes worth making: an ingredient best left alone has no suggestion. */
