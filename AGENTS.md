@@ -422,6 +422,39 @@ Book-wide settings stored in the `"book_settings"` Yjs map (`packages/shared/src
 
 - `seconds_per_ingredient?`: number — book-level default per-ingredient prep time; falls back to the `VITE_DEFAULT_SECONDS_PER_INGREDIENT` build variable (parsed in `packages/web/src/config.ts`, default 120s). Resolved by the `useBookSettings` hook.
 
+### Users and Accounts (`packages/shared/src/account/`)
+
+Users, servers and book roles are planned and tracked in `docs/auth-plan.md` (a stack of PRs; the
+shared model is in place, the server and web parts follow). In short:
+
+- **The account is derived, never stored.** A user document (`Y.Doc`) holds `account_log`, a
+  `Y.Array` of `SignedAccountEntry` (`{ entry_id, payload, signature }`), and `sync_failures`, a
+  `Y.Map` of `SyncFailure` by `failure_id`. `replayAccountLog(userId, entries)` (or
+  `readUserAccount(doc, userId)`) turns the log into a `UserAccount` (`id`, `name`, `devices`,
+  `known_device_ids`, `short_password_hash?`, `username?`, `servers`, `passkeys`, timestamps).
+- **Every change is signed by a device.** Each device holds a 32-byte seed (never synced) from which
+  an ML-DSA-87 key pair is derived (`crypto/deviceKeys.ts`); its public key is in the log.
+  `signAccountEntry` signs the JSON payload in the FIPS 204 context `chefe-account-entry-v1`, and
+  `entry_id` is base64url SHA-256 of the payload. The first entry must be a `create_user` signed by
+  the device it adds; every later entry must be signed by a device active at that point. A failing
+  entry is rejected and skipped, never fatal; a repeated one is skipped; the last device cannot be
+  removed. Changes: `create_user`, `rename_user`, `add_device`, `remove_device`,
+  `set_short_password`, `set_username`, `link_server`, `unlink_server`, `add_passkey`,
+  `remove_passkey`.
+- **`checkUserDocUpdate(state, update, userId)`** decides whether an incoming update may be applied
+  (servers on every client update, clients on every server reply). It refuses an update that adds a
+  root, removes or invalidates an entry, adds an entry that does not verify, leaves no account, or
+  stores a malformed failure.
+- **Short password** (`crypto/shortPassword.ts`): argon2id PHC string (`m=19456,t=2,p=1`) via
+  `@noble/hashes`, 4–64 characters, NFKC-normalized. It unlocks a user on a device, never a server.
+- **Ids and names** (`types/account.ts`): `DeviceId` (12), `ServerUrl` (normalized http(s) origin +
+  path), `Username` (3–32 of `a-z 0-9 _ . -`, lowercased), `DeviceKey`, `Passkey`, `SyncFailure`.
+- **Book roles** (`types/bookAccess.ts`): `BookRole` (`owner | editor | viewer`), `BookMember`,
+  `AccessRequest`, `BookAccess` (`members`, `requests`, `updated_at`), `roleCanWrite`,
+  `roleCanManage`. The server's copy is authoritative; any copy in a book document is display-only.
+- Tests build signed users with `testDevice(name, seedByte)` / `testUser(id, name)` /
+  `testUserDoc(user, entries)` from `fixtures/account.ts` (deterministic keys, never for real use).
+
 ### Recipe Folder (formerly RecipeGroup)
 
 Recursive tree structure for organizing recipes. Stored flat in `"recipe_folders"` Yjs map; tree built in-memory via `parent_folder_id` links.

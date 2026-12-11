@@ -13,11 +13,14 @@ import "./FolderDeleteChoices.css";
 
 /** Where the contents of the deleted folders go. */
 export type FolderDestination =
-  { kind: "parent" } | { kind: "root" } | { kind: "folder"; folder_id: RecipeFolderId };
+  | { kind: "parent" }
+  | { kind: "root" }
+  | { kind: "folder"; folder_id: RecipeFolderId };
 
 /** The user's answer to "what happens to what is inside?". */
 export type FolderDeleteChoice =
-  { mode: "move"; destination: FolderDestination } | { mode: "delete" };
+  | { mode: "move"; destination: FolderDestination }
+  | { mode: "delete" };
 
 /** Move what is inside to each deleted folder's own parent. */
 export const DEFAULT_FOLDER_DELETE_CHOICE: FolderDeleteChoice = {
