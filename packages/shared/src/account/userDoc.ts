@@ -83,8 +83,7 @@ export function clearSyncFailure(doc: Y.Doc, failureId: string): void {
 }
 
 export type UserDocUpdateCheck =
-  | { ok: true; account: UserAccount; new_entry_ids: string[] }
-  | { ok: false; reason: string };
+  { ok: true; account: UserAccount; new_entry_ids: string[] } | { ok: false; reason: string };
 
 function entryIds(entries: readonly unknown[]): string[] {
   return entries.flatMap((raw) => {
