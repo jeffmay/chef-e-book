@@ -22,6 +22,9 @@ describe("servingPhraseMerges", () => {
     "Chopped Fresh Parsley, plus more for serving",
     "Chopped Fresh Parsley, divided",
     "Chopped Fresh Parsley to taste",
+    "Chopped Fresh Parsley, optional, to taste",
+    "Chopped Fresh Parsley to garnish with",
+    "Chopped Fresh Parsley (for serving with)",
   ])("merges %s into the same words without the phrase", (name) => {
     expect(targetOf(name, "Parsley", "Chopped Fresh Parsley")).toBe("Chopped Fresh Parsley");
   });

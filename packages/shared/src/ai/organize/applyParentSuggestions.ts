@@ -243,15 +243,20 @@ export function applyParentSuggestions(
 
   const created = new Map<string, Created>();
   for (const { child, action, target } of accepted) {
-    if (target.kind === "existing" || refused.has(child.id) || created.has(target.key)) continue;
+    if (target.kind === "existing" || refused.has(child.id)) continue;
+    // Merged into a name nothing has yet, an ingredient is only renamed: its labels come along
+    const labels = action === "merge" ? [...(sourceOf(child)?.labels ?? [])] : [];
+    const earlier = created.get(target.key);
+    if (earlier !== undefined) {
+      created.set(target.key, { ...earlier, labels: new Set([...earlier.labels, ...labels]) });
+      continue;
+    }
     const amount = amountOf(child);
     if (amount === undefined) continue;
     const id = newId(target.key);
     const above = sharedParents.get(target.key);
     if (above !== undefined && !wouldCreateParentLoop(parentOf, id, above)) parents.set(id, above);
-    // Merged into a name nothing has yet, an ingredient is only renamed: it keeps its labels
-    const labels = action === "merge" ? new Set(sourceOf(child)?.labels) : new Set<never>();
-    created.set(target.key, { id, name: target.name, amount, labels });
+    created.set(target.key, { id, name: target.name, amount, labels: new Set(labels) });
   }
 
   const moved = new Set<string>();
@@ -315,8 +320,8 @@ export function applyParentSuggestions(
     );
   }
 
-  const nameOf = (id: string) =>
-    nodes.get(id)?.name ?? [...created.values()].find((c) => c.id === id)?.name;
+  const createdWith = (id: string) => [...created.values()].find((c) => c.id === id);
+  const nameOf = (id: string) => nodes.get(id)?.name ?? createdWith(id)?.name;
 
   const references = new Map<string, MergedReference>();
   for (const sourceId of merges.keys()) {
@@ -325,7 +330,9 @@ export function applyParentSuggestions(
     const targetName = nameOf(target);
     if (node === undefined || targetName === undefined) continue;
     const targetNode = nodes.get(target);
-    const targetAmount = targetNode === undefined ? undefined : amountOf(targetNode);
+    // A new ingredient took its default from one of those merged into it, which others may not share
+    const targetAmount =
+      targetNode === undefined ? createdWith(target)?.amount : amountOf(targetNode);
     const amount = amountOf(node);
     const note = mergeNote(node.name, targetName);
     const reference: MergedReference = {

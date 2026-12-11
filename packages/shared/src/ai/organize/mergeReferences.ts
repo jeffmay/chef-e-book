@@ -20,6 +20,7 @@ const wordKey = (word: string) => ingredientNameKey(word.replace(/[^\p{L}\p{M}\p
 
 /**
  * The words of `sourceName` that `targetName` does not say, as they were written ("for garnish").
+ * Words are matched one for one: said twice in the source and once in the target, one is kept.
  * The whole name when they share none, and `undefined` when nothing is left over.
  */
 export function mergeNote(sourceName: string, targetName: string): string | undefined {

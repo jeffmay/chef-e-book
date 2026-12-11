@@ -12,8 +12,11 @@ const SERVING_PHRASES = [
   "divided",
 ];
 
+// "to garnish with" says no more than "to garnish", but "to serve with rice" names something else
+const DANGLING_WITH = "(?: with(?=\\s*(?:[,;)]|$)))?";
+
 const SERVING = new RegExp(
-  `(?<![\\p{L}\\p{N}])(?:${SERVING_PHRASES.join("|")})(?![\\p{L}\\p{N}])`,
+  `(?<![\\p{L}\\p{N}])(?:${SERVING_PHRASES.join("|")})${DANGLING_WITH}(?![\\p{L}\\p{N}])`,
   "giu",
 );
 
