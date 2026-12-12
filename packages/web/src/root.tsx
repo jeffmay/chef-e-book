@@ -18,7 +18,13 @@ import { BookUndoContext } from "./contexts/undoContext.ts";
 import { useBookUndoManager } from "./hooks/useBookUndoManager.ts";
 import { NavMenu } from "./components/NavMenu.tsx";
 import { SelectBookPage } from "./pages/SelectBookPage.tsx";
-import { setBookName, type RecipeBookId } from "@recipe-book/shared";
+import { SelectUserPage } from "./pages/SelectUserPage.tsx";
+import { UserMenu } from "./components/UserMenu.tsx";
+import { UserContext, useCurrentUser, type UserContextValue } from "./contexts/userContext.ts";
+import { useDeviceUsers, type DeviceUsersStore } from "./hooks/useDeviceUsers.ts";
+import { useUserAccount } from "./hooks/useUserAccount.ts";
+import type { UserRegistryEntry } from "./storage/userRegistry.ts";
+import { setBookName, type RecipeBookId, type UserAccount } from "@recipe-book/shared";
 
 export type RootContext = ReadonlyDeep<{
   bookId: RecipeBookId;
@@ -79,7 +85,8 @@ function AuthenticatedShell({
   useSyncBookName(bookDoc, book, onBookNameChange);
   // One history for the whole book; it lives here so it survives page navigation.
   const bookUndo = useBookUndoManager(bookDoc.doc);
-  // const navigate = useNavigate();
+  const navigate = useNavigate();
+  const { user, switchUser } = useCurrentUser();
 
   // Renaming writes the book's own document, which keeps the book's id; the registry's cached name
   // follows through `useSyncBookName`.
@@ -113,8 +120,11 @@ function AuthenticatedShell({
               >
                 {bookUndo.canUndo ? "↩ Undo" : "✕ Undo"}
               </button>
-              {/* TODO: Add this back once we have user authentication */}
-              {/* <UserMenu userName={unknown} onProfile={() => navigate("/profile")} /> */}
+              <UserMenu
+                userName={user.name}
+                onProfile={() => void navigate("/profile")}
+                onSwitchUser={switchUser}
+              />
             </div>
           </header>
           <Outlet context={outletContext} />
@@ -124,9 +134,103 @@ function AuthenticatedShell({
   );
 }
 
+/**
+ * Who is using the device comes first: until someone has chosen (or added) a user, the user picker
+ * shows. Books are shared by everyone on the device, so the book flow below is the same for all.
+ */
 export default function Root() {
+  const deviceUsers = useDeviceUsers();
+  const { activeUser, users, unlockUser, createUser } = deviceUsers;
+
+  if (activeUser === null) {
+    return (
+      <SelectUserPage
+        users={users}
+        onUnlock={(id, password, signal) => unlockUser(id, password, signal)}
+        onCreate={async ({ name, shortPassword }, signal) => {
+          await createUser({
+            name,
+            ...(shortPassword !== undefined && { shortPassword }),
+            passwordOptions: { signal },
+          });
+        }}
+      />
+    );
+  }
+  return <UserSession key={activeUser.id} user={activeUser} deviceUsers={deviceUsers} />;
+}
+
+type UserSessionProps = ReadonlyDeep<{
+  user: UserRegistryEntry;
+  deviceUsers: DeviceUsersStore;
+}>;
+
+/** One user's session on the device: their account, and the books. */
+function UserSession({ user, deviceUsers }: UserSessionProps) {
+  const { signOut, updateUserCache } = deviceUsers;
+  const userId = user.id;
+  const onAccountChange = useCallback(
+    (account: UserAccount) =>
+      updateUserCache(userId, {
+        name: account.name,
+        has_short_password: account.short_password_hash !== undefined,
+      }),
+    [updateUserCache, userId],
+  );
+  const userAccount = useUserAccount(user, onAccountChange);
   const { books, activeBook, createBook, openBook, closeBook, renameBook, deleteBook } =
     useBookRegistry();
+  const navigate = useNavigate();
+
+  // The next user starts at the book picker, not inside the book this one had open.
+  const switchUser = useCallback(() => {
+    closeBook();
+    signOut();
+    void navigate("/");
+  }, [closeBook, signOut, navigate]);
+  const userContext = useMemo(
+    (): UserContextValue => ({ ...userAccount, user: { ...user }, switchUser }),
+    [userAccount, user, switchUser],
+  );
+
+  return (
+    <UserContext.Provider value={userContext}>
+      <BookFlow
+        user={user}
+        switchUser={switchUser}
+        books={books}
+        activeBook={activeBook}
+        createBook={createBook}
+        openBook={openBook}
+        closeBook={closeBook}
+        renameBook={renameBook}
+        deleteBook={deleteBook}
+      />
+    </UserContext.Provider>
+  );
+}
+
+type BookFlowProps = ReadonlyDeep<{
+  user: UserRegistryEntry;
+  switchUser: () => void;
+}> &
+  Pick<
+    ReturnType<typeof useBookRegistry>,
+    "books" | "activeBook" | "createBook" | "openBook" | "closeBook" | "renameBook" | "deleteBook"
+  >;
+
+/** The book picker, or the open book. */
+function BookFlow({
+  user,
+  switchUser,
+  books,
+  activeBook,
+  createBook,
+  openBook,
+  closeBook,
+  renameBook,
+  deleteBook,
+}: BookFlowProps) {
   const navigate = useNavigate();
   const [deleteError, setDeleteError] = useState<string | null>(null);
   // The open book's database is held open by this tab, so its data cannot be deleted until the
@@ -173,6 +277,7 @@ export default function Root() {
           renameBook(id, name);
         }}
         onDelete={deleteBook}
+        user={{ name: user.name, onSwitch: switchUser }}
       />
     );
   }

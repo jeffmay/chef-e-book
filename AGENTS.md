@@ -119,7 +119,7 @@ recipe-book/
 │   │       └── kitchenware.csv      # Static asset: default kitchenware (served by Vite)
 │   │   └── src/
 │   │       ├── entry.client.tsx  # Client bootstrap (HydratedRouter)
-│   │       ├── root.tsx          # Root layout (HTML shell) + auth gate + nav shell
+│   │       ├── root.tsx          # Root layout (HTML shell) + user gate + nav shell
 │   │       ├── routes.ts         # Route definitions (React Router Framework mode)
 │   │       └── routes/           # Route components
 │   │           ├── index.tsx                              # / → redirect to /dashboard
@@ -131,7 +131,7 @@ recipe-book/
 │   │           ├── recipes.$recipe_id.v.$version_id.tsx   # /recipes/:recipe_id/v/:version_id
 │   │           ├── sessions.$session_id.tsx               # /sessions/:session_id
 │           ├── settings.tsx                           # /settings (book settings)
-│   │           └── profile.tsx                            # /profile
+│   │           └── profile.tsx                            # /profile (user name, short password)
 │   └── server/        # Node.js sync server (Yjs document store per user) + Ollama AI endpoints
 ├── AGENTS.md
 └── PROJECT_SUMMARY.md
@@ -244,6 +244,39 @@ Bearer` or the cookies, checks the token against the server's clock, and stores 
   `auth_state` get `./data/<namespace>/` or a `chefe-<namespace>` Netlify store. Every store refuses
   a key outside `[A-Za-z0-9_-]{1,128}` (`assertSafeKey`), so a request can never name a path, and
   `/sync` refuses such a `book_id` with 400.
+
+### Users on This Device (`useDeviceUsers`)
+
+Someone has to be using the device before any book shows: `Root` renders `SelectUserPage` ("Who is
+cooking?") until a user is active, then a `UserSession` (keyed by the user, so switching remounts
+it) with the book flow below. Books are shared by everyone on the device (a device is a trust
+boundary), so the book picker and the open book are the same for every user. No server is involved.
+
+- **The list** is `localStorage` `chefe_users`: `{ users: [{ id, name, device_id,
+has_short_password, created_at, last_used_at }], active_user_id? }` (`storage/userRegistry.ts`,
+  validated per entry like the book list). `name` and `has_short_password` are caches of the
+  account; `useUserAccount` refreshes them whenever the account changes.
+- **The account** is the user's own Yjs document in IndexedDB (`user-<id>`, `storage/userDatabases.ts`),
+  holding the signed account log from `packages/shared/src/account/`. It leads; the list only caches.
+- **Device keys:** every user on a device gets **their own** device id and ML-DSA-87 key, so one user
+  can never sign another's account changes. The 32-byte seed is kept in the `chefe-device-keys`
+  IndexedDB database (`storage/deviceKeyStore.ts`, base64url, one record per user) and never synced.
+  `createDeviceUser` stores the seed before the document and removes it if the document fails.
+  `signUserChanges(doc, userId, changes)` signs with it, refusing when the key is missing or no
+  longer on the account.
+- **Short password** (optional): set when the user is created (typed twice; it cannot be recovered)
+  or on `/profile`. `unlockDeviceUser` checks it against the hash **in the account**, never the
+  cached flag; a stale cache that said "none" is corrected. Changing it needs the current one.
+  Hashing takes seconds on the tablet, so both pages pass an `AbortSignal` and abort on unmount.
+  There is no way to remove a short password yet (the account log has no change for it).
+- `useDeviceUsers()` gives `users`, `activeUser`, `createUser`, `unlockUser` (→ `UnlockResult`:
+  `unlocked | password_required | wrong_password | no_account`), `signOut`, `updateUserCache`.
+  `useCurrentUser()` (`contexts/userContext.ts`) gives the active `user`, their live `account`,
+  `rename`, `setShortPassword` and `switchUser`.
+- **Switching user** (the header's `UserMenu` → "Switch user", or "Switch user" on the book picker)
+  closes the open book and goes to `/`, so the next user starts at the book picker.
+- Tests that render `Root` put an active user in `chefe_users` first; tests that create users use
+  `fake-indexeddb` (`globalThis.indexedDB = new IDBFactory()`) and cheap argon2 `params`.
 
 ### Books on This Device (`useBookRegistry`)
 
@@ -733,7 +766,7 @@ Recursive tree structure for organizing recipes. Stored flat in `"recipe_folders
 - **Interactions:** Optimized for touch / click, but also supports 468px onboard keyboard at the bottom
 - **Hover:** The optional Wacom EMR pen reports hover on the PineNote (as does a mouse), so `:hover` styling and hover-revealed UI (such as the nav menu's book flyout) are fine as an enhancement. Put it behind `@media (hover: hover)` and never make it the only way to reach something — touch and a capacitive stylus have no hover, so provide a tap path or an always-visible fallback
 - **Layout:** Responsive — no horizontal scrolling; maximize horizontal space at all screen sizes
-- **Keyboard clearance:** Every page reserves blank space at the bottom for the on-screen keyboard via `global.css` — the `--keyboard-clearance: 468px` token plus `--spacing-lg`, applied to `.app > main` (all authenticated routes) and `main.select-user-page` (pre-auth book picker)
+- **Keyboard clearance:** Every page reserves blank space at the bottom for the on-screen keyboard via `global.css` — the `--keyboard-clearance: 468px` token plus `--spacing-lg`, applied to `.app > main` (all authenticated routes) and `main.select-user-page` / `main.select-book-page` (the user and book pickers, outside the shell)
 - **Tap targets:** The `--row-action-size: 2rem` token in `global.css` is the square every per-row "✎"/"✕" occupies. It is `rem` rather than `em` on purpose: `rem` tracks the root `clamp(14px, 2vw, 18px)` so the control still scales with the viewport, while staying the same square whatever font size its row uses — which lets a row reserve exactly that much space for the button floating in its corner
 - **Mobile focus-zoom:** A `@media (max-width: 600px)` rule in `global.css` forces every focusable text input/textarea/select to `font-size: 16px !important`, preventing mobile browsers (notably iOS Safari) from auto-zooming on focus (they zoom whenever the focused control is below 16px). Excludes checkboxes/radios. Breakpoint matches `MOBILE_VIEW_MAX_WIDTH` in `useMobileView.ts`.
 - **Styling:** CSS-only (no JS layout), `vw` units for widths (except relative font sizes use `em`)
