@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ServerUrl } from "../../types/account.ts";
+import { UserId } from "../../types/recipeBook.ts";
 import { createUserServerApi, type ServerTransport } from "../serverApi.ts";
 
 const SERVER = ServerUrl.type.assert("https://sync.example.com");
@@ -105,6 +106,21 @@ describe("createUserServerApi", () => {
         delivery: "cookie",
       },
     });
+  });
+
+  it("names the user it acts for on every request, when given one", async () => {
+    const sent: Parameters<ServerTransport>[0][] = [];
+    const api = createUserServerApi({
+      server: SERVER,
+      clientId: "chefe-web",
+      userId: UserId.type.assert("user-ada----"),
+      transport: async (request) => {
+        sent.push(request);
+        return { status: 200, body: ME };
+      },
+    });
+    await api.me();
+    expect(sent[0]?.headers).toEqual({ "X-Chefe-User": "user-ada----" });
   });
 
   it("puts the device id in the path to decline a request", async () => {

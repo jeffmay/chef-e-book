@@ -11,8 +11,20 @@ import { DeviceRequest } from "./deviceRequest.ts";
  * It throws only when the server cannot be reached.
  */
 export type ServerTransport = (
-  request: Readonly<{ method: "GET" | "POST" | "PUT" | "DELETE"; path: string; body?: unknown }>,
+  request: Readonly<{
+    method: "GET" | "POST" | "PUT" | "DELETE";
+    path: string;
+    body?: unknown;
+    headers?: Readonly<Record<string, string>>;
+  }>,
 ) => Promise<{ status: number; body: unknown }>;
+
+/**
+ * The user a request is made for. Everyone using a browser shares its cookies, so a session cookie
+ * may belong to another user of the device; the server answers 401 when it does, rather than act
+ * as that user.
+ */
+export const SESSION_USER_HEADER = "X-Chefe-User";
 
 /** A server's answer: the checked value, or the status and the server's reason (status 0: unreachable). */
 export type ApiResult<T> = { ok: true; value: T } | { ok: false; status: number; error: string };
@@ -90,8 +102,11 @@ export function createUserServerApi(options: {
   server: ServerUrl;
   clientId: string;
   transport: ServerTransport;
+  /** The user this device is acting for; sent with every request (see `SESSION_USER_HEADER`). */
+  userId?: UserId;
 }): UserServerApi {
-  const { server, clientId, transport } = options;
+  const { server, clientId, transport, userId } = options;
+  const headers = userId === undefined ? undefined : { [SESSION_USER_HEADER]: userId };
 
   async function send<C extends AnyCompanion>(
     response: C,
@@ -101,7 +116,12 @@ export function createUserServerApi(options: {
   ): Promise<ApiResult<C["type"]["infer"]>> {
     let reply: { status: number; body: unknown };
     try {
-      reply = await transport({ method, path, ...(body !== undefined && { body }) });
+      reply = await transport({
+        method,
+        path,
+        ...(body !== undefined && { body }),
+        ...(headers !== undefined && { headers }),
+      });
     } catch (e) {
       return {
         ok: false,

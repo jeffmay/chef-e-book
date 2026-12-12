@@ -299,6 +299,11 @@ a `PasskeyAuthenticator` and an `AccountSigner`, and return a `FlowResult` namin
   once the server has accepted it, so a taken username or a cancelled passkey leaves the account
   as it was. A server's copy is always checked with `checkUserDocUpdate` before it is applied
   (`applyServerUserDoc`).
+- **One browser, several users.** Everyone using a browser shares its cookies, so a server session
+  may be another device user's. Every request names the user it acts for (`SESSION_USER_HEADER`,
+  `X-Chefe-User`, set by `createUserServerApi({ userId })`); `createAuthenticate` answers 401 when the
+  token is someone else's (or ignores it, on routes where a session is optional), which the client
+  shows as "logged out". Logging in replaces the other user's session on that server.
 - **The web side** (`server/userServerClient.ts`): `fetchTransport` sends `credentials: "include"`,
   so tokens stay in HttpOnly cookies; `browserPasskeys` checks the server's WebAuthn options with
   ArkType (`server/webauthnOptions.ts`) before `@simplewebauthn/browser` uses them;

@@ -10,10 +10,11 @@ export type CookieJar = Map<string, string>;
  * `WEB_ORIGIN`, keeping the cookies the server sets (and dropping the ones it clears).
  */
 export function testTransport(server: TestServer, jar: CookieJar = new Map()): ServerTransport {
-  return async ({ method, path, body }) => {
+  return async ({ method, path, body, headers }) => {
     const verb =
       method === "GET" ? "get" : method === "PUT" ? "put" : method === "DELETE" ? "delete" : "post";
     let req = request(server.app)[verb](path).set("Origin", WEB_ORIGIN);
+    for (const [name, value] of Object.entries(headers ?? {})) req = req.set(name, value);
     if (jar.size > 0) {
       req = req.set("Cookie", [...jar].map(([name, value]) => `${name}=${value}`).join("; "));
     }

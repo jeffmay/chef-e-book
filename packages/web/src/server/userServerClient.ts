@@ -3,6 +3,7 @@ import {
   ServerUrl,
   type PasskeyAuthenticator,
   type ServerTransport,
+  type UserId,
   type UserServerApi,
 } from "@recipe-book/shared";
 import { startAuthentication, startRegistration } from "@simplewebauthn/browser";
@@ -20,14 +21,16 @@ import {
  * cookies travel with every request and page script never sees a token.
  */
 export function fetchTransport(base: string): ServerTransport {
-  return async ({ method, path, body }) => {
+  return async ({ method, path, body, headers }) => {
+    const sent = {
+      ...headers,
+      ...(body !== undefined && { "Content-Type": "application/json" }),
+    };
     const reply = await fetch(`${base}${path}`, {
       method,
       credentials: "include",
-      ...(body !== undefined && {
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      }),
+      ...(Object.keys(sent).length > 0 && { headers: sent }),
+      ...(body !== undefined && { body: JSON.stringify(body) }),
     });
     let json: unknown = null;
     try {
@@ -39,12 +42,13 @@ export function fetchTransport(base: string): ServerTransport {
   };
 }
 
-/** The user endpoints of a linked server, which is reached at its own address. */
-export function userServerApi(server: ServerUrl): UserServerApi {
+/** The user endpoints of a linked server, which is reached at its own address, acting for `userId`. */
+export function userServerApi(server: ServerUrl, userId?: UserId): UserServerApi {
   return createUserServerApi({
     server,
     clientId: OAUTH_CLIENT_ID,
     transport: fetchTransport(server),
+    ...(userId !== undefined && { userId }),
   });
 }
 

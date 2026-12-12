@@ -47,6 +47,22 @@ describe("fetchTransport", () => {
   });
 });
 
+describe("fetchTransport headers", () => {
+  it("names the user it acts for", async () => {
+    fetchStub.mockResolvedValue(json({}));
+    await fetchTransport("https://sync.example.com")({
+      method: "GET",
+      path: "/users/me",
+      headers: { "X-Chefe-User": "ada" },
+    });
+    expect(fetchStub).toHaveBeenCalledWith("https://sync.example.com/users/me", {
+      method: "GET",
+      credentials: "include",
+      headers: { "X-Chefe-User": "ada" },
+    });
+  });
+});
+
 describe("discoverServer", () => {
   it("uses the address the server signs tokens as", async () => {
     fetchStub.mockResolvedValue(json({ issuer: "https://sync.example.com" }));
