@@ -113,6 +113,14 @@ user document) can attempt an offline guess of a short password. It only unlocks
 device that already holds their data_, never a server login (that needs the passkey), so the
 exposure is limited to someone who also has one of the user's devices.
 
+### Users on a device (web)
+
+Each user on a device has their **own** device id and key, so a user who knows the device cannot
+sign another user's account changes. Seeds live in IndexedDB (`chefe-device-keys`), never synced and
+not encrypted (as with books, the device is the trust boundary). The short password is checked
+against the hash in the account, not a cached flag. Removing a short password needs a new account
+change (`clear_short_password`) and is left for later.
+
 ### Book roles (`packages/shared/src/types/bookAccess.ts`)
 
 ```ts
@@ -174,7 +182,7 @@ which is PQC-signed.
 
 ## Pull requests
 
-Status: 1–4 (the server side) are done.
+Status: 1–5 are done (the server side, and users on a device).
 
 1. **Shared account model** — ids, `UserAccount`, the signed account log and its replay, the user
    document and its update check, device keys, short password hashing, book roles. This document.
