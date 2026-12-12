@@ -4,11 +4,13 @@ import {
   isEmptyImportPlan,
   type OrganizeRow,
   type RecipeMatchAction,
+  type SkippedRow,
   type SuggestionEdit,
   summarizeImportPlan,
 } from "@recipe-book/shared";
 import { useState } from "react";
 import { ImportAiSuggestions } from "./ImportAiSuggestions.tsx";
+import { ImportSkippedList } from "./ImportSkippedList.tsx";
 import { ACTION_TEXT, actionText, MATCH_ACTIONS, matchActionOf } from "./importText.ts";
 import type { ReadonlyDeep } from "type-fest";
 import { Modal } from "../modal/Modal.tsx";
@@ -21,6 +23,7 @@ export type ImportPreviewStepProps = ReadonlyDeep<{
   overwriteKitchenware: boolean;
   suggestionRows: OrganizeRow[] | null;
   instructionRows: InstructionChangeRow[];
+  skippedRows: SkippedRow[];
   rejected: Set<string>;
   existingNames: string[];
   hasRecipes: boolean;
@@ -44,6 +47,7 @@ export function ImportPreviewStep({
   overwriteKitchenware,
   suggestionRows,
   instructionRows,
+  skippedRows,
   rejected,
   existingNames,
   hasRecipes,
@@ -113,6 +117,7 @@ export function ImportPreviewStep({
             onEdit={onEditSuggestion}
           />
         )}
+        <ImportSkippedList rows={skippedRows} done={false} />
         {summary !== null && (
           <>
             <p className="import-modal-summary" role="status">

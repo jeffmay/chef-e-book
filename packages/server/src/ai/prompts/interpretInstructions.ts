@@ -6,12 +6,15 @@ import {
   type InterpretInstructionsRequest,
 } from "@recipe-book/shared";
 import { type } from "arktype";
-import { AiRunnerError, type AiRunner } from "../aiRunner.ts";
+import type { AiRunner } from "../aiRunner.ts";
+import { isSkippable } from "../skippable.ts";
 import { mentionsEquipment } from "./mentionsEquipment.ts";
 import { parseDurationSeconds } from "./parseDuration.ts";
 
 /** One block per prompt: given several, small models skip some of them. */
 export const BLOCKS_PER_PROMPT = 1;
+/** The answer repeats the text, plus a little for each step. */
+const maxTokensFor = (text: string) => 400 + text.length;
 
 /** As in the organize prompt: numbers rather than ids, and a flat shape. */
 const InterpretModelOutput = Companion(
@@ -88,9 +91,10 @@ export async function interpretInstructions(
   runner: AiRunner,
   request: InterpretInstructionsRequest,
   signal?: AbortSignal,
-): Promise<InterpretedBlock[]> {
+): Promise<{ blocks: InterpretedBlock[]; skipped: string[] }> {
   const context = `Ingredients: ${numbered(request.ingredients)}\nEquipment: ${numbered(request.equipment)}`;
   const blocks: InterpretedBlock[] = [];
+  const skipped: string[] = [];
   for (let start = 0; start < request.blocks.length; start += BLOCKS_PER_PROMPT) {
     const batch = request.blocks.slice(start, start + BLOCKS_PER_PROMPT);
     const text = batch.map((b, i) => `Block ${i + 1}: ${JSON.stringify(b.text)}`).join("\n");
@@ -99,14 +103,16 @@ export async function interpretInstructions(
         system: SYSTEM,
         prompt: `${context}\n${text}`,
         schema: InterpretModelOutput,
+        maxTokens: maxTokensFor(text),
         ...(signal && { signal }),
       });
       blocks.push(...toBlocks(request, batch, output));
     } catch (error) {
-      // One garbled batch only loses its own blocks; anything else would repeat
-      if (!(error instanceof AiRunnerError) || error.reason !== "invalid_output") throw error;
-      console.warn("Skipped a batch of recipe text:", error.message);
+      // A block the model cannot finish only loses itself; anything else would repeat
+      if (!isSkippable(error)) throw error;
+      console.warn("Skipped a block of recipe text:", error.message);
+      skipped.push(...batch.map((b) => b.id));
     }
   }
-  return blocks;
+  return { blocks, skipped };
 }

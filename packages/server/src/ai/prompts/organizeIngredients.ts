@@ -5,10 +5,13 @@ import {
   type ParentSuggestion,
 } from "@recipe-book/shared";
 import { type } from "arktype";
-import { AiRunnerError, type AiRunner } from "../aiRunner.ts";
+import type { AiRunner } from "../aiRunner.ts";
+import { isSkippable } from "../skippable.ts";
 
 /** How many ingredients go in one prompt; small models lose track of longer lists. */
 export const ITEMS_PER_PROMPT = 10;
+/** An answer is a few dozen tokens, more for a new parent with many siblings. */
+const maxTokensFor = (items: number) => 300 + 150 * items;
 
 /**
  * What the model answers with. It picks by number rather than by id, which small models copy
@@ -92,27 +95,42 @@ function toSuggestions(
   return suggestions;
 }
 
+/**
+ * Asks about a few ingredients at a time. When a prompt times out or comes back unusable, its
+ * ingredients are asked about one by one, so only the one at fault is skipped.
+ */
 export async function organizeIngredients(
   runner: AiRunner,
   items: readonly OrganizeItem[],
   signal?: AbortSignal,
-): Promise<ParentSuggestion[]> {
+): Promise<{ suggestions: ParentSuggestion[]; skipped: string[] }> {
   const suggestions: ParentSuggestion[] = [];
-  for (let start = 0; start < items.length; start += ITEMS_PER_PROMPT) {
-    const batch = items.slice(start, start + ITEMS_PER_PROMPT);
+  const skipped: string[] = [];
+
+  async function ask(batch: readonly OrganizeItem[]): Promise<void> {
     try {
       const output = await runner.generateObject({
         system: SYSTEM,
         prompt: batch.map(describe).join("\n"),
         schema: OrganizeModelOutput,
+        maxTokens: maxTokensFor(batch.length),
         ...(signal && { signal }),
       });
       suggestions.push(...toSuggestions(batch, output));
     } catch (error) {
-      // One garbled batch only loses its own suggestions; anything else would repeat
-      if (!(error instanceof AiRunnerError) || error.reason !== "invalid_output") throw error;
-      console.warn("Skipped a batch of ingredients:", error.message);
+      if (!isSkippable(error)) throw error;
+      const [only] = batch;
+      if (batch.length === 1 && only !== undefined) {
+        console.warn(`Skipped the ingredient "${only.name}":`, error.message);
+        skipped.push(only.id);
+        return;
+      }
+      for (const item of batch) await ask([item]);
     }
   }
-  return suggestions;
+
+  for (let start = 0; start < items.length; start += ITEMS_PER_PROMPT) {
+    await ask(items.slice(start, start + ITEMS_PER_PROMPT));
+  }
+  return { suggestions, skipped };
 }

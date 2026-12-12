@@ -1,6 +1,6 @@
 # Server AI
 
-The sync server can run a small language model through [Ollama](https://ollama.com) so the app can
+The sync server can run a language model through [Ollama](https://ollama.com) so the app can
 tidy up what it imports. The model runs on your own machine; nothing is sent to a hosted service.
 
 ## Set up
@@ -10,7 +10,7 @@ ollama serve
 ```
 
 ```bash
-ollama pull qwen2.5:3b
+ollama pull gemma4
 ```
 
 ```bash
@@ -23,7 +23,7 @@ Check that it is ready:
 curl http://localhost:3001/ai/status
 ```
 
-`{"available":true,"engine":"ollama","model":"qwen2.5:3b"}` means it is. Otherwise `reason` says
+`{"available":true,"engine":"ollama","model":"gemma4"}` means it is. Otherwise `reason` says
 what is missing.
 
 ## Point the web app at the server
@@ -52,7 +52,7 @@ reads:
 | -------------------- | ------------------------ | ---------------------------------------------------- |
 | `AI_ENGINE`          | `ollama`                 | `ollama`, or `none` to turn server AI off            |
 | `OLLAMA_URL`         | `http://localhost:11434` | Where Ollama listens                                 |
-| `OLLAMA_MODEL`       | `qwen2.5:3b`             | Any pulled model that supports structured output     |
+| `OLLAMA_MODEL`       | `gemma4`                 | Any pulled model that supports structured output     |
 | `AI_TIMEOUT_MS`      | `30000`                  | How long one model request may take                  |
 | `AI_MAX_CONCURRENCY` | `1`                      | Requests sent to Ollama at once; the rest wait       |
 | `CORS_ORIGINS`       | `http://localhost:5173`  | Comma-separated web origins that may call the server |
@@ -60,10 +60,42 @@ reads:
 ## How it behaves
 
 - Each request sends a JSON schema as the answer format and checks the answer against it. A
-  malformed answer is asked for once more; other failures are not retried.
-- Requests use `temperature: 0` and a fixed seed. That makes answers repeatable for the same model
+  malformed or cut-off answer is asked for once more, with a little randomness and a repetition
+  penalty; other failures are not retried.
+- Every answer has a length limit (`num_predict`) sized to what was asked. A model stuck repeating
+  itself is then cut off in seconds instead of running until the timeout.
+- Thinking is turned off (`think: false`).
+- The first try uses `temperature: 0` and a fixed seed. That makes answers repeatable for the same model
   build in practice, but it is not guaranteed.
 - A small model gets things wrong. Treat its answers as suggestions for a person to review.
+
+## Skipped items
+
+A request that times out, or answers unusably twice, does not stop the import:
+
+- **Ingredients** go ten to a prompt. When a prompt fails, its ingredients are asked about one by
+  one, and only those that fail again are skipped.
+- **Recipe text** is one block to a prompt, so only that block is skipped.
+
+The response lists their ids in `skipped`. The preview and result show them under "Skipped by AI".
+Skipped ingredients are imported with the label `ai-skipped` (unless the book already has the
+ingredient and it is not being overwritten), and skipped text blocks get a note. Notes are saved but
+no screen shows them yet. A model that cannot be reached at all still stops the run with an error.
+
+## Choosing a model
+
+Measured on 2026-12-11 on an Apple M4 Max with 48 GB of memory, over the 208 blocks of recipe text
+in a 50-recipe sample, before answers had a length limit:
+
+| Model              | Median | 99th percentile | Slowest | Timed out | Text copied wrongly |
+| ------------------ | ------ | --------------- | ------- | --------- | ------------------- |
+| `gemma4`           | 1.6 s  | 4.4 s           | 5.7 s   | 0         | 1                   |
+| `qwen2.5:3b`       | 1.1 s  | 4.6 s           | 90 s    | 1         | 15                  |
+| `qwen2.5-coder:7b` | 1.4 s  | 90 s            | 90 s    | 4         | 14                  |
+
+`gemma4` is the default: it is a little slower at the median but has no long tail. It is a 9.6 GB
+download. On ingredients it suggests about twice as many changes as `qwen2.5:3b`, including more
+vague parents (such as "Powder"), so look over the preview.
 
 ## Organize ingredients
 

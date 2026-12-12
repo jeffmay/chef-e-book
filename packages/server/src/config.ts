@@ -17,7 +17,7 @@ export const ServerConfig = type({
   "NETLIFY_PROJECT_ID?": "string",
   AI_ENGINE: AiEngine.type.default("ollama"),
   OLLAMA_URL: type("string.url").default("http://localhost:11434"),
-  OLLAMA_MODEL: type("string > 0").default("qwen2.5:3b"),
+  OLLAMA_MODEL: type("string > 0").default("gemma4"),
   AI_TIMEOUT_MS: PositiveInteger.default("30000"),
   AI_MAX_CONCURRENCY: PositiveInteger.default("1"),
   /** Comma-separated origins of the web app, allowed to call the server from a browser. */
