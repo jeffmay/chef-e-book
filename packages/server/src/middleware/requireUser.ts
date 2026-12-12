@@ -1,3 +1,4 @@
+import { SESSION_USER_HEADER } from "@recipe-book/shared";
 import type { UserId } from "@recipe-book/shared";
 import type { NextFunction, Request, RequestHandler, Response } from "express";
 import type { ReadonlyDeep } from "type-fest";
@@ -75,6 +76,16 @@ export function createAuthenticate(
     });
     if (!result.ok) {
       res.status(401).json({ error: `Invalid access token: ${result.reason}` });
+      return;
+    }
+    // The browser's cookies are shared by everyone using it: never act for another user.
+    const expected = req.headers[SESSION_USER_HEADER.toLowerCase()];
+    if (typeof expected === "string" && expected !== result.claims.sub) {
+      if (required) {
+        res.status(401).json({ error: "This session is for another user. Log in again." });
+        return;
+      }
+      next();
       return;
     }
     const via = bearer !== undefined ? "bearer" : "cookie";
