@@ -1,11 +1,23 @@
-import { fixedId, readUserAccount, UserId, type ShortPasswordOptions } from "@recipe-book/shared";
+import {
+  fixedId,
+  readUserAccount,
+  ShortPasswordHash,
+  testUser,
+  testUserDoc,
+  UserId,
+  type ShortPasswordOptions,
+} from "@recipe-book/shared";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { beforeEach, describe, expect, it } from "vitest";
+import * as Y from "yjs";
 import { deleteDeviceKey, loadDeviceKey } from "../deviceKeyStore.ts";
 import {
+  adoptDeviceUser,
   createDeviceUser,
   describeThisDevice,
   loadUserDoc,
+  newDeviceKey,
+  signAccountChanges,
   signUserChanges,
   unlockDeviceUser,
 } from "../userDatabases.ts";
@@ -138,5 +150,70 @@ describe("describeThisDevice", () => {
     ["curl/8", "A browser"],
   ])("names %s as %s", (agent, name) => {
     expect(describeThisDevice(agent)).toBe(name);
+  });
+});
+
+describe("adoptDeviceUser", () => {
+  const ADA = testUser("ada", "Ada");
+
+  it("keeps an account from a server with a new key for this device, not yet on the account", async () => {
+    const key = newDeviceKey(9_000);
+    const entry = await adoptDeviceUser({
+      user_id: ADA.user_id,
+      key,
+      doc: testUserDoc(ADA, [
+        ADA.sign({
+          change_type: "set_short_password",
+          short_password_hash: ShortPasswordHash.type.assert(
+            "$argon2id$v=19$m=64,t=1,p=1$AAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAA",
+          ),
+        }),
+      ]),
+      now: 9_000,
+    });
+    expect(entry).toEqual({
+      id: ADA.user_id,
+      name: "Ada",
+      device_id: key.device_id,
+      has_short_password: true,
+      created_at: 9_000,
+      last_used_at: 9_000,
+    });
+    expect((await loadDeviceKey(ADA.user_id))?.device_id).toBe(key.device_id);
+    const user = await loadUserDoc(ADA.user_id);
+    try {
+      expect(readUserAccount(user.doc, ADA.user_id)?.devices.map((d) => d.device_id)).toEqual([
+        ADA.device.key.device_id,
+      ]);
+      // Until another device approves it, this one cannot sign.
+      await expect(
+        signAccountChanges(user.doc, ADA.user_id, [{ change_type: "rename_user", name: "X" }]),
+      ).rejects.toThrow("This device is not on the account yet");
+    } finally {
+      await user.dispose();
+    }
+  });
+
+  it("refuses a document with no account, storing nothing", async () => {
+    await expect(
+      adoptDeviceUser({ user_id: ADA.user_id, key: newDeviceKey(), doc: new Y.Doc() }),
+    ).rejects.toThrow("The server's copy holds no account.");
+    expect(await loadDeviceKey(ADA.user_id)).toBeUndefined();
+  });
+});
+
+describe("signAccountChanges", () => {
+  it("signs without storing", async () => {
+    const entry = await createDeviceUser({ name: "Ada" });
+    const user = await loadUserDoc(entry.id);
+    try {
+      const entries = await signAccountChanges(user.doc, entry.id, [
+        { change_type: "rename_user", name: "Ada L." },
+      ]);
+      expect(entries).toHaveLength(1);
+      expect(readUserAccount(user.doc, entry.id)?.name).toBe("Ada");
+    } finally {
+      await user.dispose();
+    }
   });
 });

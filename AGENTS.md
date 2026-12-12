@@ -207,7 +207,14 @@ Bearer` or the cookies, checks the token against the server's clock, and stores 
   `authOf(req)` / `optionalAuthOf(req)`. A cookie-authenticated change (not GET/HEAD/OPTIONS) must carry
   an `Origin` in `CORS_ORIGINS`, else 403 (CSRF). CORS now allows credentials and `Authorization`.
 - **`/users`** (authenticated): `GET /users/me` and `POST /users/sync` (`{ update? }` → the server's
-  whole copy; 400 with the reason when `checkUserDocUpdate` refuses).
+  whole copy; 400 with the reason when `checkUserDocUpdate` refuses). `/users/device-requests`
+  (`auth/deviceRequests.ts`, `DeviceRequestStore` in `auth_state`): a new device posts a
+  `DeviceRequest` signed by the key it asks to add; the user's devices `GET` the waiting ones (those
+  whose device the account now has are dropped) and `DELETE /:device_id` declines one. At most 10
+  per user, kept a week.
+- **Server flow tests** (`routes/__tests__/serverFlows.test.ts`) run the shared client flows
+  (`linkServer`, `logIn`, `syncUserDoc`, `joinFromNewDevice`, `approveDeviceRequest`) against the
+  real app through `testing/testTransport.ts`, which keeps cookies like a browser.
 - **Books** (`books/`, `routes/sync.ts`, `routes/books.ts`): the authoritative `BookAccess` per book
   lives in the `book_access` store (`BookAccessRepository`: `book-<id>`, plus a per-user index
   `user-<id>` under its own per-user lock, so `GET /books` never scans). `BookService` runs every sync
@@ -274,7 +281,47 @@ has_short_password, created_at, last_used_at }], active_user_id? }` (`storage/us
   `useCurrentUser()` (`contexts/userContext.ts`) gives the active `user`, their live `account`,
   `rename`, `setShortPassword` and `switchUser`.
 - **Switching user** (the header's `UserMenu` → "Switch user", or "Switch user" on the book picker)
-  closes the open book and goes to `/`, so the next user starts at the book picker.
+  closes the open book and goes to `/`, so the next user starts at the book picker. The close is
+  committed with `flushSync` before signing out: signing out unmounts the session, and a state
+  update still queued on an unmounting component is dropped along with the registry write in it.
+
+### Linked Servers (`useLinkedServers`)
+
+The account can live on sync servers too. The protocol is shared (`packages/shared/src/account/`):
+`createUserServerApi({ server, clientId, transport })` (`serverApi.ts`) checks every answer and,
+on a 401, refreshes the session once through the refresh cookie; the flows in `serverFlows.ts`
+(`linkServer`, `logIn`, `syncUserDoc`, `joinFromNewDevice`, `approveDeviceRequest`) take that API,
+a `PasskeyAuthenticator` and an `AccountSigner`, and return a `FlowResult` naming the failed
+`step`.
+
+- **Linking** signs `set_username` and `link_server` into a **copy** of the user document, runs the
+  passkey ceremony, signs `add_passkey`, and applies the server's copy to the real document only
+  once the server has accepted it, so a taken username or a cancelled passkey leaves the account
+  as it was. A server's copy is always checked with `checkUserDocUpdate` before it is applied
+  (`applyServerUserDoc`).
+- **The web side** (`server/userServerClient.ts`): `fetchTransport` sends `credentials: "include"`,
+  so tokens stay in HttpOnly cookies; `browserPasskeys` checks the server's WebAuthn options with
+  ArkType (`server/webauthnOptions.ts`) before `@simplewebauthn/browser` uses them;
+  `discoverServer(address)` reads `/.well-known/oauth-authorization-server` and links its `issuer`.
+  `OAUTH_CLIENT_ID` is in `config.ts`.
+- `useLinkedServers(doc, userId, account, deviceOnAccount, deps?)`, run by `UserSession` and given
+  to pages as `useCurrentUser().servers`, syncs every linked server when the account loads, after
+  every change made on this device, when the page becomes visible, and on `syncNow`; one pass at a
+  time. Each server has a `ServerStatus` (`idle | syncing | synced | logged_out | refused | invalid |
+unavailable`). A refusal is recorded on the account as a `SyncFailure` (written with
+  `SERVER_ORIGIN`, so it does not set off another sync; the other servers are synced once more so
+  every device sees it) and cleared by the next sync that works; `dismissSyncFailure` forgets one.
+  It also links, logs in and out, unlinks (signed, and sent to that server before it stops), and
+  lists, approves and declines device requests (only on a device that is on the account).
+- **A new device** joins from "Log in from a server" on the user picker (`joinFromServer`,
+  `useDeviceUsers().joinUser`): a passkey login, a new key (`newDeviceKey`), the account stored here
+  (`adoptDeviceUser`) and a signed `DeviceRequest`. `useUserAccount().deviceOnAccount` is false until
+  another device approves it; `signAccountChanges` refuses to sign until then, and the profile says
+  so.
+- The profile page's "Servers" section is `LinkedServers` (`components/linked_servers/`).
+- Web tests use `server/__tests__/fakeUserServer.ts`, an in-memory server that checks updates like
+  the real one and skips the WebAuthn cryptography. `e2e/LinkServer.spec.ts` runs two browsers
+  against the real server (Playwright starts it in memory) with Chrome's virtual authenticator.
 - Tests that render `Root` put an active user in `chefe_users` first; tests that create users use
   `fake-indexeddb` (`globalThis.indexedDB = new IDBFactory()`) and cheap argon2 `params`.
 

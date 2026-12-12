@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { createRoutesStub } from "react-router";
@@ -439,8 +439,9 @@ describe("Root — book already stored", () => {
       await userEvent.click(screen.getByRole("button", { name: "Delete book Bob" }));
       await userEvent.click(screen.getByRole("button", { name: "Delete book" }));
 
+      // Deleting removes the book's databases first, so the list changes once that finishes.
+      await waitFor(() => expect(storedRegistry().books).toEqual([]));
       expect(screen.queryByRole("button", { name: "Open book Bob" })).not.toBeInTheDocument();
-      expect(storedRegistry().books).toEqual([]);
     });
   });
 

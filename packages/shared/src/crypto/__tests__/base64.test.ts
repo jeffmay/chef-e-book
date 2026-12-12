@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   Base64Url,
   fromBase64NoPad,
+  toBase64,
   fromBase64Url,
   toBase64NoPad,
   toBase64Url,
@@ -51,5 +52,15 @@ describe("base64 without padding", () => {
 
   it("refuses text that is not base64", () => {
     expect(() => fromBase64NoPad("a_b")).toThrow("Not base64");
+  });
+});
+
+describe("toBase64", () => {
+  it("pads, as JSON APIs expect", () => {
+    expect(toBase64(new Uint8Array([1]))).toBe("AQ==");
+    expect(toBase64(new Uint8Array([1, 2]))).toBe("AQI=");
+    expect(fromBase64NoPad(toBase64(new Uint8Array([250, 251, 252])))).toEqual(
+      new Uint8Array([250, 251, 252]),
+    );
   });
 });

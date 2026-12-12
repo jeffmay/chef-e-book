@@ -1,3 +1,4 @@
+import type { ReadonlyDeep } from "type-fest";
 import * as Y from "yjs";
 import {
   signAccountEntry,
@@ -43,7 +44,11 @@ export type TestUser = {
   /** The `create_user` entry. */
   genesis: SignedAccountEntry;
   /** Signs a change with `device` (the user's first device unless another is given). */
-  sign: (change: AccountChange, device?: TestDevice, signedAt?: number) => SignedAccountEntry;
+  sign: (
+    change: ReadonlyDeep<AccountChange>,
+    device?: TestDevice,
+    signedAt?: number,
+  ) => SignedAccountEntry;
 };
 
 export function testUser(
@@ -53,7 +58,7 @@ export function testUser(
 ): TestUser {
   const userId = fixedId(UserId, id);
   let clock = 2_000;
-  const sign = (change: AccountChange, by: TestDevice = device, signedAt?: number) =>
+  const sign = (change: ReadonlyDeep<AccountChange>, by: TestDevice = device, signedAt?: number) =>
     signAccountEntry({
       user_id: userId,
       device_id: by.key.device_id,

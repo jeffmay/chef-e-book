@@ -165,6 +165,25 @@ The server is an OAuth 2 authorization server for its own users: authorization c
    `/oauth/token` with the PKCE verifier → token cookie.
 3. `/oauth/logout` clears the cookies.
 
+### A new device (`packages/shared/src/account/deviceRequest.ts`)
+
+A device the account does not know yet logs in with the passkey (which a passkey provider may have
+synced to it), reads the account, and makes its own key. It cannot sign account changes until a
+device already on the account approves it, so a passkey alone never gives control of the account:
+
+1. The new device signs a `DeviceRequest` (`user_id`, its `DeviceKey`, `requested_at`) with the key
+   it asks to add (FIPS 204 context `chefe-device-request-v1`) and posts it to
+   `POST /users/device-requests` with its new session.
+2. The user's other devices list `GET /users/device-requests` when they sync. Approving one signs
+   `add_device` for exactly that key; once the account syncs back, the server drops the request.
+   `DELETE /users/device-requests/:device_id` declines it.
+3. The server keeps requests in `auth_state` (one list per user, under a per-user lock), at most 10,
+   for a week, and refuses one that does not verify, names another user, or names a device already
+   on the account.
+
+Until then the new device can read the account and use the books on the device, and its profile
+says it is waiting for approval.
+
 Passkeys use the algorithms authenticators support today (ES256, EdDSA, RS256). ML-DSA COSE
 algorithms are still drafts and no authenticator offers them; the passkey's job ends at the token,
 which is PQC-signed.
@@ -182,7 +201,7 @@ which is PQC-signed.
 
 ## Pull requests
 
-Status: 1–5 are done (the server side, and users on a device).
+Status: 1–6 are done (the server side, users on a device, and linking servers).
 
 1. **Shared account model** — ids, `UserAccount`, the signed account log and its replay, the user
    document and its update check, device keys, short password hashing, book roles. This document.
@@ -194,6 +213,7 @@ Status: 1–5 are done (the server side, and users on a device).
 5. **Web: device users** — create a user on the device (no server), the short password gate,
    device key generation, switching users.
 6. **Web: linking servers** — choose a username, register a passkey, log in, sync the user document
-   to every linked server, show sync failures.
+   to every linked server, show sync failures, and bring the account to a new device that another
+   device approves.
 7. **Web: book sync and access** — sync books with servers, list the user's books after login, ask
    for a role, owners approve requests.

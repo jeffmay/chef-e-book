@@ -3,6 +3,7 @@ import type { ServerConfig } from "../config.ts";
 import { parseCorsOrigins } from "../middleware/cors.ts";
 import type { DocumentStore } from "../storage/types.ts";
 import type { CookieSettings } from "./cookies.ts";
+import { DeviceRequestStore } from "./deviceRequests.ts";
 import { EphemeralStore } from "./ephemeral.ts";
 import { AuthorizationCodes, RefreshTokens, type PkceRequest } from "./oauth.ts";
 import type { RelyingParty } from "./passkeys.ts";
@@ -38,6 +39,8 @@ export type AuthServices = {
   refresh: RefreshTokens;
   registrations: EphemeralStore<PendingRegistration>;
   logins: EphemeralStore<{ challenge: string }>;
+  /** New devices waiting for one already on the account to approve them. */
+  device_requests: DeviceRequestStore;
   now: () => number;
 };
 
@@ -66,6 +69,7 @@ export function createAuthServices(
     refresh: new RefreshTokens(stores.auth_state, refreshTtlMs, now),
     registrations: new EphemeralStore(now),
     logins: new EphemeralStore(now),
+    device_requests: new DeviceRequestStore(stores.auth_state, now),
     now,
   };
 }
