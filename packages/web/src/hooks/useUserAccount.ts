@@ -1,9 +1,13 @@
 import {
+  clearSyncFailure,
   getAccountLogYarray,
+  getSyncFailures,
+  getSyncFailuresYmap,
   hashShortPassword,
   readUserAccount,
   verifyShortPassword,
   type ShortPasswordOptions,
+  type SyncFailure,
   type UserAccount,
 } from "@recipe-book/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -14,8 +18,19 @@ import { signUserChanges, userDatabaseName } from "../storage/userDatabases.ts";
 import type { UserRegistryEntry } from "../storage/userRegistry.ts";
 
 export interface UserAccountStore {
+  /** The user's document, live: what servers sync. */
+  doc: Y.Doc;
   /** The account replayed from the user's document; `undefined` until it has loaded. */
   account: UserAccount | undefined;
+  /**
+   * Whether this device's key is on the account. A device that joined from a server is not until
+   * another of the user's devices approves it, and cannot change the account until then.
+   */
+  deviceOnAccount: boolean;
+  /** Updates a server refused, from any of the user's devices, newest first. */
+  syncFailures: SyncFailure[];
+  /** Forgets a sync failure once the user has read it (on every device). */
+  dismissSyncFailure: (failureId: string) => void;
   /** Renames the user: a `rename_user` change signed by this device. */
   rename: (name: string) => Promise<void>;
   /**
@@ -40,6 +55,7 @@ export function useUserAccount(
 ): UserAccountStore {
   const docRef = useRef(new Y.Doc());
   const [account, setAccount] = useState<UserAccount | undefined>(undefined);
+  const [syncFailures, setSyncFailures] = useState<SyncFailure[]>([]);
   const userId = user.id;
   const listener = useRef(onAccountChange);
   useEffect(() => {
@@ -55,14 +71,21 @@ export function useUserAccount(
       setAccount(next);
       if (next !== undefined) listener.current(next);
     };
+    const failures = getSyncFailuresYmap(doc);
+    const readFailures = () =>
+      setSyncFailures(getSyncFailures(doc).sort((a, b) => b.failed_at - a.failed_at));
     log.observe(read);
+    failures.observe(readFailures);
     let cancelled = false;
     void persistence.whenSynced.then(() => {
-      if (!cancelled) read();
+      if (cancelled) return;
+      read();
+      readFailures();
     });
     return () => {
       cancelled = true;
       log.unobserve(read);
+      failures.unobserve(readFailures);
       void persistence.destroy();
     };
   }, [userId]);
@@ -94,5 +117,20 @@ export function useUserAccount(
     [userId],
   );
 
-  return { account, rename, setShortPassword };
+  const dismissSyncFailure = useCallback(
+    (failureId: string) => clearSyncFailure(docRef.current, failureId),
+    [],
+  );
+  const deviceOnAccount =
+    account?.devices.some((device) => device.device_id === user.device_id) === true;
+
+  return {
+    doc: docRef.current,
+    account,
+    deviceOnAccount,
+    syncFailures,
+    dismissSyncFailure,
+    rename,
+    setShortPassword,
+  };
 }

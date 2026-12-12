@@ -1,0 +1,373 @@
+import {
+  appendAccountEntries,
+  approveDeviceRequest,
+  getAccountLogYarray,
+  getSyncFailuresYmap,
+  linkServer as linkServerFlow,
+  logIn as logInFlow,
+  readDeviceRequest,
+  readUserAccount,
+  SERVER_ORIGIN,
+  syncUserDoc,
+  type AccountChange,
+  type DeviceKey,
+  type DeviceRequest,
+  type FlowStep,
+  type PasskeyAuthenticator,
+  type ServerUrl,
+  type SignedAccountEntry,
+  type UserAccount,
+  type UserId,
+  type UserServerApi,
+} from "@recipe-book/shared";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { ReadonlyDeep } from "type-fest";
+import type * as Y from "yjs";
+import { browserPasskeys, discoverServer, userServerApi } from "../server/userServerClient.ts";
+import { signAccountChanges } from "../storage/userDatabases.ts";
+
+/** Where this device stands with one linked server. */
+export type ServerStatus =
+  | { state: "idle" }
+  | { state: "syncing" }
+  | { state: "synced"; at: number }
+  /** No session here (never logged in on this device, logged out, or expired): log in. */
+  | { state: "logged_out" }
+  /** The server refused this device's update; the reason is also kept as a sync failure. */
+  | { state: "refused"; message: string }
+  /** The server's copy did not pass this device's checks. */
+  | { state: "invalid"; message: string }
+  | { state: "unavailable"; message: string };
+
+/** A new device asking to join the account, as one of the user's servers holds it. */
+export type DeviceRequestView = {
+  request: DeviceRequest;
+  device: DeviceKey;
+  requested_at: number;
+};
+
+export type LinkedServer = {
+  server: ServerUrl;
+  status: ServerStatus;
+  /** New devices waiting for approval (only listed on a device that can approve them). */
+  device_requests: DeviceRequestView[];
+};
+
+/** Why an action failed, ready to show; `step` says which part. */
+export type ServerActionError = { step: FlowStep | "address"; message: string };
+
+export interface LinkedServersStore {
+  servers: LinkedServer[];
+  /** Syncs the account with every linked server now (it also syncs on every change and on focus). */
+  syncNow: () => void;
+  /** Joins the server at `address` with a username and a new passkey, and links it. */
+  linkServer: (
+    address: string,
+    username: string,
+    passkeyName?: string,
+  ) => Promise<ServerActionError | null>;
+  logIn: (server: ServerUrl) => Promise<ServerActionError | null>;
+  logOut: (server: ServerUrl) => Promise<void>;
+  /** Unlinks a server (signed into the account, so every device and server learns of it). */
+  unlinkServer: (server: ServerUrl) => Promise<ServerActionError | null>;
+  approveDevice: (request: ReadonlyDeep<DeviceRequestView>) => Promise<ServerActionError | null>;
+  declineDevice: (
+    server: ServerUrl,
+    request: ReadonlyDeep<DeviceRequestView>,
+  ) => Promise<ServerActionError | null>;
+}
+
+/** What the hook talks to; tests swap in fakes. */
+export type LinkedServersDeps = {
+  apiFor: (server: ServerUrl) => UserServerApi;
+  authenticator: PasskeyAuthenticator;
+  discover: typeof discoverServer;
+  sign: (
+    doc: Y.Doc,
+    userId: UserId,
+    changes: ReadonlyDeep<AccountChange[]>,
+  ) => Promise<SignedAccountEntry[]>;
+  now: () => number;
+};
+
+const BROWSER_DEPS: LinkedServersDeps = {
+  apiFor: userServerApi,
+  authenticator: browserPasskeys,
+  discover: discoverServer,
+  sign: signAccountChanges,
+  now: () => Date.now(),
+};
+
+function messageOf(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
+/**
+ * Keeps the user's account in step with every server it links. It syncs when the account first
+ * loads, whenever it changes on this device, when the page comes back into view, and on
+ * `syncNow`. A server's refusal is kept on the account (by `syncUserDoc`), and since that changes
+ * the account, the other servers are synced once more so every device can see it.
+ */
+export function useLinkedServers(
+  doc: Y.Doc,
+  userId: UserId,
+  account: ReadonlyDeep<UserAccount> | undefined,
+  deviceOnAccount: boolean,
+  deps: LinkedServersDeps = BROWSER_DEPS,
+): LinkedServersStore {
+  const depsRef = useRef(deps);
+  const [statuses, setStatuses] = useState<ReadonlyMap<ServerUrl, ServerStatus>>(new Map());
+  const [requests, setRequests] = useState<ReadonlyMap<ServerUrl, DeviceRequestView[]>>(new Map());
+  const apis = useRef(new Map<ServerUrl, UserServerApi>());
+  const linked = account?.servers;
+  const linkedKey = (linked ?? []).join(" ");
+  const loaded = account !== undefined;
+  const canApprove = useRef(deviceOnAccount);
+  useEffect(() => {
+    canApprove.current = deviceOnAccount;
+  }, [deviceOnAccount]);
+
+  const apiFor = useCallback((server: ServerUrl) => {
+    let api = apis.current.get(server);
+    if (api === undefined) {
+      api = depsRef.current.apiFor(server);
+      apis.current.set(server, api);
+    }
+    return api;
+  }, []);
+
+  const setStatus = useCallback((server: ServerUrl, status: ServerStatus) => {
+    setStatuses((prev) => new Map(prev).set(server, status));
+  }, []);
+
+  const refreshRequests = useCallback(
+    async (server: ServerUrl) => {
+      if (!canApprove.current) return;
+      const reply = await apiFor(server).deviceRequests();
+      if (!reply.ok) return;
+      const views: DeviceRequestView[] = [];
+      for (const request of reply.value.requests) {
+        const payload = readDeviceRequest(request);
+        if (typeof payload === "string" || payload.user_id !== userId) continue;
+        views.push({ request, device: payload.device, requested_at: payload.requested_at });
+      }
+      setRequests((prev) => new Map(prev).set(server, views));
+    },
+    [apiFor, userId],
+  );
+
+  const syncOne = useCallback(
+    async (server: ServerUrl) => {
+      setStatus(server, { state: "syncing" });
+      const outcome = await syncUserDoc({
+        api: apiFor(server),
+        doc,
+        user_id: userId,
+        now: depsRef.current.now(),
+      });
+      setStatus(
+        server,
+        outcome.status === "synced"
+          ? { state: "synced", at: depsRef.current.now() }
+          : outcome.status === "logged_out"
+            ? { state: "logged_out" }
+            : { state: outcome.status, message: outcome.message },
+      );
+      if (outcome.status === "synced") await refreshRequests(server);
+      return outcome;
+    },
+    [apiFor, doc, userId, setStatus, refreshRequests],
+  );
+
+  // One pass at a time; a request made during a pass runs one more pass after it.
+  const running = useRef<Promise<void> | null>(null);
+  const again = useRef(false);
+  const syncAll = useCallback((): Promise<void> => {
+    if (running.current !== null) {
+      again.current = true;
+      return running.current;
+    }
+    const pass = async () => {
+      do {
+        again.current = false;
+        const servers = readServers(doc, userId);
+        const failuresBefore = failureState(doc);
+        const refused = new Set<ServerUrl>();
+        for (const server of servers) {
+          const outcome = await syncOne(server);
+          if (outcome.status === "refused") refused.add(server);
+        }
+        // A failure recorded (or cleared) during the pass is news for the servers synced before it.
+        if (failureState(doc) !== failuresBefore) {
+          for (const server of servers) if (!refused.has(server)) await syncOne(server);
+        }
+      } while (again.current);
+    };
+    running.current = pass().finally(() => {
+      running.current = null;
+    });
+    return running.current;
+  }, [doc, userId, syncOne]);
+
+  // Sync once the account has loaded, and again whenever the linked servers change.
+  useEffect(() => {
+    if (loaded) void syncAll();
+  }, [loaded, linkedKey, syncAll]);
+
+  // Sync after every change made on this device (a server's own writes use SERVER_ORIGIN).
+  useEffect(() => {
+    const log = getAccountLogYarray(doc);
+    const failures = getSyncFailuresYmap(doc);
+    const onChange = (_event: unknown, transaction: Y.Transaction) => {
+      if (transaction.origin !== SERVER_ORIGIN && transaction.local) void syncAll();
+    };
+    log.observe(onChange);
+    failures.observe(onChange);
+    return () => {
+      log.unobserve(onChange);
+      failures.unobserve(onChange);
+    };
+  }, [doc, syncAll]);
+
+  // Coming back to the page is when another device's request is most likely to be waiting.
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void syncAll();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [syncAll]);
+
+  const sign = useCallback(
+    (changes: ReadonlyDeep<AccountChange[]>) => depsRef.current.sign(doc, userId, changes),
+    [doc, userId],
+  );
+
+  const linkServer = useCallback(
+    async (address: string, username: string, passkeyName?: string) => {
+      const found = await depsRef.current.discover(address);
+      if (!found.ok) return { step: "address" as const, message: found.message };
+      const result = await linkServerFlow({
+        api: apiFor(found.server),
+        authenticator: depsRef.current.authenticator,
+        sign,
+        doc,
+        user_id: userId,
+        username,
+        ...(passkeyName !== undefined && { passkey_name: passkeyName }),
+      });
+      if (!result.ok) return { step: result.step, message: result.message };
+      setStatus(found.server, { state: "synced", at: depsRef.current.now() });
+      // Linking changed the account: tell the other servers.
+      void syncAll();
+      return null;
+    },
+    [apiFor, sign, doc, userId, setStatus, syncAll],
+  );
+
+  const logIn = useCallback(
+    async (server: ServerUrl) => {
+      const result = await logInFlow({
+        api: apiFor(server),
+        authenticator: depsRef.current.authenticator,
+        ...(account?.username !== undefined && { username: account.username }),
+      });
+      if (!result.ok) return { step: result.step, message: result.message };
+      if (result.user_id !== userId) {
+        await apiFor(server).logout();
+        return {
+          step: "passkey" as const,
+          message: "That passkey belongs to another user. Use this user's passkey.",
+        };
+      }
+      await syncOne(server);
+      return null;
+    },
+    [apiFor, account?.username, userId, syncOne],
+  );
+
+  const logOut = useCallback(
+    async (server: ServerUrl) => {
+      await apiFor(server).logout();
+      setStatus(server, { state: "logged_out" });
+      setRequests((prev) => new Map(prev).set(server, []));
+    },
+    [apiFor, setStatus],
+  );
+
+  const unlinkServer = useCallback(
+    async (server: ServerUrl) => {
+      try {
+        appendAccountEntries(doc, await sign([{ change_type: "unlink_server", server }]));
+      } catch (e) {
+        return { step: "account" as const, message: messageOf(e) };
+      }
+      // The server being unlinked hears of it too, before this device stops syncing with it.
+      await syncUserDoc({ api: apiFor(server), doc, user_id: userId });
+      await apiFor(server).logout();
+      return null;
+    },
+    [sign, doc, apiFor, userId],
+  );
+
+  const approveDevice = useCallback(
+    async (view: ReadonlyDeep<DeviceRequestView>) => {
+      const result = await approveDeviceRequest({
+        user_id: userId,
+        request: view.request,
+        sign,
+        doc,
+      });
+      // Approving changes the account, which syncs it (and drops the request on each server).
+      return result.ok ? null : { step: result.step, message: result.message };
+    },
+    [userId, sign, doc],
+  );
+
+  const declineDevice = useCallback(
+    async (server: ServerUrl, view: ReadonlyDeep<DeviceRequestView>) => {
+      const reply = await apiFor(server).deleteDeviceRequest(view.device.device_id);
+      if (!reply.ok && reply.status !== 404) {
+        return { step: "device_request" as const, message: reply.error };
+      }
+      setRequests((prev) =>
+        new Map(prev).set(
+          server,
+          (prev.get(server) ?? []).filter((r) => r.device.device_id !== view.device.device_id),
+        ),
+      );
+      return null;
+    },
+    [apiFor],
+  );
+
+  const servers = useMemo(
+    () =>
+      (linked ?? []).map((server): LinkedServer => ({
+        server,
+        status: statuses.get(server) ?? { state: "idle" },
+        device_requests: deviceOnAccount ? (requests.get(server) ?? []) : [],
+      })),
+    [linked, statuses, requests, deviceOnAccount],
+  );
+
+  return {
+    servers,
+    syncNow: () => void syncAll(),
+    linkServer,
+    logIn,
+    logOut,
+    unlinkServer,
+    approveDevice,
+    declineDevice,
+  };
+}
+
+function readServers(doc: Y.Doc, userId: UserId): ServerUrl[] {
+  return readUserAccount(doc, userId)?.servers ?? [];
+}
+
+/** A string that changes whenever the stored sync failures do. */
+function failureState(doc: Y.Doc): string {
+  return JSON.stringify([...getSyncFailuresYmap(doc).entries()]);
+}

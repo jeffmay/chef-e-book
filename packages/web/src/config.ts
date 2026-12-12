@@ -25,3 +25,6 @@ export const BUILD_SECONDS_PER_INGREDIENT = parseSecondsPerIngredient(
  */
 export const SERVER_URL: string | undefined =
   import.meta.env.VITE_SERVER_URL?.replace(/\/+$/, "") || undefined;
+
+/** The OAuth client id the web app uses with every sync server (`OAUTH_CLIENT_ID` there). */
+export const OAUTH_CLIENT_ID = "chefe-web";

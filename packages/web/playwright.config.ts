@@ -19,9 +19,19 @@ export default defineConfig({
       use: { ...devices["Desktop Chrome"] },
     },
   ],
-  webServer: {
-    command: "npm run dev",
-    url: "http://localhost:5173",
-    reuseExistingServer: !process.env.CI,
-  },
+  webServer: [
+    {
+      command: "npm run dev",
+      url: "http://localhost:5173",
+      reuseExistingServer: !process.env.CI,
+    },
+    {
+      // The sync server, in memory, for the specs that link to it.
+      command: "node src/index.ts",
+      cwd: "../server",
+      url: "http://localhost:3001/.well-known/jwks.json",
+      env: { STORAGE_ENGINE: "local-memory", AI_ENGINE: "none" },
+      reuseExistingServer: !process.env.CI,
+    },
+  ],
 });
