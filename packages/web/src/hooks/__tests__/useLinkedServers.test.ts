@@ -1,0 +1,215 @@
+import { ServerUrl, signDeviceRequest, testDevice, type UserAccount } from "@recipe-book/shared";
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
+import { beforeEach, describe, expect, it } from "vitest";
+import {
+  fakeAuthenticator,
+  fakeUserServer,
+  FAKE_PASSKEY,
+} from "../../server/__tests__/fakeUserServer.ts";
+import { createDeviceUser, signAccountChanges } from "../../storage/userDatabases.ts";
+import type { UserRegistryEntry } from "../../storage/userRegistry.ts";
+import { useLinkedServers, type LinkedServersDeps } from "../useLinkedServers.ts";
+import { useUserAccount } from "../useUserAccount.ts";
+
+const SERVER = ServerUrl.type.assert("https://sync.example.com");
+const TABLET = testDevice("tablet", 9, 5_000);
+
+beforeEach(() => {
+  globalThis.indexedDB = new IDBFactory();
+  globalThis.IDBKeyRange = IDBKeyRange;
+});
+
+const noop = (_account: UserAccount) => undefined;
+
+/** The first item, failing the test when there is none. */
+function first<T>(items: readonly T[] | undefined): T {
+  const item = items?.[0];
+  if (item === undefined) throw new Error("expected at least one item");
+  return item;
+}
+
+async function setUp() {
+  const fake = fakeUserServer(SERVER);
+  const deps: LinkedServersDeps = {
+    apiFor: () => fake.api,
+    authenticator: fakeAuthenticator,
+    discover: async (address) =>
+      address === SERVER ? { ok: true, server: SERVER } : { ok: false, message: "not a server" },
+    sign: signAccountChanges,
+    now: () => 1_800_000_000_000,
+  };
+  const entry = await createDeviceUser({ name: "Ada" });
+  const hook = renderHook(
+    ({ user }: { user: UserRegistryEntry }) => {
+      const account = useUserAccount(user, noop);
+      const servers = useLinkedServers(
+        account.doc,
+        user.id,
+        account.account,
+        account.deviceOnAccount,
+        deps,
+      );
+      return { account, servers };
+    },
+    { initialProps: { user: entry } },
+  );
+  await waitFor(() => expect(hook.result.current.account.account?.name).toBe("Ada"));
+  return { ...hook, fake, entry };
+}
+
+async function setUpLinked() {
+  const ctx = await setUp();
+  let failure: unknown;
+  await act(async () => {
+    failure = await ctx.result.current.servers.linkServer(SERVER, "ada");
+  });
+  expect(failure).toBeNull();
+  await waitFor(() => expect(ctx.result.current.servers.servers[0]?.status.state).toBe("synced"));
+  return ctx;
+}
+
+describe("useLinkedServers", () => {
+  it("lists nothing and syncs nothing before a server is linked", async () => {
+    const { result } = await setUp();
+    expect(result.current.servers.servers).toEqual([]);
+  });
+
+  it("links a server with a username and passkey", async () => {
+    const { result, fake, entry } = await setUpLinked();
+    expect(result.current.account.account?.servers).toEqual([SERVER]);
+    expect(result.current.account.account?.username).toBe("ada");
+    expect(fake.account(entry.id)?.passkeys.map((p) => p.credential_id)).toEqual([
+      FAKE_PASSKEY.credential_id,
+    ]);
+    expect(fake.state.session).toBe(entry.id);
+  });
+
+  it("says why a link failed, and leaves the account alone", async () => {
+    const { result } = await setUp();
+    let failure: unknown;
+    await act(async () => {
+      failure = await result.current.servers.linkServer("https://elsewhere.example", "ada");
+    });
+    expect(failure).toEqual({ step: "address", message: "not a server" });
+    expect(result.current.account.account?.servers).toEqual([]);
+  });
+
+  it("syncs each change made on this device", async () => {
+    const { result, fake, entry } = await setUpLinked();
+    await act(() => result.current.account.rename("Ada L."));
+    await waitFor(() => expect(fake.account(entry.id)?.name).toBe("Ada L."));
+  });
+
+  it("asks to log in when the session is gone, and syncs once logged in", async () => {
+    const { result, fake } = await setUpLinked();
+    fake.state.session = null;
+    act(() => result.current.servers.syncNow());
+    await waitFor(() =>
+      expect(result.current.servers.servers[0]?.status).toEqual({ state: "logged_out" }),
+    );
+    await act(async () => {
+      expect(await result.current.servers.logIn(SERVER)).toBeNull();
+    });
+    expect(result.current.servers.servers[0]?.status.state).toBe("synced");
+  });
+
+  it("logs out", async () => {
+    const { result, fake } = await setUpLinked();
+    await act(() => result.current.servers.logOut(SERVER));
+    expect(fake.state.session).toBeNull();
+    expect(result.current.servers.servers[0]?.status).toEqual({ state: "logged_out" });
+  });
+
+  it("keeps a refusal on the account until it is dismissed", async () => {
+    const { result, fake } = await setUpLinked();
+    fake.state.refuse = "no thank you";
+    act(() => result.current.servers.syncNow());
+    await waitFor(() =>
+      expect(result.current.servers.servers[0]?.status).toEqual({
+        state: "refused",
+        message: "no thank you",
+      }),
+    );
+    expect(result.current.account.syncFailures).toEqual([
+      expect.objectContaining({ server: SERVER, operation: "sync_user", message: "no thank you" }),
+    ]);
+    fake.state.refuse = null;
+    act(() =>
+      result.current.account.dismissSyncFailure(
+        first(result.current.account.syncFailures).failure_id,
+      ),
+    );
+    await waitFor(() => expect(result.current.account.syncFailures).toEqual([]));
+    await waitFor(() => expect(result.current.servers.servers[0]?.status.state).toBe("synced"));
+  });
+
+  it("says when a server cannot be reached", async () => {
+    const { result, fake } = await setUpLinked();
+    fake.state.reachable = false;
+    act(() => result.current.servers.syncNow());
+    await waitFor(() =>
+      expect(result.current.servers.servers[0]?.status).toEqual({
+        state: "unavailable",
+        message: `${SERVER} could not be reached.`,
+      }),
+    );
+    expect(result.current.account.syncFailures).toEqual([]);
+  });
+
+  it("lists a new device's request and approves it", async () => {
+    const { result, fake, entry } = await setUpLinked();
+    fake.requests.set(entry.id, [
+      signDeviceRequest({
+        user_id: entry.id,
+        device: TABLET.key,
+        secret_key: TABLET.secret_key,
+        requested_at: 7,
+      }),
+    ]);
+    act(() => result.current.servers.syncNow());
+    await waitFor(() => expect(result.current.servers.servers[0]?.device_requests).toHaveLength(1));
+    const request = first(first(result.current.servers.servers).device_requests);
+    expect(request).toMatchObject({ device: { name: "tablet" }, requested_at: 7 });
+
+    await act(async () => {
+      expect(await result.current.servers.approveDevice(request)).toBeNull();
+    });
+    await waitFor(() =>
+      expect(fake.account(entry.id)?.devices.map((d) => d.device_id)).toContain(
+        TABLET.key.device_id,
+      ),
+    );
+    await waitFor(() => expect(result.current.servers.servers[0]?.device_requests).toEqual([]));
+  });
+
+  it("declines a new device's request", async () => {
+    const { result, fake, entry } = await setUpLinked();
+    fake.requests.set(entry.id, [
+      signDeviceRequest({ user_id: entry.id, device: TABLET.key, secret_key: TABLET.secret_key }),
+    ]);
+    act(() => result.current.servers.syncNow());
+    await waitFor(() => expect(result.current.servers.servers[0]?.device_requests).toHaveLength(1));
+    await act(async () => {
+      expect(
+        await result.current.servers.declineDevice(
+          SERVER,
+          first(first(result.current.servers.servers).device_requests),
+        ),
+      ).toBeNull();
+    });
+    expect(result.current.servers.servers[0]?.device_requests).toEqual([]);
+    expect(fake.requests.get(entry.id)).toEqual([]);
+  });
+
+  it("unlinks a server, telling it first", async () => {
+    const { result, fake, entry } = await setUpLinked();
+    await act(async () => {
+      expect(await result.current.servers.unlinkServer(SERVER)).toBeNull();
+    });
+    expect(result.current.account.account?.servers).toEqual([]);
+    expect(result.current.servers.servers).toEqual([]);
+    expect(fake.account(entry.id)?.servers).toEqual([]);
+    expect(fake.state.session).toBeNull();
+  });
+});

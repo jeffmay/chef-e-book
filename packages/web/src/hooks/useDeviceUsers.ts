@@ -1,5 +1,6 @@
 import type { UserId } from "@recipe-book/shared";
 import { useCallback, useMemo, useState } from "react";
+import { joinFromServer, type JoinDeps } from "../server/joinFromServer.ts";
 import type { ReadonlyDeep } from "type-fest";
 import { writeLocalStorage } from "../storage/safeLocalStorage.ts";
 import {
@@ -30,6 +31,11 @@ export interface DeviceUsersStore {
   /** Creates a user on this device and switches to them. Rejects (creating nothing) on failure. */
   createUser: (input: ReadonlyDeep<CreateDeviceUserInput>) => Promise<UserRegistryEntry>;
   /**
+   * Logs in to a server with a passkey and brings that account to this device (see
+   * `joinFromServer`), making it the active user. Returns why it could not, or `null`.
+   */
+  joinUser: (address: string, username: string) => Promise<string | null>;
+  /**
    * Switches to a user, checking their short password (if they have one) against their account.
    * Only an `unlocked` result switches. Rejects only when `signal` aborts.
    */
@@ -47,7 +53,7 @@ export interface DeviceUsersStore {
  * The users on this device, kept in `localStorage` like the book list: read once on the first
  * render, so a reload paints the right screen directly, and written through on every change.
  */
-export function useDeviceUsers(): DeviceUsersStore {
+export function useDeviceUsers(joinDeps?: JoinDeps): DeviceUsersStore {
   const [registry, setRegistry] = useState<UserRegistry>(() => readUserRegistry());
 
   /** Applies a change and writes it through. React may call the updater twice; the write is idempotent. */
@@ -66,6 +72,22 @@ export function useDeviceUsers(): DeviceUsersStore {
       return entry;
     },
     [update],
+  );
+
+  const joinUser = useCallback(
+    async (address: string, username: string) => {
+      const outcome = await joinFromServer(
+        address,
+        username,
+        ({ id }) => registry.users.some((user) => user.id === id),
+        joinDeps,
+      );
+      if (!outcome.ok) return outcome.message;
+      const { entry } = outcome;
+      update((prev) => activateUserEntry(addUserEntry(prev, entry), entry.id, entry.last_used_at));
+      return null;
+    },
+    [registry.users, joinDeps, update],
   );
 
   const unlockUser = useCallback(
@@ -105,5 +127,5 @@ export function useDeviceUsers(): DeviceUsersStore {
   const users = useMemo(() => sortUsersByRecent(registry.users), [registry.users]);
   const activeUser = useMemo(() => findActiveUser(registry) ?? null, [registry]);
 
-  return { users, activeUser, createUser, unlockUser, signOut, updateUserCache };
+  return { users, activeUser, createUser, joinUser, unlockUser, signOut, updateUserCache };
 }

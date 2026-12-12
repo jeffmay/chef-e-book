@@ -137,3 +137,33 @@ describe("SelectUserPage", () => {
     expect(signal?.aborted).toBe(true);
   });
 });
+
+describe("SelectUserPage — logging in from a server", () => {
+  it("is offered only when joining is possible", () => {
+    renderPage();
+    expect(screen.queryByRole("heading", { name: "Log in from a server" })).toBeNull();
+  });
+
+  it("logs in with the address and optional username", async () => {
+    const onJoin = vi.fn().mockResolvedValue(null);
+    renderPage({ onJoin, defaultServerAddress: "https://sync.example.com" });
+    expect(screen.getByLabelText("Server address")).toHaveValue("https://sync.example.com");
+    await userEvent.type(screen.getByLabelText("Username (optional)"), "ada");
+    await userEvent.click(screen.getByRole("button", { name: "Log in with a passkey" }));
+    expect(onJoin).toHaveBeenCalledWith("https://sync.example.com", "ada");
+    expect(screen.getByRole("status")).toHaveTextContent("Waiting for the passkey…");
+  });
+
+  it("shows why logging in failed, and lets the user try again", async () => {
+    const onJoin = vi.fn().mockResolvedValue("The passkey was not accepted.");
+    renderPage({ onJoin });
+    const button = screen.getByRole("button", { name: "Log in with a passkey" });
+    expect(button).toBeDisabled();
+    await userEvent.type(screen.getByLabelText("Server address"), "https://sync.example.com");
+    await userEvent.click(button);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Could not log in: The passkey was not accepted.",
+    );
+    expect(button).toBeEnabled();
+  });
+});

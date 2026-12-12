@@ -1,4 +1,5 @@
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { Links, Meta, Outlet, Scripts, ScrollRestoration, useNavigate } from "react-router";
 import type { ReadonlyDeep } from "type-fest";
 import "primereact/resources/themes/lara-light-indigo/theme.css";
@@ -22,6 +23,8 @@ import { SelectUserPage } from "./pages/SelectUserPage.tsx";
 import { UserMenu } from "./components/UserMenu.tsx";
 import { UserContext, useCurrentUser, type UserContextValue } from "./contexts/userContext.ts";
 import { useDeviceUsers, type DeviceUsersStore } from "./hooks/useDeviceUsers.ts";
+import { SERVER_URL } from "./config.ts";
+import { useLinkedServers } from "./hooks/useLinkedServers.ts";
 import { useUserAccount } from "./hooks/useUserAccount.ts";
 import type { UserRegistryEntry } from "./storage/userRegistry.ts";
 import { setBookName, type RecipeBookId, type UserAccount } from "@recipe-book/shared";
@@ -140,7 +143,7 @@ function AuthenticatedShell({
  */
 export default function Root() {
   const deviceUsers = useDeviceUsers();
-  const { activeUser, users, unlockUser, createUser } = deviceUsers;
+  const { activeUser, users, unlockUser, createUser, joinUser } = deviceUsers;
 
   if (activeUser === null) {
     return (
@@ -154,6 +157,8 @@ export default function Root() {
             passwordOptions: { signal },
           });
         }}
+        onJoin={joinUser}
+        defaultServerAddress={SERVER_URL ?? ""}
       />
     );
   }
@@ -178,19 +183,27 @@ function UserSession({ user, deviceUsers }: UserSessionProps) {
     [updateUserCache, userId],
   );
   const userAccount = useUserAccount(user, onAccountChange);
+  const servers = useLinkedServers(
+    userAccount.doc,
+    userId,
+    userAccount.account,
+    userAccount.deviceOnAccount,
+  );
   const { books, activeBook, createBook, openBook, closeBook, renameBook, deleteBook } =
     useBookRegistry();
   const navigate = useNavigate();
 
   // The next user starts at the book picker, not inside the book this one had open.
   const switchUser = useCallback(() => {
-    closeBook();
+    // Commit the close before signing out: signing out unmounts this session, and a state update
+    // still queued on an unmounting component is dropped (with the registry write it carries).
+    flushSync(closeBook);
     signOut();
     void navigate("/");
   }, [closeBook, signOut, navigate]);
   const userContext = useMemo(
-    (): UserContextValue => ({ ...userAccount, user: { ...user }, switchUser }),
-    [userAccount, user, switchUser],
+    (): UserContextValue => ({ ...userAccount, user: { ...user }, switchUser, servers }),
+    [userAccount, user, switchUser, servers],
   );
 
   return (

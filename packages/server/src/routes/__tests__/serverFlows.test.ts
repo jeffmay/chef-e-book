@@ -1,0 +1,330 @@
+import {
+  appendAccountEntries,
+  applyServerUserDoc,
+  approveDeviceRequest,
+  createUserServerApi,
+  getAccountLogYarray,
+  getSyncFailures,
+  joinFromNewDevice,
+  linkServer,
+  logIn,
+  readUserAccount,
+  signDeviceRequest,
+  syncUserDoc,
+  testDevice,
+  testUser,
+  testUserDoc,
+  type AccountChange,
+  type PasskeyAuthenticator,
+  type TestDevice,
+  type TestUser,
+} from "@recipe-book/shared";
+import type { ReadonlyDeep } from "type-fest";
+import { describe, expect, it } from "vitest";
+import * as Y from "yjs";
+import { SoftAuthenticator } from "../../testing/softAuthenticator.ts";
+import {
+  CLIENT_ID,
+  createTestServer,
+  ISSUER,
+  RP_ID,
+  WEB_ORIGIN,
+  type TestServer,
+} from "../../testing/testServer.ts";
+import { testTransport, type CookieJar } from "../../testing/testTransport.ts";
+
+/** One browser: its cookies for the server, and its passkey. */
+function browser(server: TestServer, soft = new SoftAuthenticator(RP_ID, WEB_ORIGIN)) {
+  const jar: CookieJar = new Map();
+  const api = createUserServerApi({
+    server: ISSUER,
+    clientId: CLIENT_ID,
+    transport: testTransport(server, jar),
+  });
+  const authenticator: PasskeyAuthenticator = {
+    create: async (options) => soft.register({ challenge: String(options["challenge"]) }),
+    get: async (options) => soft.authenticate({ challenge: String(options["challenge"]) }),
+  };
+  return { api, jar, soft, authenticator };
+}
+
+function signer(user: TestUser, device?: TestDevice) {
+  return async (changes: ReadonlyDeep<AccountChange[]>) =>
+    changes.map((change) => user.sign(change, device));
+}
+
+const ADA = testUser("ada", "Ada");
+
+async function linked(server: TestServer) {
+  const b = browser(server);
+  const doc = testUserDoc(ADA);
+  const result = await linkServer({
+    api: b.api,
+    authenticator: b.authenticator,
+    sign: signer(ADA),
+    doc,
+    user_id: ADA.user_id,
+    username: "ada",
+    passkey_name: "Laptop",
+  });
+  if (!result.ok) throw new Error(`link failed: ${result.message}`);
+  return { ...b, doc, account: result.account };
+}
+
+describe("linking a server", () => {
+  it("joins with a username and passkey, signs the passkey in, and logs in", async () => {
+    const server = createTestServer();
+    const { api, doc, account, jar } = await linked(server);
+    expect(account.username).toBe("ada");
+    expect(account.servers).toEqual([ISSUER]);
+    expect(account.passkeys.map((p) => p.name)).toEqual(["Laptop"]);
+    expect(readUserAccount(doc, ADA.user_id)).toEqual(account);
+    expect([...jar.keys()].sort()).toEqual(["chefe_at.0", "chefe_at.1", "chefe_rt"]);
+    const me = await api.me();
+    expect(me).toEqual({ ok: true, value: { user_id: ADA.user_id, name: "Ada", username: "ada" } });
+  });
+
+  it("leaves the account untouched when the username is taken", async () => {
+    const server = createTestServer();
+    await linked(server);
+    const bob = testUser("bob", "Bob", testDevice("bob", 2));
+    const b = browser(server);
+    const doc = testUserDoc(bob);
+    const before = Y.encodeStateAsUpdate(doc);
+    const result = await linkServer({
+      api: b.api,
+      authenticator: b.authenticator,
+      sign: signer(bob),
+      doc,
+      user_id: bob.user_id,
+      username: "ada",
+    });
+    expect(result).toMatchObject({ ok: false, step: "username", status: 409 });
+    expect(Y.encodeStateAsUpdate(doc)).toEqual(before);
+  });
+
+  it("refuses a username the account model does not allow before asking the server", async () => {
+    const server = createTestServer();
+    const b = browser(server);
+    const result = await linkServer({
+      api: b.api,
+      authenticator: b.authenticator,
+      sign: signer(ADA),
+      doc: testUserDoc(ADA),
+      user_id: ADA.user_id,
+      username: "A",
+    });
+    expect(result).toMatchObject({ ok: false, step: "username", status: 0 });
+  });
+
+  it("leaves the account untouched when no passkey is made", async () => {
+    const server = createTestServer();
+    const b = browser(server);
+    const doc = testUserDoc(ADA);
+    const before = Y.encodeStateAsUpdate(doc);
+    const result = await linkServer({
+      api: b.api,
+      authenticator: {
+        create: () => Promise.reject(new Error("cancelled")),
+        get: b.authenticator.get,
+      },
+      sign: signer(ADA),
+      doc,
+      user_id: ADA.user_id,
+      username: "ada",
+    });
+    expect(result).toMatchObject({ ok: false, step: "passkey" });
+    expect(Y.encodeStateAsUpdate(doc)).toEqual(before);
+  });
+
+  it("says the server could not be reached", async () => {
+    const api = createUserServerApi({
+      server: ISSUER,
+      clientId: CLIENT_ID,
+      transport: () => Promise.reject(new Error("offline")),
+    });
+    const result = await linkServer({
+      api,
+      authenticator: browser(createTestServer()).authenticator,
+      sign: signer(ADA),
+      doc: testUserDoc(ADA),
+      user_id: ADA.user_id,
+      username: "ada",
+    });
+    expect(result).toMatchObject({ ok: false, step: "server", status: 0 });
+    if (!result.ok) expect(result.message).toContain("could not be reached");
+  });
+});
+
+describe("syncing the account", () => {
+  it("sends a rename and gets the server's copy back", async () => {
+    const server = createTestServer();
+    const { api, doc } = await linked(server);
+    appendAccountEntries(doc, [ADA.sign({ change_type: "rename_user", name: "Ada L." })]);
+    expect(await syncUserDoc({ api, doc, user_id: ADA.user_id })).toEqual({ status: "synced" });
+    expect(await api.me()).toMatchObject({ ok: true, value: { name: "Ada L." } });
+  });
+
+  it("refreshes an expired access token by itself", async () => {
+    const server = createTestServer();
+    const { api, doc } = await linked(server);
+    server.clock.now += 2 * 3600_000;
+    expect(await syncUserDoc({ api, doc, user_id: ADA.user_id })).toEqual({ status: "synced" });
+  });
+
+  it("asks to log in again when the session is gone", async () => {
+    const server = createTestServer();
+    const { api, doc, jar } = await linked(server);
+    jar.clear();
+    expect(await syncUserDoc({ api, doc, user_id: ADA.user_id })).toEqual({ status: "logged_out" });
+  });
+
+  it("records a refusal on the user and clears it once a sync works", async () => {
+    const server = createTestServer();
+    const { api, doc } = await linked(server);
+    // Another user's entry cannot verify on this account, so the server refuses the update.
+    const forged = new Y.Doc();
+    Y.applyUpdate(forged, Y.encodeStateAsUpdate(doc));
+    const mallory = testUser("ada", "Mallory", testDevice("mallory", 7));
+    getAccountLogYarray(forged).push([
+      mallory.sign({ change_type: "rename_user", name: "Mallory" }),
+    ]);
+    const outcome = await syncUserDoc({ api, doc: forged, user_id: ADA.user_id, now: 42 });
+    expect(outcome.status).toBe("refused");
+    expect(getSyncFailures(forged)).toEqual([
+      expect.objectContaining({ server: ISSUER, operation: "sync_user", failed_at: 42 }),
+    ]);
+
+    expect(await syncUserDoc({ api, doc, user_id: ADA.user_id })).toEqual({ status: "synced" });
+    expect(getSyncFailures(doc)).toEqual([]);
+  });
+
+  it("keeps this device's entries when a server sends an older copy", () => {
+    const doc = testUserDoc(ADA, [ADA.sign({ change_type: "rename_user", name: "Ada L." })]);
+    expect(
+      applyServerUserDoc(doc, ADA.user_id, Y.encodeStateAsUpdate(testUserDoc(ADA))),
+    ).toBeNull();
+    expect(readUserAccount(doc, ADA.user_id)?.name).toBe("Ada L.");
+  });
+
+  it("refuses a server copy holding an entry that does not verify, applying none of it", () => {
+    const doc = testUserDoc(ADA);
+    const forged = testUserDoc(ADA);
+    const mallory = testDevice("mallory", 7);
+    appendAccountEntries(forged, [ADA.sign({ change_type: "rename_user", name: "Ada L." })]);
+    getAccountLogYarray(forged).push([
+      ADA.sign({ change_type: "rename_user", name: "M" }, mallory),
+    ]);
+    const before = Y.encodeStateAsUpdate(doc);
+    expect(applyServerUserDoc(doc, ADA.user_id, Y.encodeStateAsUpdate(forged))).not.toBeNull();
+    expect(Y.encodeStateAsUpdate(doc)).toEqual(before);
+  });
+});
+
+describe("a new device", () => {
+  const TABLET = testDevice("tablet", 9, 5_000);
+
+  async function joinTablet(server: TestServer, laptop: Awaited<ReturnType<typeof linked>>) {
+    const tablet = browser(server, laptop.soft);
+    const joined = await joinFromNewDevice({
+      api: tablet.api,
+      authenticator: tablet.authenticator,
+      username: "ada",
+      key: { device: TABLET.key, secret_key: TABLET.secret_key },
+      now: server.clock.now,
+    });
+    if (!joined.ok) throw new Error(`join failed: ${joined.message}`);
+    return { ...tablet, ...joined };
+  }
+
+  it("logs in with the passkey, reads the account, and waits for approval", async () => {
+    const server = createTestServer();
+    const laptop = await linked(server);
+    const tablet = await joinTablet(server, laptop);
+    expect(tablet.account.devices.map((d) => d.device_id)).toEqual([ADA.device.key.device_id]);
+
+    const waiting = await laptop.api.deviceRequests();
+    expect(waiting.ok && waiting.value.requests).toHaveLength(1);
+    if (!waiting.ok) throw new Error(waiting.error);
+    const [request] = waiting.value.requests;
+    if (request === undefined) throw new Error("no request");
+
+    const approved = await approveDeviceRequest({
+      user_id: ADA.user_id,
+      request,
+      sign: signer(ADA),
+      doc: laptop.doc,
+    });
+    expect(approved).toMatchObject({ ok: true, device: { device_id: TABLET.key.device_id } });
+    expect(await syncUserDoc({ api: laptop.api, doc: laptop.doc, user_id: ADA.user_id })).toEqual({
+      status: "synced",
+    });
+    const after = await laptop.api.deviceRequests();
+    expect(after.ok && after.value.requests).toEqual([]);
+
+    // The tablet now syncs and can sign changes of its own.
+    expect(await syncUserDoc({ api: tablet.api, doc: tablet.doc, user_id: ADA.user_id })).toEqual({
+      status: "synced",
+    });
+    appendAccountEntries(tablet.doc, [
+      ADA.sign({ change_type: "rename_user", name: "Ada!" }, TABLET),
+    ]);
+    expect(await syncUserDoc({ api: tablet.api, doc: tablet.doc, user_id: ADA.user_id })).toEqual({
+      status: "synced",
+    });
+  });
+
+  it("can be declined", async () => {
+    const server = createTestServer();
+    const laptop = await linked(server);
+    await joinTablet(server, laptop);
+    expect(await laptop.api.deleteDeviceRequest(TABLET.key.device_id)).toEqual({
+      ok: true,
+      value: null,
+    });
+    const after = await laptop.api.deviceRequests();
+    expect(after.ok && after.value.requests).toEqual([]);
+    expect(await laptop.api.deleteDeviceRequest(TABLET.key.device_id)).toMatchObject({
+      ok: false,
+      status: 404,
+    });
+  });
+
+  it("refuses a request for another user, or from a device already on the account", async () => {
+    const server = createTestServer();
+    const laptop = await linked(server);
+    const forOther = signDeviceRequest({
+      user_id: testUser("bob", "Bob").user_id,
+      device: TABLET.key,
+      secret_key: TABLET.secret_key,
+    });
+    expect(await laptop.api.requestDevice(forOther)).toMatchObject({ ok: false, status: 403 });
+    const already = signDeviceRequest({
+      user_id: ADA.user_id,
+      device: ADA.device.key,
+      secret_key: ADA.device.secret_key,
+    });
+    expect(await laptop.api.requestDevice(already)).toMatchObject({ ok: false, status: 409 });
+  });
+
+  it("refuses a request whose signature is not from the device it names", async () => {
+    const server = createTestServer();
+    const laptop = await linked(server);
+    const signed = signDeviceRequest({
+      user_id: ADA.user_id,
+      device: TABLET.key,
+      secret_key: testDevice("other", 11).secret_key,
+    });
+    expect(await laptop.api.requestDevice(signed)).toMatchObject({ ok: false, status: 400 });
+  });
+
+  it("forgets requests after a week", async () => {
+    const server = createTestServer();
+    const laptop = await linked(server);
+    await joinTablet(server, laptop);
+    server.clock.now += 8 * 24 * 3600_000;
+    await logIn({ api: laptop.api, authenticator: laptop.authenticator, username: "ada" });
+    const after = await laptop.api.deviceRequests();
+    expect(after.ok && after.value.requests).toEqual([]);
+  });
+});

@@ -1,10 +1,18 @@
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
+import { ServerUrl, testUser, testUserDoc, Username } from "@recipe-book/shared";
+import type { JoinDeps } from "../../server/joinFromServer.ts";
+import {
+  fakeAuthenticator,
+  fakeUserServer,
+  FAKE_PASSKEY,
+} from "../../server/__tests__/fakeUserServer.ts";
 import { readUserRegistry } from "../../storage/userRegistry.ts";
 import { useDeviceUsers } from "../useDeviceUsers.ts";
 
 const CHEAP = { params: { m: 64, t: 1, p: 1 } };
+const SERVER = ServerUrl.type.assert("https://sync.example.com");
 
 beforeEach(() => {
   localStorage.clear();
@@ -51,5 +59,33 @@ describe("useDeviceUsers", () => {
     });
     await act(() => result.current.unlockUser(ada.id));
     expect(result.current.users[0]?.has_short_password).toBe(true);
+  });
+});
+
+describe("useDeviceUsers — joining from a server", () => {
+  it("adds the joined user and switches to them", async () => {
+    const fake = fakeUserServer(SERVER);
+    const ada = testUser("ada", "Ada");
+    fake.seed(
+      ada.user_id,
+      testUserDoc(ada, [
+        ada.sign({ change_type: "set_username", username: Username.type.assert("ada") }),
+        ada.sign({ change_type: "add_passkey", passkey: FAKE_PASSKEY }),
+      ]),
+    );
+    const deps: JoinDeps = {
+      apiFor: () => fake.api,
+      authenticator: fakeAuthenticator,
+      discover: async () => ({ ok: true, server: SERVER }),
+    };
+    const { result } = renderHook(() => useDeviceUsers(deps));
+    expect(await act(() => result.current.joinUser(SERVER, "ada"))).toBeNull();
+    expect(result.current.activeUser?.id).toBe(ada.user_id);
+    expect(readUserRegistry().users.map((u) => u.id)).toEqual([ada.user_id]);
+
+    act(() => result.current.signOut());
+    expect(await act(() => result.current.joinUser(SERVER, "ada"))).toBe(
+      "Ada is already on this device.",
+    );
   });
 });

@@ -27,6 +27,11 @@ export function toBase64NoPad(bytes: Uint8Array): string {
   return btoa(bytesToBinary(bytes)).replace(/=+$/, "");
 }
 
+/** Standard base64 with `=` padding, as JSON APIs (and `string.base64`) expect it. */
+export function toBase64(bytes: Uint8Array): string {
+  return btoa(bytesToBinary(bytes));
+}
+
 /** Reads standard base64, with or without padding. Throws on anything else. */
 export function fromBase64NoPad(text: string): Uint8Array<ArrayBuffer> {
   if (!/^[A-Za-z0-9+/]*={0,2}$/.test(text)) {

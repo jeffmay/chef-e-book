@@ -1,6 +1,5 @@
-import { sha256 } from "@noble/hashes/sha2.js";
 import { randomBytes } from "@noble/hashes/utils.js";
-import { Companion, toBase64Url, UserId } from "@recipe-book/shared";
+import { Companion, pkceChallenge, toBase64Url, UserId } from "@recipe-book/shared";
 import { type } from "arktype";
 import type { DocumentStore } from "../storage/types.ts";
 import { EphemeralStore } from "./ephemeral.ts";
@@ -8,7 +7,6 @@ import { KeyedMutex } from "./keyedMutex.ts";
 import { hashedKey, loadJson, saveJson } from "./storeKeys.ts";
 
 const CODE_TTL_MS = 60_000;
-const encoder = new TextEncoder();
 
 /** What a client sends when it starts a login, so only it can redeem the code (RFC 7636). */
 export const PkceRequest = Companion(
@@ -24,9 +22,8 @@ export type PkceRequest = typeof PkceRequest.type.infer;
 /** `code_verifier` as RFC 7636 §4.1 allows it: 43–128 unreserved characters. */
 const CodeVerifier = type(/^[A-Za-z0-9._~-]{43,128}$/);
 
-export function pkceChallenge(verifier: string): string {
-  return toBase64Url(sha256(encoder.encode(verifier)));
-}
+/** The S256 challenge for a verifier; the web app computes it with the same shared function. */
+export { pkceChallenge };
 
 type AuthorizationCode = { user_id: UserId; client_id: string; code_challenge: string };
 

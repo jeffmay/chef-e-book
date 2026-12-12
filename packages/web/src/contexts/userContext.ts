@@ -1,4 +1,5 @@
 import { createContext, useContext } from "react";
+import type { LinkedServersStore } from "../hooks/useLinkedServers.ts";
 import type { UserAccountStore } from "../hooks/useUserAccount.ts";
 import type { UserRegistryEntry } from "../storage/userRegistry.ts";
 
@@ -7,6 +8,8 @@ export type UserContextValue = UserAccountStore & {
   user: UserRegistryEntry;
   /** Leaves this user for the user picker (closing the open book). */
   switchUser: () => void;
+  /** The servers the account links, kept in sync with it. */
+  servers: LinkedServersStore;
 };
 
 export const UserContext = createContext<UserContextValue | null>(null);

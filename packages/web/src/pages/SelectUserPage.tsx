@@ -23,6 +23,13 @@ type SelectUserPageProps = ReadonlyDeep<{
   ) => Promise<UnlockResult>;
   /** Creates a user on this device and switches to them. */
   onCreate: (user: NewDeviceUser, signal: AbortSignal) => Promise<void>;
+  /**
+   * Logs in to a server with a passkey and brings that account to this device; returns why it
+   * could not, or `null`. Without it, the page offers only users made here.
+   */
+  onJoin?: (address: string, username: string) => Promise<string | null>;
+  /** The address the log-in form starts with (the build's server, if any). */
+  defaultServerAddress?: string;
 }>;
 
 function describeFailure(result: UnlockResult): string | null {
@@ -45,10 +52,18 @@ function messageOf(e: unknown): string {
  * they have one; anyone can add a user here, with no server. Everyone on a device can see its books
  * (a device is a trust boundary), so the short password only keeps one user from acting as another.
  */
-export function SelectUserPage({ users, onUnlock, onCreate }: SelectUserPageProps) {
+export function SelectUserPage({
+  users,
+  onUnlock,
+  onCreate,
+  onJoin,
+  defaultServerAddress = "",
+}: SelectUserPageProps) {
   const [askingId, setAskingId] = useState<UserId | null>(null);
   const [password, setPassword] = useState("");
-  const [busy, setBusy] = useState<"checking" | "creating" | null>(null);
+  const [busy, setBusy] = useState<"checking" | "creating" | "joining" | null>(null);
+  const [serverAddress, setServerAddress] = useState(defaultServerAddress);
+  const [username, setUsername] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [newPassword, setNewPassword] = useState("");
@@ -123,6 +138,19 @@ export function SelectUserPage({ users, onUnlock, onCreate }: SelectUserPageProp
     }
   }
 
+  async function handleJoin(e: FormEvent) {
+    e.preventDefault();
+    if (onJoin === undefined || busy !== null || serverAddress.trim() === "") return;
+    setError(null);
+    setBusy("joining");
+    const failure = await onJoin(serverAddress, username).catch(messageOf);
+    // On success this page goes away (the joined user is active), so only a failure is shown.
+    if (failure !== null) {
+      setError(`Could not log in: ${failure}`);
+      setBusy(null);
+    }
+  }
+
   return (
     <main className="select-user-page">
       <h1 className="page-title">Who is cooking?</h1>
@@ -134,7 +162,11 @@ export function SelectUserPage({ users, onUnlock, onCreate }: SelectUserPageProp
       )}
       {busy !== null && (
         <p className="select-user-page__status" role="status">
-          {busy === "checking" ? "Checking…" : "Creating the user…"}
+          {busy === "checking"
+            ? "Checking…"
+            : busy === "joining"
+              ? "Waiting for the passkey…"
+              : "Creating the user…"}
         </p>
       )}
 
@@ -266,6 +298,50 @@ export function SelectUserPage({ users, onUnlock, onCreate }: SelectUserPageProp
           </button>
         </form>
       </section>
+
+      {onJoin !== undefined && (
+        <section className="select-user-page__section" aria-labelledby="select-user-join-heading">
+          <h2 id="select-user-join-heading" className="select-user-page__heading">
+            Log in from a server
+          </h2>
+          <p className="select-user-page__note">
+            Already cooking on another device? Log in with your passkey to bring your account here.
+            One of your other devices then approves this one.
+          </p>
+          <form className="select-user-page__form" onSubmit={(e) => void handleJoin(e)}>
+            <label className="select-user-page__label" htmlFor="select-user-server">
+              Server address
+            </label>
+            <input
+              id="select-user-server"
+              className="select-user-page__input"
+              type="url"
+              value={serverAddress}
+              onChange={(e) => setServerAddress(e.target.value)}
+              autoComplete="url"
+            />
+            <label className="select-user-page__label" htmlFor="select-user-username">
+              Username (optional)
+            </label>
+            <input
+              id="select-user-username"
+              className="select-user-page__input"
+              type="text"
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              autoComplete="username webauthn"
+              autoCapitalize="none"
+            />
+            <button
+              type="submit"
+              className="select-user-page__submit"
+              disabled={busy !== null || serverAddress.trim() === ""}
+            >
+              Log in with a passkey
+            </button>
+          </form>
+        </section>
+      )}
     </main>
   );
 }

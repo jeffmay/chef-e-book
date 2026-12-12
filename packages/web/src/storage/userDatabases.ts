@@ -8,7 +8,10 @@ import {
   hashShortPassword,
   randomId,
   readUserAccount,
+  SERVER_ORIGIN,
   signAccountEntry,
+  type NewDeviceKey,
+  type SignedAccountEntry,
   UserId,
   verifyShortPassword,
   type ShortPasswordOptions,
@@ -156,37 +159,100 @@ export async function createDeviceUser(
 }
 
 /**
- * Signs `changes` with this device's key for the user and appends them to `doc` (the user's live
- * document), all in one transaction. Throws when this device has no key for the user, or the key
- * is not one the account lists: nothing is appended then.
+ * Signs `changes` with this device's key for the user, without storing them. Throws when this
+ * device has no key for the user, or the key is not one the account in `doc` lists (a device that
+ * logged in from a server is not on the account until another device approves it).
  */
-export async function signUserChanges(
+export async function signAccountChanges(
   doc: Y.Doc,
   userId: UserId,
   changes: ReadonlyDeep<AccountChange[]>,
   now: number = Date.now(),
-): Promise<void> {
+): Promise<SignedAccountEntry[]> {
   const key = await loadDeviceKey(userId);
   if (key === undefined) {
     throw new Error("This device has no key for this user, so it cannot change their account.");
   }
   const account = readUserAccount(doc, userId);
   if (account?.devices.some((device) => device.device_id === key.device_id) !== true) {
-    throw new Error("This device's key is no longer on the account, so it cannot change it.");
+    throw new Error(
+      "This device is not on the account yet, so it cannot change it. Approve it from another of your devices.",
+    );
   }
   const { secret_key } = deviceKeyPairFromSeed(key.seed);
-  appendAccountEntries(
-    doc,
-    changes.map((change) =>
-      signAccountEntry({
-        user_id: userId,
-        device_id: key.device_id,
-        secret_key,
-        change: AccountChange.type.assert(change),
-        signed_at: now,
-      }),
-    ),
+  return changes.map((change) =>
+    signAccountEntry({
+      user_id: userId,
+      device_id: key.device_id,
+      secret_key,
+      change: AccountChange.type.assert(change),
+      signed_at: now,
+    }),
   );
+}
+
+/** Signs `changes` (see {@link signAccountChanges}) and appends them to `doc` in one transaction. */
+export async function signUserChanges(
+  doc: Y.Doc,
+  userId: UserId,
+  changes: ReadonlyDeep<AccountChange[]>,
+  now: number = Date.now(),
+): Promise<void> {
+  appendAccountEntries(doc, await signAccountChanges(doc, userId, changes, now));
+}
+
+/** A new key for this device, for a user whose account was made elsewhere. */
+export type NewDeviceSeed = { device_id: DeviceId; seed: Uint8Array };
+
+export function newDeviceKey(now: number = Date.now()): NewDeviceSeed & NewDeviceKey {
+  const deviceId = randomId(DeviceId);
+  const seed = generateDeviceKeySeed();
+  const pair = deviceKeyPairFromSeed(seed);
+  return {
+    device_id: deviceId,
+    seed,
+    secret_key: pair.secret_key,
+    device: {
+      device_id: deviceId,
+      name: describeThisDevice(),
+      algorithm: DEVICE_KEY_ALGORITHM,
+      public_key: pair.public_key,
+      added_at: now,
+    },
+  };
+}
+
+/**
+ * Keeps an account that came from a server on this device: the new device key's seed, then the
+ * user's document. Returns the registry entry to list; the caller adds it. As in
+ * {@link createDeviceUser}, a document that cannot be written takes the seed with it.
+ */
+export async function adoptDeviceUser(
+  input: ReadonlyDeep<{ user_id: UserId; key: NewDeviceSeed; now?: number }> & { doc: Y.Doc },
+): Promise<UserRegistryEntry> {
+  const now = input.now ?? Date.now();
+  const account = readUserAccount(input.doc, input.user_id);
+  if (account === undefined) throw new Error("The server's copy holds no account.");
+  await saveDeviceKey(input.user_id, { device_id: input.key.device_id, seed: input.key.seed });
+  try {
+    const user = await loadUserDoc(input.user_id);
+    try {
+      Y.applyUpdate(user.doc, Y.encodeStateAsUpdate(input.doc), SERVER_ORIGIN);
+    } finally {
+      await user.dispose();
+    }
+  } catch (e) {
+    await deleteDeviceKey(input.user_id).catch(() => undefined);
+    throw e;
+  }
+  return {
+    id: input.user_id,
+    name: account.name,
+    device_id: input.key.device_id,
+    has_short_password: account.short_password_hash !== undefined,
+    created_at: now,
+    last_used_at: now,
+  };
 }
 
 export type UnlockResult =
