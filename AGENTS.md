@@ -171,8 +171,8 @@ The sync server runs a local language model through Ollama (`packages/server/src
 
 ### Server Authentication (`packages/server/src/auth/`)
 
-Being built as a stack of PRs (`docs/auth-plan.md`). In place so far: post-quantum access tokens,
-users, passkeys and the OAuth 2 token endpoint. `createApp(deps)` (`app.ts`) builds the whole server
+Being built as a stack of PRs (`docs/auth-plan.md`). The server side is in place: post-quantum access
+tokens, users, passkeys, the OAuth 2 token endpoint, and book roles with access requests. `createApp(deps)` (`app.ts`) builds the whole server
 from injected stores, key ring and clock; `index.ts` only wires the real ones. Server tests drive it
 through `testing/testServer.ts` (`createTestServer`, `testClient`, `join`, `login`, `redeem`) and
 `testing/softAuthenticator.ts`, a software passkey (ES256, "none" attestation) the WebAuthn library
@@ -208,6 +208,18 @@ Bearer` or the cookies, checks the token against the server's clock, and stores 
   an `Origin` in `CORS_ORIGINS`, else 403 (CSRF). CORS now allows credentials and `Authorization`.
 - **`/users`** (authenticated): `GET /users/me` and `POST /users/sync` (`{ update? }` → the server's
   whole copy; 400 with the reason when `checkUserDocUpdate` refuses).
+- **Books** (`books/`, `routes/sync.ts`, `routes/books.ts`): the authoritative `BookAccess` per book
+  lives in the `book_access` store (`BookAccessRepository`: `book-<id>`, plus a per-user index
+  `user-<id>` under its own per-user lock, so `GET /books` never scans). `BookService` runs every sync
+  and every access change under the book's lock and mirrors the list into the book document
+  (`writeBookAccessMirror`, keyed by `PUBLIC_URL`, `SERVER_ORIGIN`). `POST /sync` requires a token and
+  returns `{ update, role }`: the first user to sync a book here becomes its owner (books stored before
+  access lists existed included); a non-member gets 403; `checkBookUpdate` refuses any client change
+  to the mirror and any change at all from a viewer (compared by `Y.snapshot`, so deletions count).
+  `/books`: `GET /` (my books with role and name), `GET /:id/owners` (any logged-in user),
+  `GET /:id/access` (members), `POST /:id/requests` `{ role }` (one per user, the latest wins),
+  `POST /:id/requests/:rid/approve` `{ role? }` and `PUT|DELETE /:id/members/:uid` (owners; a member may
+  also leave), `DELETE /:id/requests/:rid` (an owner, or the requester). A book always keeps an owner.
 - Challenges, pending joins and codes live in memory (`EphemeralStore`), so a login must finish on the
   instance that started it.
 - Settings: `REFRESH_TOKEN_TTL_DAYS` (30), `WEBAUTHN_RP_ID` (the web app's domain), `WEBAUTHN_RP_NAME`,
@@ -517,6 +529,10 @@ shared model is in place, the server and web parts follow). In short:
 - **Book roles** (`types/bookAccess.ts`): `BookRole` (`owner | editor | viewer`), `BookMember`,
   `AccessRequest`, `BookAccess` (`members`, `requests`, `updated_at`), `roleCanWrite`,
   `roleCanManage`. The server's copy is authoritative; any copy in a book document is display-only.
+- **Book access mirror** (`yjs/bookAccessStore.ts`): the `book_access` root map of a book document,
+  keyed by `ServerUrl` → that server's `BookAccess`, written only by servers with `SERVER_ORIGIN`
+  (`yjs/origins.ts`). `readBookAccessMirror`, `readAllBookAccessMirrors`, `mirroredRole`.
+  `checkBookUpdate(state, update, role)` is the server's check. Outside the undo scope.
 - Tests build signed users with `testDevice(name, seedByte)` / `testUser(id, name)` /
   `testUserDoc(user, entries)` from `fixtures/account.ts` (deterministic keys, never for real use).
 

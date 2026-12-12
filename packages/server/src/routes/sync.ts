@@ -1,58 +1,55 @@
 import { Companion } from "@recipe-book/shared";
-import { isInvalid, validate } from "@recipe-book/shared/src/yjs/validation.ts";
 import { type } from "arktype";
 import { Router, type Request, type Response } from "express";
-import * as Y from "yjs";
-import type { DocumentStore } from "../storage/types.ts";
+import type { AuthServices } from "../auth/services.ts";
+import type { BookService } from "../books/bookService.ts";
+import { authOf, createAuthenticate } from "../middleware/requireUser.ts";
+
+export const BookIdParam = type("string > 0").narrow(
+  (id, ctx) => /^[A-Za-z0-9_-]{1,128}$/.test(id) || ctx.mustBe("an id of letters, digits, _ or -"),
+);
 
 const SyncRequestBody = Companion(
   "SyncRequestBody",
   type({
-    book_id: type("string > 0").narrow(
-      (id, ctx) =>
-        /^[A-Za-z0-9_-]{1,128}$/.test(id) || ctx.mustBe("an id of letters, digits, _ or -"),
-    ),
+    book_id: BookIdParam,
     "update?": "string.base64",
   }),
 );
 
-export function createSyncRouter(store: DocumentStore): Router {
+/**
+ * `POST /sync` — body `{ book_id, update? }`; requires a token. Applies the update the user's role
+ * allows (see `BookService.sync`) and returns `{ update, role }`, the server's whole copy of the
+ * book and the user's role on it. 403 when the user has no role or a viewer's update would change
+ * the book.
+ */
+export function createSyncRouter(auth: AuthServices, books: BookService): Router {
   const router = Router();
+  router.use(
+    createAuthenticate(
+      {
+        ring: auth.ring,
+        issuer: auth.issuer,
+        allowedOrigins: auth.allowed_origins,
+        now: auth.now,
+      },
+      true,
+    ),
+  );
 
-  // POST /sync — body: { book_id: string, update?: string }
   router.post("/", async (req: Request, res: Response) => {
-    const body = validate(SyncRequestBody, req.body);
-    if (isInvalid(body)) {
-      res.status(400).json({ error: body.errors.summary });
+    const body = SyncRequestBody.type(req.body);
+    if (body instanceof type.errors) {
+      res.status(400).json({ error: body.summary });
       return;
     }
-    const bookId = body.book_id;
-    const doc = new Y.Doc();
-
-    // Load existing document state from storage
-    const existing = await store.load(bookId);
-    if (existing !== null) {
-      Y.applyUpdate(doc, existing);
+    const update = body.update === undefined ? undefined : Buffer.from(body.update, "base64");
+    const result = await books.sync(body.book_id, authOf(req).user_id, update);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.reason });
+      return;
     }
-
-    // Apply client update if provided
-    if (typeof body.update === "string") {
-      try {
-        const update = Buffer.from(body.update, "base64");
-        Y.applyUpdate(doc, update);
-      } catch (e) {
-        console.error(`Failed to apply client updates to book_id=${bookId}`, e);
-        res.status(400).json({ error: "Invalid base64 string in 'update' field." });
-        return;
-      }
-    }
-
-    // Persist after applying client update
-    const newState = Y.encodeStateAsUpdate(doc);
-    await store.save(bookId, newState);
-
-    // Return full state (server always has the canonical copy)
-    res.json({ update: Buffer.from(newState).toString("base64") });
+    res.json({ update: Buffer.from(result.state).toString("base64"), role: result.role });
   });
 
   return router;
