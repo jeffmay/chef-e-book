@@ -1,9 +1,13 @@
-import { fixedId, RecipeBookId } from "@recipe-book/shared";
+import { fixedId, RecipeBookId, ServerUrl } from "@recipe-book/shared";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, it, expect, vi } from "vitest";
+import type { ServerBookEntry } from "../../hooks/useServerBookList.ts";
 import type { BookRegistryEntry } from "../../storage/bookRegistry.ts";
+
 import { SelectBookPage } from "../SelectBookPage.tsx";
+
+type SelectBookPageServerBooks = Parameters<typeof SelectBookPage>[0]["serverBooks"];
 
 const ALICE_ID = fixedId(RecipeBookId, "alice");
 const BOB_ID = fixedId(RecipeBookId, "bob");
@@ -248,5 +252,54 @@ describe("SelectBookPage — an error from before the picker showed", () => {
   it("shows no alert when there is no error", () => {
     renderPage({ books: [ALICE] });
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+});
+
+describe("SelectBookPage — books on the user's servers", () => {
+  const SERVER = ServerUrl.type.assert("https://sync.example.com");
+  const FAMILY: ServerBookEntry = {
+    server: SERVER,
+    book_id: fixedId(RecipeBookId, "family"),
+    name: "Family",
+    role: "editor",
+  };
+
+  function renderWithServers(serverBooks: Partial<NonNullable<SelectBookPageServerBooks>>) {
+    const onGet = vi.fn().mockResolvedValue(null);
+    render(
+      <SelectBookPage
+        books={[ALICE]}
+        onOpen={vi.fn()}
+        onCreate={vi.fn()}
+        onRename={vi.fn()}
+        onDelete={vi.fn()}
+        serverBooks={{ books: [], problems: [], loading: false, onGet, ...serverBooks }}
+      />,
+    );
+    return onGet;
+  }
+
+  it("lists nothing when the servers have no other books", () => {
+    renderWithServers({});
+    expect(screen.queryByRole("heading", { name: "On your servers" })).toBeNull();
+  });
+
+  it("gets a book from a server", async () => {
+    const onGet = renderWithServers({ books: [FAMILY] });
+    expect(screen.getByText(/editor on https:\/\/sync\.example\.com/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Get Family" }));
+    expect(onGet).toHaveBeenCalledWith(FAMILY);
+  });
+
+  it("says why a book could not be got", async () => {
+    const onGet = renderWithServers({ books: [FAMILY] });
+    onGet.mockResolvedValue("You have no role on this book there.");
+    await userEvent.click(screen.getByRole("button", { name: "Get Family" }));
+    expect(await screen.findByText(/Could not get "Family": You have no role/)).toBeInTheDocument();
+  });
+
+  it("names a server that could not be asked", () => {
+    renderWithServers({ problems: [{ server: SERVER, message: "Log in to it on your profile." }] });
+    expect(screen.getByText(`${SERVER}: Log in to it on your profile.`)).toBeInTheDocument();
   });
 });

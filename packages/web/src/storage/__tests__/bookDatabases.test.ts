@@ -15,7 +15,12 @@ import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { IndexeddbPersistence } from "y-indexeddb";
 import * as Y from "yjs";
 import { beforeEach, describe, expect, it } from "vitest";
-import { deleteBookDatabases, loadBookDoc, writeBookName } from "../bookDatabases.ts";
+import {
+  deleteBookDatabases,
+  loadBookDoc,
+  storeServerBook,
+  writeBookName,
+} from "../bookDatabases.ts";
 import {
   bookDatabaseName,
   indexedDbExists,
@@ -169,5 +174,18 @@ describe("deleteBookDatabases — a database another tab holds open", () => {
 
     await expect(deleteBookDatabases(BOOK_ID)).rejects.toThrow("still open in another tab");
     held.close();
+  });
+});
+
+describe("storeServerBook", () => {
+  it("stores a server's copy so the book opens with it", async () => {
+    const onServer = new Y.Doc();
+    ensureBookMeta(onServer, { id: BOOK_ID, name: "From the server" }, 1234);
+    addIngredient(onServer, BUTTER);
+    await storeServerBook(BOOK_ID, Y.encodeStateAsUpdate(onServer));
+
+    const stored = await readIndexedDbDoc(bookDatabaseName(BOOK_ID));
+    expect(getBookMeta(stored)).toMatchObject({ name: "From the server", created_at: 1234 });
+    expect(getIngredients(stored).map((i) => i.name)).toEqual([BUTTER.name]);
   });
 });

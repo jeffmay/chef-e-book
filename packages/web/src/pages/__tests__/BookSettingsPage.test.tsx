@@ -125,3 +125,21 @@ describe("BookSettingsPage — deleting", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 });
+
+describe("BookSettingsPage — sharing", () => {
+  it("shows the sharing section between the name and deleting", () => {
+    render(
+      <BookSettingsPage
+        bookName="Alice"
+        onRename={vi.fn()}
+        onDelete={vi.fn()}
+        sharing={<section aria-label="Sharing">shared</section>}
+      />,
+    );
+    const sharing = screen.getByRole("region", { name: "Sharing" });
+    const del = screen.getByRole("button", { name: "Delete this book" });
+    const name = screen.getByLabelText(/Book name/);
+    expect(name.compareDocumentPosition(sharing) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(sharing.compareDocumentPosition(del) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+});

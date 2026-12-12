@@ -152,7 +152,7 @@ The app uses **React Router v7 in Framework mode** via `@react-router/dev/vite` 
 
 - **One document per book:** a recipe book is a single `Y.Doc` holding every root map (`book_meta`, `ingredients`, `containers`, `labels`, `recipe_labels`, `recipes`, `recipe_folders`, `sessions`, `session_item_states`, `book_settings`). `useBookDoc(bookId)` (`hooks/useYjsDoc.ts`) creates it and provides it through `BookDocContext` (`contexts/docContext.ts`); every `use*Store` hook reads it with `useBookDoc()` from that context. See `docs/single-document-book-plan.md` for the roadmap (migration, `book_meta`, device book registry, undo, export/import).
 - **Local persistence:** `y-indexeddb` (browser IndexedDB), one database named `book-<book_id>`. Data written by earlier builds under `kitchenware-<book_id>` and `recipes-<book_id>` is merged into the book document on open (`storage/legacyBookMigration.ts`, idempotent, written with `MIGRATION_ORIGIN` so it is never undoable) before `whenSynced` resolves; the old databases are left in place until a later release removes them
-- **Cross-browser sync:** Optional Node.js server. The web app does not sync with it yet (planned)
+- **Cross-browser sync:** Optional Node.js server. A book syncs with each of the user's linked servers that it is on (see Book Sync)
 - **Server:** Single `/sync` endpoint exchanges Yjs updates for a user's document and sends back updates to the default kitchenware list
 - **Conflict resolution:** On kitchenware conflicts, user is prompted to accept incoming, keep local, or rename local and accept incoming
 
@@ -222,7 +222,7 @@ Bearer` or the cookies, checks the token against the server's clock, and stores 
   (`writeBookAccessMirror`, keyed by `PUBLIC_URL`, `SERVER_ORIGIN`). `POST /sync` requires a token and
   returns `{ update, role }`: the first user to sync a book here becomes its owner (books stored before
   access lists existed included); a non-member gets 403; `checkBookUpdate` refuses any client change
-  to the mirror and any change at all from a viewer (compared by `Y.snapshot`, so deletions count).
+  to this server's own mirror (another server's mirror, brought by a device that syncs with both, passes) and any change at all from a viewer (compared by `Y.snapshot`, so deletions count).
   `/books`: `GET /` (my books with role and name), `GET /:id/owners` (any logged-in user),
   `GET /:id/access` (members), `POST /:id/requests` `{ role }` (one per user, the latest wins),
   `POST /:id/requests/:rid/approve` `{ role? }` and `PUT|DELETE /:id/members/:uid` (owners; a member may
@@ -324,6 +324,44 @@ unavailable`). A refusal is recorded on the account as a `SyncFailure` (written 
   another device approves it; `signAccountChanges` refuses to sign until then, and the profile says
   so.
 - The profile page's "Servers" section is `LinkedServers` (`components/linked_servers/`).
+
+### Book Sync (`useBookServerSync`)
+
+A book syncs with each of the user's linked servers **that it is on**: a server whose access list the
+book carries (the `book_access` mirror). A book is never uploaded by itself; "Put this book on
+<server>" on Book Settings does the first sync, which makes the user its owner there.
+
+- **The flow** is shared (`packages/shared/src/account/bookSync.ts`): `syncBookDoc({ api, doc,
+book_id, user_id })` sends the whole book (nothing when the mirror says the user is a viewer) and
+  applies the server's whole copy with `SERVER_ORIGIN`, so it is never undone and never sets off
+  another sync. A 403 is asked again without an update, which tells a viewer (whose role was just
+  lowered) from someone with no role (`no_role`). `fetchServerBook` fetches a book sending nothing.
+  `UserServerApi` has `syncBook`, `listBooks`, `bookOwners`, `bookAccess`, `requestRole` (answers
+  with the request), `approveRequest` and `declineRequest`.
+- `useBookServerSync(doc, whenSynced, bookId, userId, linked, deps?)`, run by `AuthenticatedShell`
+  and given to pages through `BookServersContext` (`useBookServers()`), syncs once the book has
+  loaded, `debounceMs` (2 s) after the last edit made here, when the page comes back into view,
+  every `pollMs` (30 s) while in view, and on `syncNow`; one pass at a time. Each server is a
+  `BookServer`: `on_server`, a `BookServerStatus` (`idle | syncing | synced | no_role | logged_out |
+refused | unavailable`), the mirrored `access`, the user's `role`, and `my_request`. It also
+  shares to a server, asks for a role, withdraws, approves (with a role) and declines; after each
+  it syncs that server so the mirror shows the result. `pendingRequests` counts requests on
+  servers where the user is an owner, shown on the nav menu's "Book Settings" item.
+- **Someone with no role cannot sync the book**, so their own request reaches them in the
+  server's answer to it (kept in memory until withdrawn or a role arrives) or in the mirror once an
+  owner on the same device syncs. A reload forgets it; asking again replaces it on the server.
+- **Book Settings → Sharing** is `BookServers` (`components/book_servers/`): per server, the
+  user's role and last sync, owners' requests with a role to grant, Approve and Decline; for no
+  role, the owners' names and "Ask for a role"; and "Put this book on …".
+- **Books on a server, not on this device** are listed on the book picker under "On your servers"
+  (`useServerBookList`, from `GET /books` on every linked server). "Get <book>" fetches it,
+  stores it in IndexedDB (`storeServerBook`, before the book is opened, so opening never seeds an
+  empty book with its own `book_meta` and kitchenware), and then lists and opens it
+  (`useBookRegistry().addBook`).
+- Web tests drive the fake server's book endpoints (`fakeUserServer`: `books`, `access`), which
+  check updates with `checkBookUpdate` and mirror the access list like the real server.
+  `e2e/ShareBook.spec.ts` runs two users on one device: one shares a book, the other asks for a role,
+  the first approves.
 - Web tests use `server/__tests__/fakeUserServer.ts`, an in-memory server that checks updates like
   the real one and skips the WebAuthn cryptography. `e2e/LinkServer.spec.ts` runs two browsers
   against the real server (Playwright starts it in memory) with Chrome's virtual authenticator.
@@ -334,11 +372,11 @@ unavailable`). A refusal is recorded on the account as a `SyncFailure` (written 
 
 Which books exist on this device, and which one is open, is device-local state kept in `localStorage` under `chefe_books` as `{ books: [{ id, name, created_at, last_opened_at }], active_book_id? }` (`packages/web/src/storage/bookRegistry.ts`, validated by `BookRegistry`). Each book's content is its own Yjs document in IndexedDB (`book-<id>`); the registry only says which exist here. One key holds the list and the active id so they cannot disagree. Reading keeps every valid entry and drops (with a warning) only a malformed one, so a single bad entry never hides the other books.
 
-- `useBookRegistry()` (`hooks/useBookRegistry.ts`) returns `books` (most recently opened first), `activeBook` (`null` shows the picker), and `createBook`, `openBook`, `closeBook`, `renameBook`, `deleteBook`. It reads once on the first render and writes every change through. An earlier build's single `ecookdeck_book` key is adopted as the open book and then removed.
+- `useBookRegistry()` (`hooks/useBookRegistry.ts`) returns `books` (most recently opened first), `activeBook` (`null` shows the picker), and `createBook`, `addBook` (a book fetched from a server), `openBook`, `closeBook`, `renameBook`, `deleteBook`. It reads once on the first render and writes every change through. An earlier build's single `ecookdeck_book` key is adopted as the open book and then removed.
 - **The document's name leads; the registry's name is a cache** so the picker and header can show it before the document loads. `useSyncBookName` copies `book_meta.name` into the cache when the document syncs and whenever it changes. The open book is renamed with `setBookName(doc, …)` (`RootContext.onRename`); a book that is not open with `writeBookName(id, name)`. Renaming never changes a book's id. Renaming also stamps `book_meta.updated_at`. `deleteBookDatabases` starts its deletes together, so a legacy database blocked by another tab can reject the call after the book's own database is already gone (the legacy ones only hold data already merged into the book).
 - `loadBookDoc(bookId)` (`storage/bookDatabases.ts`) opens another book's document without making it the open one, and its `dispose()` waits for pending writes. Never use it for the book open in this tab — use the live document. `deleteBookDatabases(id)` removes a book's document and the legacy databases (it rejects if another tab holds one open); `deleteBook` deletes the data **first** and only then forgets the book, so a failed delete leaves it listed to retry, and the picker shows why a rename or delete failed. Deleting is only offered from the picker, where no book is open.
 - `SelectBookPage` is the picker (list, "✎" rename, "✕" delete behind a `DeleteBookModal`, and a "Create book" form). The nav menu's "Switch Books" item returns to it, and the books listed under that item open directly. Its optional `error` prop shows why deleting the open book failed.
-- **Book settings** (`/settings`, `BookSettingsPage`, reached from the nav menu's "Book Settings" link) edits the open book: a name field closed with ↩/✔︎ (✔︎ calls `RootContext.onRename`; a blank name shows the shared `.field-error`; the field follows the book's current name until the user types) and a "Delete this book" button that opens `DeleteBookModal`. `RootContext` carries `bookId`, `bookName`, `onRename` and `onDelete`.
+- **Book settings** (`/settings`, `BookSettingsPage`, reached from the nav menu's "Book Settings" link) edits the open book: a name field closed with ↩/✔︎ (✔︎ calls `RootContext.onRename`; a blank name shows the shared `.field-error`; the field follows the book's current name until the user types) a "Sharing" section (`BookServers`, see Book Sync), and a "Delete this book" button that opens `DeleteBookModal`. `RootContext` carries `bookId`, `bookName`, `onRename` and `onDelete`.
 - **`DeleteBookModal`** (`components/delete_book_modal/`) is the one deletion confirmation, shared by the picker and the settings page. It says the delete cannot be undone on this device and is not applied automatically to other devices or a sync server; Enter cancels.
 - **Deleting the open book** (`Root.deleteOpenBook`): the open book's IndexedDB database is held open by this tab, so the delete cannot run while the book is mounted. `deleteOpenBook` records the id in a ref, calls `closeBook()` (which shows the picker and unmounts the shell, closing the database) and navigates to `/`; an effect then runs `deleteBook(id)` once `activeBook` is `null`. A failure is shown on the picker through `error`, with the book still listed to retry.
 - Tabs do not listen for `storage` events, so two tabs can disagree about the open book until reload.
@@ -617,7 +655,8 @@ shared model is in place, the server and web parts follow). In short:
 - **Book access mirror** (`yjs/bookAccessStore.ts`): the `book_access` root map of a book document,
   keyed by `ServerUrl` → that server's `BookAccess`, written only by servers with `SERVER_ORIGIN`
   (`yjs/origins.ts`). `readBookAccessMirror`, `readAllBookAccessMirrors`, `mirroredRole`.
-  `checkBookUpdate(state, update, role)` is the server's check. Outside the undo scope.
+  `checkBookUpdate(state, update, role, server)` is the server's check; it refuses only changes to that
+  server's own mirror, so a book on two servers can carry both. Outside the undo scope.
 - Tests build signed users with `testDevice(name, seedByte)` / `testUser(id, name)` /
   `testUserDoc(user, entries)` from `fixtures/account.ts` (deterministic keys, never for real use).
 

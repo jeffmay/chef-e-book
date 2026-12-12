@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import type { ReadonlyDeep } from "type-fest";
 import { AcceptOrCancelEditor } from "../components/accept_or_cancel_editor/AcceptOrCancelEditor.tsx";
 import { DeleteBookModal } from "../components/delete_book_modal/DeleteBookModal.tsx";
@@ -12,10 +12,13 @@ type BookSettingsPageProps = ReadonlyDeep<{
   onRename: (name: string) => void;
   /** Deletes the open book from this device and returns to the book picker. */
   onDelete: () => void;
-}>;
+}> & {
+  /** Where the book is shared, drawn between its name and deleting it. */
+  sharing?: ReactNode;
+};
 
 /** Settings for the open book: renaming it, and deleting it from this device. */
-export function BookSettingsPage({ bookName, onRename, onDelete }: BookSettingsPageProps) {
+export function BookSettingsPage({ bookName, onRename, onDelete, sharing }: BookSettingsPageProps) {
   // `null` means "show the book's current name", so a rename from elsewhere (an undo, another
   // device) shows up here instead of being masked by a stale draft.
   const [draft, setDraft] = useState<string | null>(null);
@@ -80,6 +83,8 @@ export function BookSettingsPage({ bookName, onRename, onDelete }: BookSettingsP
           </div>
         </AcceptOrCancelEditor>
       </section>
+
+      {sharing !== undefined && <div className="book-settings-section">{sharing}</div>}
 
       <section className="book-settings-section" aria-labelledby="book-settings-delete-heading">
         <h2 id="book-settings-delete-heading" className="book-settings-heading">

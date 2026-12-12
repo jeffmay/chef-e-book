@@ -6,6 +6,7 @@ import { EditActions } from "../components/edit_actions/EditActions.tsx";
 import { DeleteBookModal } from "../components/delete_book_modal/DeleteBookModal.tsx";
 import { EditButton } from "../components/row_actions/EditButton.tsx";
 import { RemoveButton } from "../components/row_actions/RemoveButton.tsx";
+import type { ServerBookEntry } from "../hooks/useServerBookList.ts";
 import type { BookRegistryEntry } from "../storage/bookRegistry.ts";
 import "./SelectBookPage.css";
 
@@ -20,6 +21,14 @@ type SelectBookPageProps = ReadonlyDeep<{
   error?: string | null;
   /** Who is using the device, and how to switch to someone else. */
   user?: { name: string; onSwitch: () => void };
+  /** The user's books on their servers that this device does not have yet. */
+  serverBooks?: {
+    books: ServerBookEntry[];
+    problems: { server: string; message: string }[];
+    loading: boolean;
+    /** Brings a book to this device and opens it; returns why it could not, or `null`. */
+    onGet: (book: ServerBookEntry) => Promise<string | null>;
+  };
 }>;
 
 export function SelectBookPage({
@@ -30,6 +39,7 @@ export function SelectBookPage({
   onDelete,
   error = null,
   user,
+  serverBooks,
 }: SelectBookPageProps) {
   const [name, setName] = useState("");
   const [renamingId, setRenamingId] = useState<RecipeBookId | null>(null);
@@ -38,6 +48,8 @@ export function SelectBookPage({
   const [actionError, setActionError] = useState<string | null>(null);
 
   /** Runs a rename or delete, showing why it failed instead of dropping the rejection. */
+  const [getting, setGetting] = useState<string | null>(null);
+
   async function run(what: string, action: () => void | Promise<void>) {
     setActionError(null);
     try {
@@ -135,6 +147,47 @@ export function SelectBookPage({
           </ul>
         </section>
       )}
+
+      {serverBooks !== undefined &&
+        (serverBooks.books.length > 0 ||
+          serverBooks.problems.length > 0 ||
+          serverBooks.loading) && (
+          <section className="select-book-page__servers" aria-labelledby="server-books-heading">
+            <h2 id="server-books-heading" className="book-list-heading">
+              On your servers
+            </h2>
+            {serverBooks.loading && <p role="status">Looking for your books…</p>}
+            <ul className="select-book-page__server-list">
+              {serverBooks.books.map((book) => (
+                <li key={book.book_id} className="select-book-page__server-book">
+                  <span>
+                    <strong>{book.name}</strong> ({book.role} on {book.server})
+                  </span>
+                  <button
+                    type="button"
+                    disabled={getting !== null}
+                    onClick={() => {
+                      setGetting(book.book_id);
+                      setActionError(null);
+                      void serverBooks.onGet(book).then((failure) => {
+                        setGetting(null);
+                        if (failure !== null)
+                          setActionError(`Could not get "${book.name}": ${failure}`);
+                      });
+                    }}
+                  >
+                    {getting === book.book_id ? "Getting…" : `Get ${book.name}`}
+                  </button>
+                </li>
+              ))}
+            </ul>
+            {serverBooks.problems.map((problem) => (
+              <p key={problem.server} className="select-book-page__server-problem">
+                {problem.server}: {problem.message}
+              </p>
+            ))}
+          </section>
+        )}
 
       <p className="select-book-subtitle">
         {books.length > 0 ? "Or start a new book." : "Enter the name of your book to get started."}

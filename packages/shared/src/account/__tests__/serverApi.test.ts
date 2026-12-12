@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { ServerUrl } from "../../types/account.ts";
-import { UserId } from "../../types/recipeBook.ts";
+import { fixedId } from "../../types/ids.ts";
+import { AccessRequestId } from "../../types/bookAccess.ts";
+import { RecipeBookId, UserId } from "../../types/recipeBook.ts";
 import { createUserServerApi, type ServerTransport } from "../serverApi.ts";
 
 const SERVER = ServerUrl.type.assert("https://sync.example.com");
@@ -127,5 +129,81 @@ describe("createUserServerApi", () => {
     const { api, sent } = scripted([{ status: 200, body: {} }]);
     await api.deleteDeviceRequest("dev/1");
     expect(sent[0]).toEqual({ method: "DELETE", path: "/users/device-requests/dev%2F1" });
+  });
+});
+
+describe("createUserServerApi — books", () => {
+  const BOOK = fixedId(RecipeBookId, "family");
+
+  it("syncs a book, sending the update only when there is one", async () => {
+    const { api, sent } = scripted([
+      { status: 200, body: { update: "AAAA", role: "owner" } },
+      { status: 200, body: { update: "AAAA", role: "viewer" } },
+    ]);
+    expect(await api.syncBook(BOOK, "AQI")).toEqual({
+      ok: true,
+      value: { update: "AAAA", role: "owner" },
+    });
+    await api.syncBook(BOOK);
+    expect(sent.map((r) => [r.method, r.path, r.body])).toEqual([
+      ["POST", "/sync", { book_id: BOOK, update: "AQI" }],
+      ["POST", "/sync", { book_id: BOOK }],
+    ]);
+  });
+
+  it("refuses a sync answer with an unknown role", async () => {
+    const { api } = scripted([{ status: 200, body: { update: "AAAA", role: "admin" } }]);
+    expect(await api.syncBook(BOOK)).toMatchObject({ ok: false, status: 200 });
+  });
+
+  it("asks for a role and reads back the request", async () => {
+    const request = {
+      id: fixedId(AccessRequestId, "req-1"),
+      user_id: ME.user_id,
+      user_name: "Ada",
+      role: "editor",
+      requested_at: 5,
+    };
+    const { api, sent } = scripted([{ status: 201, body: request }]);
+    expect(await api.requestRole(BOOK, "editor")).toMatchObject({ ok: true, value: request });
+    expect(sent[0]).toMatchObject({
+      method: "POST",
+      path: `/books/${BOOK}/requests`,
+      body: { role: "editor" },
+    });
+  });
+
+  it("approves with or without a role, and declines", async () => {
+    const id = fixedId(AccessRequestId, "req-1");
+    const { api, sent } = scripted([
+      { status: 200, body: {} },
+      { status: 200, body: {} },
+      { status: 200, body: {} },
+    ]);
+    expect(await api.approveRequest(BOOK, id)).toEqual({ ok: true, value: null });
+    await api.approveRequest(BOOK, id, "viewer");
+    await api.declineRequest(BOOK, id);
+    expect(sent.map((r) => [r.method, r.path, r.body])).toEqual([
+      ["POST", `/books/${BOOK}/requests/${id}/approve`, {}],
+      ["POST", `/books/${BOOK}/requests/${id}/approve`, { role: "viewer" }],
+      ["DELETE", `/books/${BOOK}/requests/${id}`, undefined],
+    ]);
+  });
+
+  it("lists books, owners and access", async () => {
+    const { api } = scripted([
+      { status: 200, body: { books: [{ book_id: BOOK, role: "owner", name: null }] } },
+      { status: 200, body: { owners: [ME] } },
+      {
+        status: 200,
+        body: { members: [{ ...ME, role: "owner", added_at: 1 }], requests: [] },
+      },
+    ]);
+    expect(await api.listBooks()).toMatchObject({ ok: true });
+    expect(await api.bookOwners(BOOK)).toMatchObject({ ok: true, value: { owners: [ME] } });
+    expect(await api.bookAccess(BOOK)).toMatchObject({
+      ok: true,
+      value: { members: [{ user_id: ME.user_id, role: "owner" }] },
+    });
   });
 });

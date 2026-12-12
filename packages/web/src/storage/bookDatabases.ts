@@ -1,4 +1,4 @@
-import { ensureBookMeta, setBookName, type RecipeBookId } from "@recipe-book/shared";
+import { ensureBookMeta, SERVER_ORIGIN, setBookName, type RecipeBookId } from "@recipe-book/shared";
 import { IndexeddbPersistence } from "y-indexeddb";
 import * as Y from "yjs";
 import {
@@ -86,4 +86,18 @@ function deleteDatabase(name: string): Promise<void> {
 export async function deleteBookDatabases(bookId: RecipeBookId): Promise<void> {
   if (typeof indexedDB === "undefined") return;
   await Promise.all([bookDatabaseName(bookId), ...legacyDatabaseNames(bookId)].map(deleteDatabase));
+}
+
+/**
+ * Stores a book fetched from a server on this device, before it is opened: opening a book with no
+ * content would write its own `book_meta` and default kitchenware, which would then clash with the
+ * server's. Written with `SERVER_ORIGIN`, like every sync.
+ */
+export async function storeServerBook(bookId: RecipeBookId, update: Uint8Array): Promise<void> {
+  const book = await loadBookDoc(bookId);
+  try {
+    Y.applyUpdate(book.doc, update, SERVER_ORIGIN);
+  } finally {
+    await book.dispose();
+  }
 }
