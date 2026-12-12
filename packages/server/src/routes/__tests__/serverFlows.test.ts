@@ -156,6 +156,53 @@ describe("linking a server", () => {
   });
 });
 
+describe("two users sharing a browser", () => {
+  it("never syncs one user's account with the other's session", async () => {
+    const server = createTestServer();
+    const ada = await linked(server);
+    const bob = testUser("bob", "Bob", testDevice("bob", 2));
+    const bobDoc = testUserDoc(bob);
+    // Bob uses the same browser, so Ada's session cookie is the one it sends.
+    const asBob = createUserServerApi({
+      server: ISSUER,
+      clientId: CLIENT_ID,
+      transport: testTransport(server, ada.jar),
+      userId: bob.user_id,
+    });
+    expect(await syncUserDoc({ api: asBob, doc: bobDoc, user_id: bob.user_id })).toEqual({
+      status: "logged_out",
+    });
+    expect(getSyncFailures(bobDoc)).toEqual([]);
+    expect(await asBob.me()).toMatchObject({ ok: false, status: 401 });
+
+    // Joining as Bob still works: the other user's session is simply not used for him.
+    const joined = await linkServer({
+      api: asBob,
+      authenticator: browser(server).authenticator,
+      sign: signer(bob),
+      doc: bobDoc,
+      user_id: bob.user_id,
+      username: "bob",
+    });
+    expect(joined).toMatchObject({ ok: true });
+    expect(await asBob.me()).toMatchObject({ ok: true, value: { user_id: bob.user_id } });
+  });
+
+  it("acts for the user named, when the session is theirs", async () => {
+    const server = createTestServer();
+    const ada = await linked(server);
+    const asAda = createUserServerApi({
+      server: ISSUER,
+      clientId: CLIENT_ID,
+      transport: testTransport(server, ada.jar),
+      userId: ADA.user_id,
+    });
+    expect(await syncUserDoc({ api: asAda, doc: ada.doc, user_id: ADA.user_id })).toEqual({
+      status: "synced",
+    });
+  });
+});
+
 describe("syncing the account", () => {
   it("sends a rename and gets the server's copy back", async () => {
     const server = createTestServer();

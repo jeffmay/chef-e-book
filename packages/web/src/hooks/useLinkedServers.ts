@@ -79,7 +79,8 @@ export interface LinkedServersStore {
 
 /** What the hook talks to; tests swap in fakes. */
 export type LinkedServersDeps = {
-  apiFor: (server: ServerUrl) => UserServerApi;
+  /** The server's API, acting for `userId` (so another user's session cookie is never used). */
+  apiFor: (server: ServerUrl, userId: UserId) => UserServerApi;
   authenticator: PasskeyAuthenticator;
   discover: typeof discoverServer;
   sign: (
@@ -127,14 +128,17 @@ export function useLinkedServers(
     canApprove.current = deviceOnAccount;
   }, [deviceOnAccount]);
 
-  const apiFor = useCallback((server: ServerUrl) => {
-    let api = apis.current.get(server);
-    if (api === undefined) {
-      api = depsRef.current.apiFor(server);
-      apis.current.set(server, api);
-    }
-    return api;
-  }, []);
+  const apiFor = useCallback(
+    (server: ServerUrl) => {
+      let api = apis.current.get(server);
+      if (api === undefined) {
+        api = depsRef.current.apiFor(server, userId);
+        apis.current.set(server, api);
+      }
+      return api;
+    },
+    [userId],
+  );
 
   const setStatus = useCallback((server: ServerUrl, status: ServerStatus) => {
     setStatuses((prev) => new Map(prev).set(server, status));
