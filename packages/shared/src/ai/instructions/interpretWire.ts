@@ -47,6 +47,10 @@ export type InterpretedBlock = typeof InterpretedBlock.type.infer;
 /** Only the blocks that are steps: text that is not one is left out. */
 export const InterpretInstructionsResponse = Companion(
   "InterpretInstructionsResponse",
-  type({ blocks: InterpretedBlock.type.array() }),
+  type({
+    blocks: InterpretedBlock.type.array(),
+    /** The ids of the blocks the model could not answer about in time, or at all. */
+    "skipped?": "string[]",
+  }),
 );
 export type InterpretInstructionsResponse = typeof InterpretInstructionsResponse.type.infer;

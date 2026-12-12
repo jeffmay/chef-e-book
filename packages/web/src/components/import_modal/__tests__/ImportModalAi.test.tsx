@@ -1,5 +1,6 @@
 import {
   addIngredient,
+  AI_SKIPPED_NOTE,
   type AiStatusResponse,
   createBookUndoManager,
   createRecipe,
@@ -8,6 +9,7 @@ import {
   exportRecipes,
   fixedId,
   getIngredients,
+  getLabels,
   getRecipes,
   type Ingredient,
   IngredientId,
@@ -350,6 +352,114 @@ async function retarget(user: User, child: string, name: string) {
   await user.type(targetField(child), name);
   await user.click(screen.getByText(`New ingredient "${name}"`));
 }
+
+describe("what the model skips", () => {
+  const skippedList = () => screen.getByRole("group", { name: /^Skipped by AI/ });
+  const labelsOf = (name: string) => {
+    const wanted = getIngredients(doc).find((i) => i.name === name)?.labels;
+    return getLabels(doc)
+      .filter((label) => wanted?.has(label.id))
+      .map((label) => label.name);
+  };
+
+  it("lists a skipped ingredient, and imports it labelled as one undo step", async () => {
+    client.organizeIngredients.mockResolvedValue({
+      ok: true,
+      value: { suggestions: [under(CHEDDAR_ID)], skipped: [CREAM_ID] },
+    });
+    const user = await renderModal();
+    await organize(user);
+
+    await screen.findByRole("group", { name: "AI suggestions" });
+    expect(skippedList()).toHaveTextContent('Cream Cheese — gets the label "ai-skipped"');
+    await user.click(screen.getByRole("button", { name: "Import" }));
+
+    expect(skippedList()).toHaveTextContent('Cream Cheese — labelled "ai-skipped"');
+    expect(labelsOf("Cream Cheese")).toEqual(["ai-skipped"]);
+    expect(labelsOf("Cheddar Cheese")).toEqual([]);
+
+    act(() => {
+      undoManager.undo();
+    });
+    expect(getLabels(doc)).toEqual([]);
+  });
+
+  it("says a skipped ingredient the book has is left untouched", async () => {
+    addIngredient(doc, ingredient(CHEDDAR_ID, "Cheddar Cheese"));
+    client.organizeIngredients.mockResolvedValue({
+      ok: true,
+      value: { suggestions: [], skipped: [CHEDDAR_ID] },
+    });
+    const user = await renderModal();
+    await organize(user);
+
+    expect(await screen.findByRole("group", { name: /^Skipped by AI/ })).toHaveTextContent(
+      "Cheddar Cheese — already in your book, left untouched",
+    );
+    await user.click(screen.getByRole("button", { name: "Import" }));
+
+    expect(labelsOf("Cheddar Cheese")).toEqual([]);
+  });
+
+  it("keeps the text of a skipped block, with a note", async () => {
+    client.interpretInstructions.mockResolvedValue({
+      ok: true,
+      value: { blocks: [], skipped: [BLOCK_ID] },
+    });
+    const user = await renderModal("recipes");
+    await user.upload(screen.getByLabelText("Export file"), recipeFile());
+    await user.click(await screen.findByRole("checkbox", { name: "Use server AI" }));
+    await user.click(screen.getByRole("checkbox", { name: "Interpret instructions" }));
+    await user.click(screen.getByRole("button", { name: "Next" }));
+
+    expect(await screen.findByRole("group", { name: /^Skipped by AI/ })).toHaveTextContent(
+      "Toast: Grate the cheese. Bake for 10 minutes.",
+    );
+    await user.click(screen.getByRole("button", { name: "Import" }));
+
+    expect(getRecipes(doc)[0]?.versions.at(-1)?.sections[0]?.contents).toMatchObject([
+      { kind: "text_block", notes: [AI_SKIPPED_NOTE] },
+    ]);
+    expect(skippedList()).toHaveTextContent("Toast");
+  });
+
+  it("counts what has been skipped while it is still asking", async () => {
+    client.organizeIngredients.mockResolvedValue({
+      ok: true,
+      value: { suggestions: [], skipped: [CREAM_ID] },
+    });
+    client.interpretInstructions.mockReturnValue(new Promise(() => {}));
+    const user = await renderModal("recipes");
+    const source = new Y.Doc();
+    addIngredient(source, ingredient(CREAM_ID, "Cream Cheese"));
+    const recipe = createRecipe(source, {
+      title: "Toast",
+      description: "v1",
+      sections: [
+        {
+          kind: "section",
+          id: fixedId(SectionItemId, "method"),
+          contents: [
+            { kind: "ingredient", id: fixedId(SectionItemId, "row"), ingredient_id: CREAM_ID },
+            { kind: "text_block", id: BLOCK_ID, text: "Spread it." },
+          ],
+        },
+      ],
+    });
+    const file = new File(
+      [serializeRecipeBookExport(exportRecipes(source, [recipe.id]))],
+      "toast.json",
+      { type: "application/json" },
+    );
+    await user.upload(screen.getByLabelText("Export file"), file);
+    await user.click(await screen.findByRole("checkbox", { name: "Use server AI" }));
+    await user.click(screen.getByRole("checkbox", { name: "Organize ingredients" }));
+    await user.click(screen.getByRole("checkbox", { name: "Interpret instructions" }));
+    await user.click(screen.getByRole("button", { name: "Next" }));
+
+    expect(await screen.findByText("Skipped so far: 1")).toBeInTheDocument();
+  });
+});
 
 describe("editing a suggestion", () => {
   async function toPreview() {

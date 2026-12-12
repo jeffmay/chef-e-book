@@ -41,9 +41,7 @@ export function createAiRouter(runner: AiRunner): Router {
       res.status(400).json({ error: body.errors.summary });
       return;
     }
-    await answer(res, async (signal) => ({
-      suggestions: await organizeIngredients(runner, body.items, signal),
-    }));
+    await answer(res, (signal) => organizeIngredients(runner, body.items, signal));
   });
 
   // POST /ai/interpret-instructions — reads steps out of one recipe's blocks of text
@@ -53,9 +51,7 @@ export function createAiRouter(runner: AiRunner): Router {
       res.status(400).json({ error: body.errors.summary });
       return;
     }
-    await answer(res, async (signal) => ({
-      blocks: await interpretInstructions(runner, body, signal),
-    }));
+    await answer(res, (signal) => interpretInstructions(runner, body, signal));
   });
 
   return router;

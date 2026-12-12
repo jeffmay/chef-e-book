@@ -18,7 +18,16 @@ type FetchInit = NonNullable<Parameters<typeof fetch>[1]>;
 
 const STATUS_TIMEOUT_MS = 5000;
 
-const ChatResponse = Companion("ChatResponse", type({ message: { content: "string" } }));
+type Sampling = Readonly<{ temperature: number; seed: number; repeat_penalty?: number }>;
+
+const FIRST_TRY: Sampling = { temperature: 0, seed: 0 };
+/** Asking the same way again would only get the same answer. */
+const SECOND_TRY: Sampling = { temperature: 0.3, seed: 1, repeat_penalty: 1.15 };
+
+const ChatResponse = Companion(
+  "ChatResponse",
+  type({ message: { content: "string" }, "done_reason?": "string" }),
+);
 
 const TagsResponse = Companion("TagsResponse", type({ models: type({ name: "string" }).array() }));
 
@@ -71,8 +80,9 @@ export function createOllamaRunner(options: OllamaRunnerOptions): AiRunner {
   }
 
   async function attempt<C extends AnyCompanion>(
-    { system, prompt, schema, signal }: GenerateObjectRequest<C>,
+    { system, prompt, schema, maxTokens, signal }: GenerateObjectRequest<C>,
     format: unknown,
+    sampling: Sampling,
   ): Promise<C["type"]["infer"]> {
     const body = JSON.stringify({
       model,
@@ -82,7 +92,9 @@ export function createOllamaRunner(options: OllamaRunnerOptions): AiRunner {
       ],
       stream: false,
       format,
-      options: { temperature: 0, seed: 0 },
+      // A thinking model would otherwise spend most of its time on reasoning nobody reads
+      think: false,
+      options: { ...sampling, ...(maxTokens !== undefined && { num_predict: maxTokens }) },
     });
     const reply = validate(
       ChatResponse,
@@ -94,6 +106,9 @@ export function createOllamaRunner(options: OllamaRunnerOptions): AiRunner {
       ),
     );
     if (isInvalid(reply)) throw new AiRunnerError("invalid_output", reply.message);
+    if (reply.done_reason === "length") {
+      throw new AiRunnerError("invalid_output", "The model's answer ran too long and was cut off.");
+    }
 
     let content: unknown;
     try {
@@ -138,11 +153,11 @@ export function createOllamaRunner(options: OllamaRunnerOptions): AiRunner {
       return limit(async () => {
         generate.signal?.throwIfAborted();
         try {
-          return await attempt(generate, format);
+          return await attempt(generate, format, FIRST_TRY);
         } catch (error) {
           // A malformed answer is worth one more try; other failures would only repeat
           if (!(error instanceof AiRunnerError) || error.reason !== "invalid_output") throw error;
-          return attempt(generate, format);
+          return attempt(generate, format, SECOND_TRY);
         }
       });
     },

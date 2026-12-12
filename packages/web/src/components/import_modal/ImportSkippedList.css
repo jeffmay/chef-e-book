@@ -1,0 +1,23 @@
+.import-skipped-list {
+  border: var(--border-width) solid var(--color-border);
+  padding: var(--spacing-xs) var(--spacing-sm);
+  margin: 0;
+  min-width: 0;
+}
+
+/* Scrolls on its own, vertically only. */
+.import-skipped-list-items {
+  max-height: 30vh;
+  overflow-y: auto;
+  overflow-x: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.import-skipped-list-item {
+  overflow-wrap: anywhere;
+}

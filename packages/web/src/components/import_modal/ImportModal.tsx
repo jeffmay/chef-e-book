@@ -18,7 +18,9 @@ import {
   RecipeId,
   type RecipeMatchAction,
   servingPhraseMerges,
+  type SkippedRow,
   type SuggestionEdit,
+  tagSkippedItems,
   readExportSource,
   readImportFile,
   restrictBundleToIngredients,
@@ -94,6 +96,8 @@ export function ImportModal({ scope, onClose }: ImportModalProps) {
     {},
   );
   const [applied, setApplied] = useState<ImportPlan | null>(null);
+  /** What the AI skipped, among what was imported. */
+  const [appliedSkipped, setAppliedSkipped] = useState<SkippedRow[]>([]);
   const { status: aiStatus, recheck: recheckAi } = useServerAiStatus();
   const [useAi, setUseAi] = useState(false);
   const [organize, setOrganize] = useState(false);
@@ -135,7 +139,7 @@ export function ImportModal({ scope, onClose }: ImportModalProps) {
   /** The bundle with the accepted AI suggestions applied to it, as the book is now. */
   const withSuggestions = useCallback(
     (original: ReadonlyDeep<RecipeBookExport>) => {
-      if (suggestions === null) return { bundle: original, rows: null };
+      if (suggestions === null) return { bundle: original, rows: null, skipped: [] };
       const instructions = applyInstructionSuggestions(
         original,
         aiWork.interpret ?? [],
@@ -143,15 +147,19 @@ export function ImportModal({ scope, onClose }: ImportModalProps) {
         { rejected },
       );
       // After the steps, so that a merge also repoints the ingredients they use
-      const parents = applyParentSuggestions(
-        instructions.bundle,
-        readExportSource(doc),
-        suggestions.parents ?? [],
-        { rejected, edits, overwrite: overwriteKitchenware },
-      );
+      const book = readExportSource(doc);
+      const parents = applyParentSuggestions(instructions.bundle, book, suggestions.parents ?? [], {
+        rejected,
+        edits,
+        overwrite: overwriteKitchenware,
+      });
+      const tagged = tagSkippedItems(parents.bundle, original, book, suggestions.skipped, {
+        overwrite: overwriteKitchenware,
+      });
       return {
-        bundle: parents.bundle,
+        bundle: tagged.bundle,
         rows: { parents: parents.rows, instructions: instructions.rows },
+        skipped: tagged.rows,
       };
     },
     [suggestions, aiWork, rejected, edits, overwriteKitchenware, doc],
@@ -162,6 +170,7 @@ export function ImportModal({ scope, onClose }: ImportModalProps) {
     return {
       plan: planImportIntoDoc(doc, enhanced.bundle, optionsAt(Date.now())),
       suggestionRows: enhanced.rows,
+      skippedRows: enhanced.skipped,
       /** What a suggestion can be pointed at. */
       existingNames: [...readExportSource(doc).ingredients, ...bundle.ingredients].map(
         (i) => i.name,
@@ -290,6 +299,7 @@ export function ImportModal({ scope, onClose }: ImportModalProps) {
       setSuggestions({
         parents: organizing && organizing.suggestions,
         instructions: work.interpret && [],
+        skipped: { ingredients: [], blocks: [] },
       });
     }
     setStep("preview");
@@ -325,7 +335,15 @@ export function ImportModal({ scope, onClose }: ImportModalProps) {
   // ----- step: preview -> done --------------------------------------------------------------
   function runImport() {
     if (bundle === null) return;
-    const result = importNow(withSuggestions(bundle).bundle, optionsAt(Date.now()), bookUndo);
+    const enhanced = withSuggestions(bundle);
+    const result = importNow(enhanced.bundle, optionsAt(Date.now()), bookUndo);
+    // A recipe left out of the import has nothing to come back to
+    const left = new Set(
+      result.rows
+        .filter((r) => r.entity === "recipe" && r.action === "skip")
+        .map((r) => r.incoming_id),
+    );
+    setAppliedSkipped(enhanced.skipped.filter((r) => r.kind !== "block" || !left.has(r.recipe_id)));
     setApplied(result);
     setStep("done");
   }
@@ -429,6 +447,7 @@ export function ImportModal({ scope, onClose }: ImportModalProps) {
         overwriteKitchenware={overwriteKitchenware}
         suggestionRows={preview?.suggestionRows?.parents ?? null}
         instructionRows={preview?.suggestionRows?.instructions ?? []}
+        skippedRows={preview?.skippedRows ?? []}
         rejected={rejected}
         existingNames={preview?.existingNames ?? []}
         hasRecipes={(bundle?.recipes.length ?? 0) > 0}
@@ -456,5 +475,7 @@ export function ImportModal({ scope, onClose }: ImportModalProps) {
   }
 
   // step === "done"
-  return <ImportDoneStep title={title} applied={applied} onClose={onClose} />;
+  return (
+    <ImportDoneStep title={title} applied={applied} skipped={appliedSkipped} onClose={onClose} />
+  );
 }

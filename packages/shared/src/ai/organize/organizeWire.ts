@@ -62,6 +62,10 @@ export type ParentSuggestion = typeof ParentSuggestion.type.infer;
 /** Only the changes worth making: an ingredient best left alone has no suggestion. */
 export const OrganizeIngredientsResponse = Companion(
   "OrganizeIngredientsResponse",
-  type({ suggestions: ParentSuggestion.type.array() }),
+  type({
+    suggestions: ParentSuggestion.type.array(),
+    /** The ids of the ingredients the model could not answer about in time, or at all. */
+    "skipped?": "string[]",
+  }),
 );
 export type OrganizeIngredientsResponse = typeof OrganizeIngredientsResponse.type.infer;

@@ -114,7 +114,7 @@ describe("POST /ai/organize-ingredients", () => {
       .post("/ai/organize-ingredients")
       .send({ items });
 
-    expect(response.body).toEqual({ suggestions: [] });
+    expect(response.body).toEqual({ suggestions: [], skipped: [] });
   });
 
   it("does not take a sibling for a parent", async () => {
@@ -148,12 +148,32 @@ describe("POST /ai/organize-ingredients", () => {
     expect(prompts).toHaveLength(3);
   });
 
-  it("keeps the other batches when one answer is garbled", async () => {
+  it.each(["timeout", "invalid_output"] as const)(
+    "asks one at a time after a %s, and skips only the ingredient at fault",
+    async (reason) => {
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      const { runner, prompts } = fakeRunner((prompt) => {
+        if (prompt.includes('"Salt 3"')) throw new AiRunnerError(reason, "stuck");
+        return { answers: [{ item: 1, decision: "existing", candidate: 1 }] };
+      });
+      const many = Array.from({ length: 11 }, (_, i) => item(`i${i}`, `Salt ${i}`, ["s", "Salt"]));
+
+      const response = await request(createTestApp(runner))
+        .post("/ai/organize-ingredients")
+        .send({ items: many });
+
+      expect(response.status).toBe(200);
+      expect(response.body.skipped).toEqual(["i3"]);
+      // The nine others of the failed prompt, and the one in the next
+      expect(response.body.suggestions).toHaveLength(10);
+      expect(prompts).toHaveLength(12);
+    },
+  );
+
+  it("does not carry on when the model cannot be reached", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
-    let call = 0;
-    const { runner } = fakeRunner(() => {
-      if (call++ === 0) throw new AiRunnerError("invalid_output", "nonsense");
-      return { answers: [{ item: 1, decision: "existing", candidate: 1 }] };
+    const { runner, prompts } = fakeRunner(() => {
+      throw new AiRunnerError("unavailable", "gone");
     });
     const many = Array.from({ length: 11 }, (_, i) => item(`i${i}`, `Salt ${i}`, ["s", "Salt"]));
 
@@ -161,9 +181,8 @@ describe("POST /ai/organize-ingredients", () => {
       .post("/ai/organize-ingredients")
       .send({ items: many });
 
-    expect(response.body.suggestions).toEqual([
-      { item_id: "i10", decision: "existing", parent_id: "s" },
-    ]);
+    expect(response.status).toBe(503);
+    expect(prompts).toHaveLength(1);
   });
 
   it("answers 503 with the reason when the model cannot be reached", async () => {
@@ -242,10 +261,26 @@ describe("POST /ai/interpret-instructions", () => {
           ],
         },
       ],
+      skipped: [],
     });
     expect(prompts).toHaveLength(2);
     expect(prompts[0]).toContain('Ingredients: 1 "Flour", 2 "Egg"');
     expect(prompts[1]).toContain('Block 1: "Lovely with tea."');
+  });
+
+  it("skips only the block that times out", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { runner } = fakeRunner((prompt) => {
+      if (prompt.includes("Beat")) throw new AiRunnerError("timeout", "stuck");
+      return { blocks: [{ block: 1, steps: [{ action: "Serve", text: "Lovely with tea." }] }] };
+    });
+
+    const response = await request(createTestApp(runner))
+      .post("/ai/interpret-instructions")
+      .send(body);
+
+    expect(response.body.skipped).toEqual(["one"]);
+    expect(response.body.blocks).toMatchObject([{ id: "two" }]);
   });
 
   it("rejects a body without blocks", async () => {

@@ -7,6 +7,7 @@ import {
   ORGANIZE_BATCH_SIZE,
   type OrganizeItem,
   type ParentSuggestion,
+  type SkippedItems,
 } from "@recipe-book/shared";
 import { useEffect, useRef, useState } from "react";
 import type { ReadonlyDeep } from "type-fest";
@@ -24,6 +25,8 @@ export type AiWork = {
 export type AiAnswers = {
   parents: ParentSuggestion[] | null;
   instructions: InterpretedRecipe[] | null;
+  /** What the server could not get an answer about. */
+  skipped: SkippedItems;
 };
 
 export type ImportAiProgressProps = ReadonlyDeep<{
@@ -52,14 +55,22 @@ export function ImportAiProgress({
 }: ImportAiProgressProps) {
   const [organized, setOrganized] = useState(0);
   const [interpreted, setInterpreted] = useState(0);
+  const [skippedCount, setSkippedCount] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   // Answers so far, kept across retries
-  const answeredRef = useRef({
+  const answeredRef = useRef<{
+    organized: number;
+    interpreted: number;
+    parents: ParentSuggestion[];
+    instructions: InterpretedRecipe[];
+    skipped: SkippedItems;
+  }>({
     organized: 0,
     interpreted: 0,
-    parents: [] as ParentSuggestion[],
-    instructions: [] as InterpretedRecipe[],
+    parents: [],
+    instructions: [],
+    skipped: { ingredients: [], blocks: [] },
   });
 
   // The effect must not restart just because the parent made a new callback
@@ -84,6 +95,8 @@ export function ImportAiProgress({
           return;
         }
         answered.parents.push(...result.value.suggestions);
+        answered.skipped.ingredients.push(...(result.value.skipped ?? []));
+        setSkippedCount(answered.skipped.ingredients.length + answered.skipped.blocks.length);
         answered.organized = start + batch.length;
         setOrganized(answered.organized);
       }
@@ -91,6 +104,7 @@ export function ImportAiProgress({
       const jobs = work.interpret ?? [];
       for (let job = jobs[answered.interpreted]; job; job = jobs[answered.interpreted]) {
         const blocks: InterpretedBlock[] = [];
+        const skippedBlocks: SkippedItems["blocks"] = [];
         for (let start = 0; start < job.blocks.length; start += INTERPRET_BLOCK_LIMIT) {
           const result = await interpretInstructions(
             {
@@ -106,15 +120,21 @@ export function ImportAiProgress({
             return;
           }
           blocks.push(...result.value.blocks);
+          for (const blockId of result.value.skipped ?? []) {
+            skippedBlocks.push({ recipe_id: job.recipe_id, block_id: blockId });
+          }
         }
         answered.instructions.push({ recipe_id: job.recipe_id, blocks });
+        answered.skipped.blocks.push(...skippedBlocks);
         answered.interpreted++;
         setInterpreted(answered.interpreted);
+        setSkippedCount(answered.skipped.ingredients.length + answered.skipped.blocks.length);
       }
 
       onDoneRef.current({
         parents: work.organize === null ? null : answered.parents,
         instructions: work.interpret === null ? null : answered.instructions,
+        skipped: answered.skipped,
       });
     })();
     return () => controller.abort();
@@ -152,6 +172,7 @@ export function ImportAiProgress({
               Interpreting instructions: {interpreted} of {work.interpret.length} recipes
             </p>
           )}
+          {skippedCount > 0 && <p>Skipped so far: {skippedCount}</p>}
         </div>
         {error !== null && (
           <p className="field-error" role="alert">

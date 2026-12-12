@@ -17,6 +17,8 @@ export type GenerateObjectRequest<C extends AnyCompanion> = Readonly<{
   prompt: string;
   /** The shape the answer must have. It is sent to the model and checked on the way back. */
   schema: C;
+  /** The most the model may write. A model stuck repeating itself is cut off here, not by the clock. */
+  maxTokens?: number;
   signal?: AbortSignal;
 }>;
 

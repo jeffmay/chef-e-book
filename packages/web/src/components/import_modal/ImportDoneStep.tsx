@@ -1,17 +1,19 @@
-import { type ImportPlan, summarizeImportPlan } from "@recipe-book/shared";
+import { type ImportPlan, type SkippedRow, summarizeImportPlan } from "@recipe-book/shared";
 import type { ReadonlyDeep } from "type-fest";
 import { Modal } from "../modal/Modal.tsx";
+import { ImportSkippedList } from "./ImportSkippedList.tsx";
 import { keepOpen } from "./keepOpen.ts";
 
 export type ImportDoneStepProps = ReadonlyDeep<{
   title: string;
   applied: ImportPlan | null;
+  skipped: SkippedRow[];
   /** Closes the import, from a button: see `keepOpen`. */
   onClose: () => void;
 }>;
 
 /** What the import did. */
-export function ImportDoneStep({ title, applied, onClose }: ImportDoneStepProps) {
+export function ImportDoneStep({ title, applied, skipped, onClose }: ImportDoneStepProps) {
   const result = applied === null ? null : summarizeImportPlan(applied, "done");
   return (
     <Modal
@@ -33,6 +35,7 @@ export function ImportDoneStep({ title, applied, onClose }: ImportDoneStepProps)
             ))}
           </>
         )}
+        <ImportSkippedList rows={skipped} done />
         <p>"Undo" in the header takes the whole import back.</p>
       </div>
     </Modal>

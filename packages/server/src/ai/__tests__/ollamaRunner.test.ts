@@ -58,6 +58,30 @@ describe("createOllamaRunner generateObject", () => {
     });
   });
 
+  it("turns thinking off and limits the answer's length when asked to", async () => {
+    const fetchStub = vi.fn<typeof fetch>().mockResolvedValue(chatReply('{"greeting":"hi"}'));
+
+    await createRunner(fetchStub).generateObject({ ...REQUEST, maxTokens: 50 });
+
+    expect(requestBody(fetchStub)).toMatchObject({ think: false, options: { num_predict: 50 } });
+  });
+
+  it("asks differently after an answer that was cut off", async () => {
+    const fetchStub = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        Response.json({ message: { content: '{"greeting":"hi"}' }, done_reason: "length" }),
+      )
+      .mockResolvedValueOnce(chatReply('{"greeting":"hello"}'));
+
+    await expect(createRunner(fetchStub).generateObject(REQUEST)).resolves.toEqual({
+      greeting: "hello",
+    });
+    expect(requestBody(fetchStub, 1)).toMatchObject({
+      options: { temperature: 0.3, seed: 1, repeat_penalty: 1.15 },
+    });
+  });
+
   it("asks again once when the answer does not match the schema", async () => {
     const fetchStub = vi
       .fn<typeof fetch>()

@@ -31,7 +31,7 @@ describe("parseServerConfig", () => {
     expect(parseServerConfig({})).toMatchObject({
       AI_ENGINE: "ollama",
       OLLAMA_URL: "http://localhost:11434",
-      OLLAMA_MODEL: "qwen2.5:3b",
+      OLLAMA_MODEL: "gemma4",
       AI_TIMEOUT_MS: 30000,
       AI_MAX_CONCURRENCY: 1,
       CORS_ORIGINS: "http://localhost:5173",
