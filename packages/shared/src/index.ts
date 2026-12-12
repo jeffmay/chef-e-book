@@ -74,4 +74,5 @@ export * from "./account/userDoc.ts";
 export * from "./account/deviceRequest.ts";
 export * from "./account/serverApi.ts";
 export * from "./account/serverFlows.ts";
+export * from "./account/bookSync.ts";
 export * from "./fixtures/account.ts";

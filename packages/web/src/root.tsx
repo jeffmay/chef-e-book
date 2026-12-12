@@ -24,6 +24,9 @@ import { UserMenu } from "./components/UserMenu.tsx";
 import { UserContext, useCurrentUser, type UserContextValue } from "./contexts/userContext.ts";
 import { useDeviceUsers, type DeviceUsersStore } from "./hooks/useDeviceUsers.ts";
 import { SERVER_URL } from "./config.ts";
+import { BookServersContext } from "./contexts/bookServersContext.ts";
+import { useBookServerSync } from "./hooks/useBookServerSync.ts";
+import { useServerBookList } from "./hooks/useServerBookList.ts";
 import { useLinkedServers } from "./hooks/useLinkedServers.ts";
 import { useUserAccount } from "./hooks/useUserAccount.ts";
 import type { UserRegistryEntry } from "./storage/userRegistry.ts";
@@ -89,7 +92,14 @@ function AuthenticatedShell({
   // One history for the whole book; it lives here so it survives page navigation.
   const bookUndo = useBookUndoManager(bookDoc.doc);
   const navigate = useNavigate();
-  const { user, switchUser } = useCurrentUser();
+  const { user, account, switchUser } = useCurrentUser();
+  const bookServers = useBookServerSync(
+    bookDoc.doc,
+    bookDoc.whenSynced,
+    book.id,
+    user.id,
+    account?.servers,
+  );
 
   // Renaming writes the book's own document, which keeps the book's id; the registry's cached name
   // follows through `useSyncBookName`.
@@ -104,35 +114,38 @@ function AuthenticatedShell({
 
   return (
     <BookDocContext.Provider value={bookDoc}>
-      <BookUndoContext.Provider value={bookUndo}>
-        <div className="app">
-          <header className="top-nav">
-            <NavMenu
-              books={books}
-              activeBookId={book.id}
-              onSwitchBook={onSwitchBook}
-              onOpenBook={onOpenBook}
-            />
-            <h1 className="book-name">{book.name}</h1>
-            <div className="nav-right">
-              <button
-                className="undo-btn"
-                aria-label="Undo"
-                onClick={bookUndo.undo}
-                disabled={!bookUndo.canUndo}
-              >
-                {bookUndo.canUndo ? "↩ Undo" : "✕ Undo"}
-              </button>
-              <UserMenu
-                userName={user.name}
-                onProfile={() => void navigate("/profile")}
-                onSwitchUser={switchUser}
+      <BookServersContext.Provider value={bookServers}>
+        <BookUndoContext.Provider value={bookUndo}>
+          <div className="app">
+            <header className="top-nav">
+              <NavMenu
+                books={books}
+                activeBookId={book.id}
+                onSwitchBook={onSwitchBook}
+                onOpenBook={onOpenBook}
+                pendingRequests={bookServers.pendingRequests}
               />
-            </div>
-          </header>
-          <Outlet context={outletContext} />
-        </div>
-      </BookUndoContext.Provider>
+              <h1 className="book-name">{book.name}</h1>
+              <div className="nav-right">
+                <button
+                  className="undo-btn"
+                  aria-label="Undo"
+                  onClick={bookUndo.undo}
+                  disabled={!bookUndo.canUndo}
+                >
+                  {bookUndo.canUndo ? "↩ Undo" : "✕ Undo"}
+                </button>
+                <UserMenu
+                  userName={user.name}
+                  onProfile={() => void navigate("/profile")}
+                  onSwitchUser={switchUser}
+                />
+              </div>
+            </header>
+            <Outlet context={outletContext} />
+          </div>
+        </BookUndoContext.Provider>
+      </BookServersContext.Provider>
     </BookDocContext.Provider>
   );
 }
@@ -189,7 +202,7 @@ function UserSession({ user, deviceUsers }: UserSessionProps) {
     userAccount.account,
     userAccount.deviceOnAccount,
   );
-  const { books, activeBook, createBook, openBook, closeBook, renameBook, deleteBook } =
+  const { books, activeBook, createBook, addBook, openBook, closeBook, renameBook, deleteBook } =
     useBookRegistry();
   const navigate = useNavigate();
 
@@ -214,6 +227,7 @@ function UserSession({ user, deviceUsers }: UserSessionProps) {
         books={books}
         activeBook={activeBook}
         createBook={createBook}
+        addBook={addBook}
         openBook={openBook}
         closeBook={closeBook}
         renameBook={renameBook}
@@ -229,7 +243,14 @@ type BookFlowProps = ReadonlyDeep<{
 }> &
   Pick<
     ReturnType<typeof useBookRegistry>,
-    "books" | "activeBook" | "createBook" | "openBook" | "closeBook" | "renameBook" | "deleteBook"
+    | "books"
+    | "activeBook"
+    | "createBook"
+    | "addBook"
+    | "openBook"
+    | "closeBook"
+    | "renameBook"
+    | "deleteBook"
   >;
 
 /** The book picker, or the open book. */
@@ -239,6 +260,7 @@ function BookFlow({
   books,
   activeBook,
   createBook,
+  addBook,
   openBook,
   closeBook,
   renameBook,
@@ -246,6 +268,9 @@ function BookFlow({
 }: BookFlowProps) {
   const navigate = useNavigate();
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const { account } = useCurrentUser();
+  const localIds = useMemo(() => new Set<string>(books.map((b) => b.id)), [books]);
+  const serverBooks = useServerBookList(user.id, account?.servers, localIds, addBook);
   // The open book's database is held open by this tab, so its data cannot be deleted until the
   // book has closed. The id waits here until the picker is showing, then the effect deletes it.
   const pendingDeleteId = useRef<RecipeBookId | null>(null);
@@ -291,6 +316,12 @@ function BookFlow({
         }}
         onDelete={deleteBook}
         user={{ name: user.name, onSwitch: switchUser }}
+        serverBooks={{
+          books: serverBooks.books,
+          problems: serverBooks.problems,
+          loading: serverBooks.loading,
+          onGet: serverBooks.download,
+        }}
       />
     );
   }
