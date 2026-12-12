@@ -99,6 +99,28 @@ describe("useBookRegistry — createBook", () => {
   });
 });
 
+describe("useBookRegistry — addBook", () => {
+  it("lists a book fetched from a server under its own id, and opens it", () => {
+    store({ books: [entry(A, "Alice")] });
+    const { result } = renderHook(() => useBookRegistry());
+    act(() => result.current.addBook(B, "From the server"));
+    expect(result.current.activeBook).toMatchObject({ id: B, name: "From the server" });
+    expect(
+      stored()
+        .books.map((b) => b.id)
+        .sort(),
+    ).toEqual([A, B].sort());
+  });
+
+  it("opens a book that is already listed rather than listing it twice", () => {
+    store({ books: [entry(A, "Alice")] });
+    const { result } = renderHook(() => useBookRegistry());
+    act(() => result.current.addBook(A, "Other name"));
+    expect(result.current.books).toHaveLength(1);
+    expect(result.current.activeBook).toMatchObject({ id: A, name: "Alice" });
+  });
+});
+
 describe("useBookRegistry — switching", () => {
   it("opens a different book, which moves it to the top", () => {
     store({ books: [entry(A, "Alice", 100), entry(B, "Bob", 900)], active_book_id: B });

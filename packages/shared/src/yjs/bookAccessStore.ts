@@ -60,27 +60,32 @@ export type BookUpdateCheck =
   { ok: true; changed: boolean } | { ok: false; status: 400 | 403; reason: string };
 
 /**
- * Decides whether a member with `role` may apply `update` to a book whose current state is `state`.
- * Refuses an update that cannot be applied, that changes the mirrored access lists (only servers
- * write them), or — for a viewer — that would change the book at all. `changed` says whether the
- * update adds anything the book did not already have.
+ * Decides whether a member with `role` may apply `update` to `server`'s copy of a book whose current
+ * state is `state`. Refuses an update that cannot be applied, that changes `server`'s own mirrored
+ * access list (only it writes that), or — for a viewer — that would change the book at all.
+ * `changed` says whether the update adds anything the book did not already have.
+ *
+ * Other servers' mirrors may come and go: a book synced with two servers carries both, and each
+ * server can vouch only for its own. They are display data either way.
  */
 export function checkBookUpdate(
   state: Uint8Array | null,
   update: Uint8Array,
   role: BookRole,
+  server: ServerUrl,
 ): BookUpdateCheck {
   const doc = new Y.Doc();
   if (state !== null) Y.applyUpdate(doc, state);
   const before = Y.snapshot(doc);
-  const accessBefore = JSON.stringify(getBookAccessYmap(doc).toJSON());
+  const ownMirror = () => JSON.stringify(getBookAccessYmap(doc).get(server) ?? null);
+  const accessBefore = ownMirror();
   try {
     Y.applyUpdate(doc, update);
   } catch {
     return { ok: false, status: 400, reason: "the update cannot be applied" };
   }
   const changed = !Y.equalSnapshots(before, Y.snapshot(doc));
-  if (JSON.stringify(getBookAccessYmap(doc).toJSON()) !== accessBefore) {
+  if (ownMirror() !== accessBefore) {
     return { ok: false, status: 403, reason: "only the server may change who has access" };
   }
   if (changed && role === "viewer") {
