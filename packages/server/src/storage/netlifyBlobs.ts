@@ -1,22 +1,27 @@
 import { getStore } from "@netlify/blobs";
-import type { DocumentStore } from "./types.ts";
+import { assertSafeKey, type DocumentStore } from "./types.ts";
 
 export class NetlifyBlobStore implements DocumentStore {
   private readonly siteId: string;
+  private readonly storeName: string;
+  private readonly keyPrefix: string;
 
-  constructor(siteId: string) {
+  constructor(siteId: string, storeName = "recipe-books", keyPrefix = "book-") {
     this.siteId = siteId;
+    this.storeName = storeName;
+    this.keyPrefix = keyPrefix;
   }
 
   private store() {
     return getStore({
       siteID: this.siteId,
-      name: "recipe-books",
+      name: this.storeName,
     });
   }
 
-  private keyFor(bookId: string): string {
-    return `book-${bookId}`;
+  private keyFor(key: string): string {
+    assertSafeKey(key);
+    return `${this.keyPrefix}${key}`;
   }
 
   async load(bookId: string): Promise<Uint8Array | null> {
