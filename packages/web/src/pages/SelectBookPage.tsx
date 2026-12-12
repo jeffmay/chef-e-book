@@ -18,6 +18,8 @@ type SelectBookPageProps = ReadonlyDeep<{
   onDelete: (id: RecipeBookId) => void | Promise<void>;
   /** Why something done before the picker showed (deleting the open book) failed, if it did. */
   error?: string | null;
+  /** Who is using the device, and how to switch to someone else. */
+  user?: { name: string; onSwitch: () => void };
 }>;
 
 export function SelectBookPage({
@@ -27,6 +29,7 @@ export function SelectBookPage({
   onRename,
   onDelete,
   error = null,
+  user,
 }: SelectBookPageProps) {
   const [name, setName] = useState("");
   const [renamingId, setRenamingId] = useState<RecipeBookId | null>(null);
@@ -64,8 +67,16 @@ export function SelectBookPage({
   }
 
   return (
-    <main className="select-user-page">
+    <main className="select-book-page">
       <h1 className="page-title">{name || "Recipe Book"}</h1>
+      {user !== undefined && (
+        <p className="select-book-page__user">
+          Cooking as {user.name}.{" "}
+          <button type="button" className="select-book-page__switch-user" onClick={user.onSwitch}>
+            Switch user
+          </button>
+        </p>
+      )}
 
       {(actionError ?? error) !== null && (
         <p className="field-error" role="alert">
@@ -125,23 +136,23 @@ export function SelectBookPage({
         </section>
       )}
 
-      <p className="select-user-subtitle">
+      <p className="select-book-subtitle">
         {books.length > 0 ? "Or start a new book." : "Enter the name of your book to get started."}
       </p>
-      <form className="select-user-form" onSubmit={handleCreate}>
-        <label className="select-user-label" htmlFor="user-name-input">
+      <form className="select-book-form" onSubmit={handleCreate}>
+        <label className="select-book-label" htmlFor="select-book-name">
           Book name
         </label>
         <input
-          id="user-name-input"
-          className="select-user-input"
+          id="select-book-name"
+          className="select-book-input"
           type="text"
           value={name}
           onChange={(e) => setName(e.target.value)}
           autoFocus={books.length === 0}
           autoComplete="off"
         />
-        <button type="submit" className="select-user-submit" disabled={name.trim() === ""}>
+        <button type="submit" className="select-book-submit" disabled={name.trim() === ""}>
           Create book
         </button>
       </form>

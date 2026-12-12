@@ -1,4 +1,4 @@
-.select-user-page {
+.select-book-page {
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -8,19 +8,19 @@
   gap: var(--spacing-md);
 }
 
-.select-user-page > .page-title {
+.select-book-page > .page-title {
   font-size: clamp(1.8em, 6vw, 3em);
   width: 100%;
   max-width: 50vw;
 }
 
-.select-user-subtitle {
+.select-book-subtitle {
   color: var(--color-muted);
   font-style: italic;
   text-align: center;
 }
 
-.select-user-form {
+.select-book-form {
   display: flex;
   flex-direction: column;
   gap: var(--spacing-sm);
@@ -28,22 +28,22 @@
   max-width: 40vw;
 }
 
-.select-user-label {
+.select-book-label {
   font-size: 0.9em;
   color: var(--color-muted);
 }
 
-.select-user-input {
+.select-book-input {
   font-size: 1.1em;
 }
 
-.select-user-submit {
+.select-book-submit {
   font-size: 1em;
   padding: var(--spacing-sm) var(--spacing-md);
   margin-top: var(--spacing-xs);
 }
 
-.select-user-submit:disabled {
+.select-book-submit:disabled {
   opacity: 0.4;
   cursor: not-allowed;
 }
@@ -96,8 +96,15 @@
 
 @media (max-width: 600px) {
   .book-list-section,
-  .select-user-form,
-  .select-user-page > .page-title {
+  .select-book-form,
+  .select-book-page > .page-title {
     max-width: 90vw;
   }
+}
+
+.select-book-page__user {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-sm);
 }

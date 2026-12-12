@@ -3,7 +3,9 @@ import userEvent from "@testing-library/user-event";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { createRoutesStub } from "react-router";
 import { flushAsyncEffects } from "../testUtils.ts";
-import { randomId, RecipeBookId } from "@recipe-book/shared";
+import { DeviceId, fixedId, randomId, RecipeBookId, UserId } from "@recipe-book/shared";
+import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
+import { USER_REGISTRY_KEY, UserRegistry } from "../storage/userRegistry.ts";
 import {
   BOOK_REGISTRY_KEY,
   BookRegistry,
@@ -110,8 +112,35 @@ async function switchToPicker() {
   await userEvent.click(screen.getByRole("button", { name: "Switch Books" }));
 }
 
+const ADA = {
+  id: fixedId(UserId, "ada"),
+  name: "Ada",
+  device_id: fixedId(DeviceId, "dev-ada"),
+  has_short_password: false,
+  created_at: 1,
+  last_used_at: 1,
+};
+
+/** Puts users on the device, `active` (if given) using it. */
+function storeUsers(users: (typeof ADA)[], active?: UserId) {
+  localStorage.setItem(
+    USER_REGISTRY_KEY,
+    JSON.stringify({ users, ...(active !== undefined && { active_user_id: active }) }),
+  );
+}
+
+function storedUsers(): UserRegistry {
+  const registry = UserRegistry.type(JSON.parse(localStorage.getItem(USER_REGISTRY_KEY) || ""));
+  if (registry instanceof type.errors) {
+    expect.fail(registry.summary);
+  }
+  return registry;
+}
+
 beforeEach(() => {
   localStorage.clear();
+  // Most tests are about books, so Ada is already using the device.
+  storeUsers([ADA], ADA.id);
   vi.stubGlobal(
     "fetch",
     vi.fn().mockResolvedValue({ ok: true, text: () => Promise.resolve(KITCHENWARE_CSV) }),
@@ -134,7 +163,7 @@ describe("Root — no book stored", () => {
     await userEvent.type(screen.getByLabelText("Book name"), "Alice");
     await userEvent.click(screen.getByRole("button", { name: "Create book" }));
     expect(screen.getByLabelText("Navigation menu")).toBeInTheDocument();
-    // expect(screen.getByLabelText("User menu for Alice")).toBeInTheDocument();
+    expect(screen.getByLabelText("User menu for Ada")).toBeInTheDocument();
   });
 
   it("stores the new book in the device registry, and opens it", async () => {
@@ -145,6 +174,67 @@ describe("Root — no book stored", () => {
     expect(registry.books).toHaveLength(1);
     expect(registry.books[0]?.name).toBe("Alice");
     expect(registry.active_book_id).toBe(registry.books[0]?.id);
+  });
+});
+
+describe("Root — users on the device", () => {
+  beforeEach(() => {
+    // Creating a user stores its device key in IndexedDB.
+    globalThis.indexedDB = new IDBFactory();
+    globalThis.IDBKeyRange = IDBKeyRange;
+  });
+
+  it("asks who is cooking before showing any book", () => {
+    localStorage.clear();
+    render(makeStub());
+    expect(screen.getByRole("heading", { name: "Who is cooking?" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Create book" })).not.toBeInTheDocument();
+  });
+
+  it("adds a user with no short password and goes on to the books", async () => {
+    localStorage.clear();
+    render(makeStub());
+    await userEvent.type(screen.getByLabelText(/Your name/), "Grace");
+    await userEvent.click(screen.getByRole("button", { name: "Add user" }));
+    expect(await screen.findByText(/Cooking as Grace/)).toBeInTheDocument();
+    const registry = storedUsers();
+    expect(registry.users.map((u) => u.name)).toEqual(["Grace"]);
+    expect(registry.active_user_id).toBe(registry.users[0]?.id);
+  });
+
+  it("says so when a listed user's account cannot be read here", async () => {
+    storeUsers([ADA]);
+    render(makeStub());
+    await userEvent.click(screen.getByRole("button", { name: "Continue as Ada" }));
+    // Ada is listed, but no account was stored for her (IndexedDB is mocked here).
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "This user's account could not be read on this device.",
+    );
+  });
+
+  it("asks for the short password of a user who has one", async () => {
+    storeUsers([{ ...ADA, has_short_password: true }]);
+    render(makeStub());
+    await userEvent.click(screen.getByRole("button", { name: "Continue as Ada" }));
+    expect(screen.getByLabelText("Short password for Ada")).toHaveFocus();
+  });
+
+  it("switches user from the header, closing the book", async () => {
+    storeRegistry(randomId(RecipeBookId), "Family");
+    render(makeStub());
+    await flushAsyncEffects();
+    await userEvent.click(screen.getByLabelText("User menu for Ada"));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Switch user" }));
+    expect(screen.getByRole("heading", { name: "Who is cooking?" })).toBeInTheDocument();
+    expect(storedUsers().active_user_id).toBeUndefined();
+    expect(storedRegistry().active_book_id).toBeUndefined();
+  });
+
+  it("switches user from the book picker", async () => {
+    render(makeStub());
+    expect(screen.getByText(/Cooking as Ada/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Switch user" }));
+    expect(screen.getByRole("heading", { name: "Who is cooking?" })).toBeInTheDocument();
   });
 });
 
