@@ -14,9 +14,17 @@ export type NavMenuProps = ReadonlyDeep<{
   onSwitchBook: () => void;
   /** A book in the list: opens it directly. */
   onOpenBook: (id: RecipeBookId) => void;
+  /** Requests for a role on the open book that this user can approve. */
+  pendingRequests?: number;
 }>;
 
-export function NavMenu({ books, activeBookId, onSwitchBook, onOpenBook }: NavMenuProps) {
+export function NavMenu({
+  books,
+  activeBookId,
+  onSwitchBook,
+  onOpenBook,
+  pendingRequests = 0,
+}: NavMenuProps) {
   const detailsRef = useRef<HTMLDetailsElement>(null);
 
   function close() {
@@ -64,6 +72,8 @@ export function NavMenu({ books, activeBookId, onSwitchBook, onOpenBook }: NavMe
         </Link>
         <Link className="nav-menu-item" to="/settings" onClick={close}>
           Book Settings
+          {pendingRequests > 0 &&
+            ` (${pendingRequests} ${pendingRequests === 1 ? "request" : "requests"})`}
         </Link>
         {/* The books fly out to the right of "Switch Books" on hover or keyboard focus. Where
             there is no hover (touch), the list stays open beneath it instead. */}

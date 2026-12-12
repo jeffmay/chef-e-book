@@ -59,11 +59,11 @@ describe("checkBookUpdate", () => {
     const edited = new Y.Doc();
     Y.applyUpdate(edited, state(base));
     edited.getText("t").insert(1, "b");
-    expect(checkBookUpdate(state(base), state(edited), "editor")).toEqual({
+    expect(checkBookUpdate(state(base), state(edited), "editor", server)).toEqual({
       ok: true,
       changed: true,
     });
-    expect(checkBookUpdate(state(base), state(base), "editor")).toEqual({
+    expect(checkBookUpdate(state(base), state(base), "editor", server)).toEqual({
       ok: true,
       changed: false,
     });
@@ -78,15 +78,15 @@ describe("checkBookUpdate", () => {
     const deleted = new Y.Doc();
     Y.applyUpdate(deleted, state(base));
     deleted.getText("t").delete(0, 1);
-    expect(checkBookUpdate(state(base), state(inserted), "viewer")).toMatchObject({
+    expect(checkBookUpdate(state(base), state(inserted), "viewer", server)).toMatchObject({
       ok: false,
       status: 403,
     });
-    expect(checkBookUpdate(state(base), state(deleted), "viewer")).toMatchObject({
+    expect(checkBookUpdate(state(base), state(deleted), "viewer", server)).toMatchObject({
       ok: false,
       status: 403,
     });
-    expect(checkBookUpdate(state(base), state(base), "viewer")).toEqual({
+    expect(checkBookUpdate(state(base), state(base), "viewer", server)).toEqual({
       ok: true,
       changed: false,
     });
@@ -98,15 +98,41 @@ describe("checkBookUpdate", () => {
     const forged = new Y.Doc();
     Y.applyUpdate(forged, state(base));
     getBookAccessYmap(forged).set(server, { ...access, members: {} });
-    expect(checkBookUpdate(state(base), state(forged), "owner")).toEqual({
+    expect(checkBookUpdate(state(base), state(forged), "owner", server)).toEqual({
       ok: false,
       status: 403,
       reason: "only the server may change who has access",
     });
   });
 
+  it("lets another server's mirror through, which this server cannot vouch for", () => {
+    const other = ServerUrl.type.assert("https://other.example.com");
+    // Each server writes its own mirror; the device's copy of the book holds both.
+    const here = new Y.Doc();
+    writeBookAccessMirror(here, server, access);
+    const there = new Y.Doc();
+    writeBookAccessMirror(there, other, access);
+    const device = new Y.Doc();
+    Y.applyUpdate(device, state(here));
+    Y.applyUpdate(device, state(there));
+
+    expect(checkBookUpdate(state(here), state(device), "editor", server)).toEqual({
+      ok: true,
+      changed: true,
+    });
+    expect(checkBookUpdate(state(there), state(device), "editor", other)).toEqual({
+      ok: true,
+      changed: true,
+    });
+    // But a client may not write a server's mirror for it.
+    expect(checkBookUpdate(null, state(there), "owner", other)).toMatchObject({
+      ok: false,
+      status: 403,
+    });
+  });
+
   it("refuses an update that cannot be applied", () => {
-    expect(checkBookUpdate(null, new Uint8Array([255, 255, 255]), "owner")).toMatchObject({
+    expect(checkBookUpdate(null, new Uint8Array([255, 255, 255]), "owner", server)).toMatchObject({
       ok: false,
       status: 400,
     });

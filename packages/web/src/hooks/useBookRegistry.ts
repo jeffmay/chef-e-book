@@ -8,6 +8,7 @@ import {
   type BookRegistryEntry,
   closeActiveBook,
   findActiveBook,
+  findBookEntry,
   LEGACY_ACTIVE_BOOK_KEY,
   openBookEntry,
   readBookRegistry,
@@ -25,6 +26,8 @@ export interface BookRegistryStore {
   /** Creates a book and opens it. A blank name creates nothing and returns `undefined`. */
   createBook: (name: string) => RecipeBookId | undefined;
   openBook: (id: RecipeBookId) => void;
+  /** Lists a book whose data is already on this device (fetched from a server) and opens it. */
+  addBook: (id: RecipeBookId, name: string) => void;
   /** Leaves the open book for the picker. */
   closeBook: () => void;
   /**
@@ -83,6 +86,22 @@ export function useBookRegistry(): BookRegistryStore {
     [update],
   );
 
+  const addBook = useCallback(
+    (id: RecipeBookId, name: string) => {
+      const now = Date.now();
+      update((prev) =>
+        openBookEntry(
+          findBookEntry(prev, id) === undefined
+            ? addBookEntry(prev, { id, name, created_at: now, last_opened_at: now })
+            : prev,
+          id,
+          now,
+        ),
+      );
+    },
+    [update],
+  );
+
   const openBook = useCallback(
     (id: RecipeBookId) => {
       const now = Date.now();
@@ -116,5 +135,14 @@ export function useBookRegistry(): BookRegistryStore {
   const books = useMemo(() => sortBooksByRecent(registry.books), [registry.books]);
   const activeBook = useMemo(() => findActiveBook(registry) ?? null, [registry]);
 
-  return { books, activeBook, createBook, openBook, closeBook, renameBook, deleteBook };
+  return {
+    books,
+    activeBook,
+    createBook,
+    addBook,
+    openBook,
+    closeBook,
+    renameBook,
+    deleteBook,
+  };
 }

@@ -2,7 +2,8 @@ import { type } from "arktype";
 import type { ReadonlyDeep } from "type-fest";
 import { Passkey, type ServerUrl } from "../types/account.ts";
 import { Companion, type AnyCompanion } from "../types/companion.ts";
-import { UserId } from "../types/recipeBook.ts";
+import { AccessRequest, BookMember, BookRole, type AccessRequestId } from "../types/bookAccess.ts";
+import { UserId, type RecipeBookId } from "../types/recipeBook.ts";
 import { DeviceRequest } from "./deviceRequest.ts";
 
 /**
@@ -60,6 +61,33 @@ export const DeviceRequestsResponse = Companion(
   "DeviceRequestsResponse",
   type({ requests: DeviceRequest.type.array() }),
 );
+export const BookSyncResponse = Companion(
+  "BookSyncResponse",
+  type({ update: Base64, role: BookRole.type }),
+);
+export const ServerBooksResponse = Companion(
+  "ServerBooksResponse",
+  type({
+    books: type({ book_id: "string > 0", role: BookRole.type, name: "string | null" }).array(),
+  }),
+);
+const ServerUserSummary = type({
+  user_id: UserId.type,
+  name: "string | null",
+  username: "string | null",
+});
+export const BookOwnersResponse = Companion(
+  "BookOwnersResponse",
+  type({ owners: ServerUserSummary.array() }),
+);
+export const BookAccessResponse = Companion(
+  "BookAccessResponse",
+  type({
+    members: ServerUserSummary.and(BookMember.type).array(),
+    requests: AccessRequest.type.array(),
+  }),
+);
+export type BookAccessResponse = typeof BookAccessResponse.type.infer;
 const Anything = Companion("Anything", type("unknown"));
 
 export type PkceChallenge = { code_challenge: string; code_challenge_method: "S256" };
@@ -91,6 +119,30 @@ export type UserServerApi = {
   requestDevice(request: ReadonlyDeep<DeviceRequest>): Promise<ApiResult<null>>;
   deviceRequests(): Promise<ApiResult<typeof DeviceRequestsResponse.type.infer>>;
   deleteDeviceRequest(deviceId: string): Promise<ApiResult<null>>;
+  /**
+   * Sends the book (or nothing, to only fetch it) and returns the server's whole copy and the
+   * user's role. The first user to send a book to a server becomes its owner there.
+   */
+  syncBook(
+    bookId: RecipeBookId,
+    update?: string,
+  ): Promise<ApiResult<typeof BookSyncResponse.type.infer>>;
+  /** The books the user has a role on here. */
+  listBooks(): Promise<ApiResult<typeof ServerBooksResponse.type.infer>>;
+  /** Who to ask for a role on a book (any logged-in user may ask). */
+  bookOwners(bookId: RecipeBookId): Promise<ApiResult<typeof BookOwnersResponse.type.infer>>;
+  /** Members (with names) and waiting requests, for members. */
+  bookAccess(bookId: RecipeBookId): Promise<ApiResult<BookAccessResponse>>;
+  /** Asks for a role; the answer is the request (one per user: it replaces an earlier one). */
+  requestRole(bookId: RecipeBookId, role: BookRole): Promise<ApiResult<AccessRequest>>;
+  /** An owner approves a request, with the role asked for unless another is given. */
+  approveRequest(
+    bookId: RecipeBookId,
+    requestId: AccessRequestId,
+    role?: BookRole,
+  ): Promise<ApiResult<null>>;
+  /** An owner declines a request, or the requester withdraws it. */
+  declineRequest(bookId: RecipeBookId, requestId: AccessRequestId): Promise<ApiResult<null>>;
 };
 
 /**
@@ -203,6 +255,27 @@ export function createUserServerApi(options: {
     requestDevice: async (request) =>
       none(await authed(Anything, "POST", "/users/device-requests", { request })),
     deviceRequests: () => authed(DeviceRequestsResponse, "GET", "/users/device-requests"),
+    syncBook: (bookId, update) =>
+      authed(BookSyncResponse, "POST", "/sync", {
+        book_id: bookId,
+        ...(update !== undefined && { update }),
+      }),
+    listBooks: () => authed(ServerBooksResponse, "GET", "/books"),
+    bookOwners: (bookId) => authed(BookOwnersResponse, "GET", `/books/${bookId}/owners`),
+    bookAccess: (bookId) => authed(BookAccessResponse, "GET", `/books/${bookId}/access`),
+    requestRole: (bookId, role) =>
+      authed(AccessRequest, "POST", `/books/${bookId}/requests`, { role }),
+    approveRequest: async (bookId, requestId, role) =>
+      none(
+        await authed(
+          Anything,
+          "POST",
+          `/books/${bookId}/requests/${requestId}/approve`,
+          role === undefined ? {} : { role },
+        ),
+      ),
+    declineRequest: async (bookId, requestId) =>
+      none(await authed(Anything, "DELETE", `/books/${bookId}/requests/${requestId}`)),
     deleteDeviceRequest: async (deviceId) =>
       none(
         await authed(Anything, "DELETE", `/users/device-requests/${encodeURIComponent(deviceId)}`),

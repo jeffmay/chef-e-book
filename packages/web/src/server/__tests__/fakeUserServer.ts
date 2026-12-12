@@ -1,5 +1,10 @@
 import {
+  AccessRequestId,
+  checkBookUpdate,
   checkUserDocUpdate,
+  randomId,
+  writeBookAccessMirror,
+  type BookAccess,
   fromBase64NoPad,
   readDeviceRequest,
   readUserAccount,
@@ -9,6 +14,7 @@ import {
   type Passkey,
   type PasskeyAuthenticator,
   type ServerUrl,
+  UserId as UserIdType,
   type UserId,
   type UserServerApi,
 } from "@recipe-book/shared";
@@ -30,6 +36,7 @@ export const fakeAuthenticator: PasskeyAuthenticator = {
   get: async () => ({ id: FAKE_PASSKEY.credential_id }),
 };
 
+const UserIdOf = (id: string): UserId => UserIdType.type.assert(id);
 const ok = <T>(value: T): ApiResult<T> => ({ ok: true, value });
 const no = (status: number, error: string): ApiResult<never> => ({ ok: false, status, error });
 
@@ -49,6 +56,22 @@ export function fakeUserServer(server: ServerUrl) {
   const users = new Map<UserId, Uint8Array>();
   const usernames = new Map<string, UserId>();
   const requests = new Map<UserId, DeviceRequest[]>();
+  const books = new Map<string, Uint8Array>();
+  const access = new Map<string, BookAccess>();
+  /** Writes a book's access list, and mirrors it into the stored book, as the server does. */
+  const setAccess = (bookId: string, next: BookAccess) => {
+    access.set(bookId, next);
+    const doc = new Y.Doc();
+    const stored = books.get(bookId);
+    if (stored !== undefined) Y.applyUpdate(doc, stored);
+    writeBookAccessMirror(doc, server, next);
+    books.set(bookId, Y.encodeStateAsUpdate(doc));
+  };
+  const summary = (userId: UserId) => ({
+    user_id: userId,
+    name: account(userId)?.name ?? null,
+    username: account(userId)?.username ?? null,
+  });
   const pending = new Map<string, { user_id: UserId; state: Uint8Array }>();
   const codes = new Map<string, UserId>();
   const state: {
@@ -187,6 +210,110 @@ export function fakeUserServer(server: ServerUrl) {
         requests.set(userId, waiting);
         return ok({ requests: waiting });
       }),
+    syncBook: (bookId, update) =>
+      authed((userId) => {
+        let list = access.get(bookId);
+        if (list === undefined) {
+          list = {
+            members: { [userId]: { role: "owner", added_at: 1 } },
+            requests: {},
+            updated_at: 1,
+          };
+          setAccess(bookId, list);
+        }
+        const role = list.members[userId]?.role;
+        if (role === undefined) return no(403, "You have no role on this book here.");
+        const stored = books.get(bookId) ?? null;
+        if (update !== undefined) {
+          const check = checkBookUpdate(stored, fromBase64NoPad(update), role, server);
+          if (!check.ok) return no(check.status, check.reason);
+          books.set(bookId, merged(stored ?? undefined, fromBase64NoPad(update)));
+        }
+        return ok({ update: toBase64(books.get(bookId) ?? new Uint8Array()), role });
+      }),
+    listBooks: () =>
+      authed((userId) => {
+        const listed = [];
+        for (const [bookId, list] of access) {
+          const role = list.members[userId]?.role;
+          if (role === undefined) continue;
+          const doc = new Y.Doc();
+          Y.applyUpdate(doc, books.get(bookId) ?? new Uint8Array());
+          const name = doc.getMap("book_meta").get("name");
+          listed.push({ book_id: bookId, role, name: typeof name === "string" ? name : null });
+        }
+        return ok({ books: listed });
+      }),
+    bookOwners: (bookId) =>
+      authed(() => {
+        const list = access.get(bookId);
+        if (list === undefined) return no(404, "This book is not on this server.");
+        return ok({
+          owners: Object.entries(list.members)
+            .filter(([, m]) => m.role === "owner")
+            .map(([id]) => summary(UserIdOf(id))),
+        });
+      }),
+    bookAccess: (bookId) =>
+      authed((userId) => {
+        const list = access.get(bookId);
+        if (list?.members[userId] === undefined) return no(404, "You are not a member.");
+        return ok({
+          members: Object.entries(list.members).map(([id, m]) => ({
+            ...summary(UserIdOf(id)),
+            ...m,
+          })),
+          requests: Object.values(list.requests),
+        });
+      }),
+    requestRole: (bookId, role) =>
+      authed((userId) => {
+        const list = access.get(bookId);
+        if (list === undefined) return no(404, "This book is not on this server.");
+        const kept = Object.fromEntries(
+          Object.entries(list.requests).filter(([, r]) => r.user_id !== userId),
+        );
+        const id = randomId(AccessRequestId);
+        const request = {
+          id,
+          user_id: userId,
+          user_name: account(userId)?.name ?? userId,
+          role,
+          requested_at: 2,
+        };
+        kept[id] = request;
+        setAccess(bookId, { ...list, requests: kept });
+        return ok(request);
+      }),
+    approveRequest: (bookId, requestId, role) =>
+      authed((userId) => {
+        const list = access.get(bookId);
+        const request = list?.requests[requestId];
+        if (list === undefined || request === undefined) return no(404, "No such request.");
+        if (list.members[userId]?.role !== "owner") return no(403, "Only an owner can approve.");
+        const { [requestId]: _approved, ...rest } = list.requests;
+        setAccess(bookId, {
+          members: {
+            ...list.members,
+            [request.user_id]: { role: role ?? request.role, added_at: 3, added_by: userId },
+          },
+          requests: rest,
+          updated_at: 3,
+        });
+        return ok(null);
+      }),
+    declineRequest: (bookId, requestId) =>
+      authed((userId) => {
+        const list = access.get(bookId);
+        const request = list?.requests[requestId];
+        if (list === undefined || request === undefined) return no(404, "No such request.");
+        if (list.members[userId]?.role !== "owner" && request.user_id !== userId) {
+          return no(403, "Only an owner, or the one who asked, can decline.");
+        }
+        const { [requestId]: _declined, ...rest } = list.requests;
+        setAccess(bookId, { ...list, requests: rest });
+        return ok(null);
+      }),
     deleteDeviceRequest: (deviceId) =>
       authed((userId) => {
         const all = requests.get(userId) ?? [];
@@ -203,6 +330,8 @@ export function fakeUserServer(server: ServerUrl) {
   return {
     api,
     state,
+    books,
+    access,
     /** The account as this server holds it. */
     account,
     /** Stores a user's whole document as if it had joined here earlier. */

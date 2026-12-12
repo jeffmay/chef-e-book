@@ -163,3 +163,15 @@ describe("NavMenu", () => {
     );
   });
 });
+
+describe("NavMenu — requests", () => {
+  it("counts requests the user can approve on Book Settings", () => {
+    renderMenu(undefined, { pendingRequests: 2 });
+    expect(screen.getByRole("link", { name: "Book Settings (2 requests)" })).toBeInTheDocument();
+  });
+
+  it("shows no count when there are none", () => {
+    renderMenu();
+    expect(screen.getByRole("link", { name: "Book Settings" })).toBeInTheDocument();
+  });
+});

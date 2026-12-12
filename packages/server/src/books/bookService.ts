@@ -93,7 +93,7 @@ export class BookService {
       const doc = new Y.Doc();
       if (state !== null) Y.applyUpdate(doc, state);
       if (update !== undefined) {
-        const check = checkBookUpdate(state, update, role);
+        const check = checkBookUpdate(state, update, role, this.server);
         if (!check.ok) return refuse(check.status, check.reason);
         Y.applyUpdate(doc, update);
         changed ||= check.changed;

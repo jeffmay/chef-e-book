@@ -198,10 +198,17 @@ which is PQC-signed.
   who to ask).
 - `POST /books/:id/requests` asks for a role; `POST /books/:id/requests/:request_id/approve` (owner)
   adds the member and removes the request; `DELETE` declines it.
+- Each server writes only its own entry in the book's `book_access` mirror, and refuses only a
+  change to that entry, so a book synced with two servers carries both.
+- In the web app (`useBookServerSync`) a book syncs with the linked servers it is on; a book is put
+  on a server only when the user asks, and a book on a server but not on the device can be fetched
+  from the book picker. Someone on the device with no role sees the owners and asks for one on
+  Book Settings; the owners see the request there (and counted on the menu) and approve it with a
+  role, or decline it.
 
 ## Pull requests
 
-Status: 1–6 are done (the server side, users on a device, and linking servers).
+Status: all 7 are done (the server side, users on a device, linking servers, and book sync).
 
 1. **Shared account model** — ids, `UserAccount`, the signed account log and its replay, the user
    document and its update check, device keys, short password hashing, book roles. This document.
