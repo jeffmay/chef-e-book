@@ -3,7 +3,10 @@ import { test, expect } from "@playwright/test";
 test.describe("Ingredient Editor", () => {
   test.beforeEach(async ({ page }) => {
     await page.goto("/", { waitUntil: "networkidle" });
-    await page.fill('input[type="text"]', "TestUser");
+    // Someone has to be using the device before any book shows.
+    await page.fill("#select-user-name", "TestUser");
+    await page.click('button:has-text("Add user")');
+    await page.fill("#select-book-name", "TestBook");
     await page.click('button:has-text("Create book")');
     await page.waitForTimeout(1000);
     await page.click("text=/☰/");

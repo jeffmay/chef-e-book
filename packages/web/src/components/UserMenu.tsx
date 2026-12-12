@@ -5,9 +5,11 @@ import "./UserMenu.css";
 type UserMenuProps = ReadonlyDeep<{
   userName: string;
   onProfile: () => void;
+  /** Leaves this user for the user picker. Omitted, the menu has no "Switch user" item. */
+  onSwitchUser?: () => void;
 }>;
 
-export function UserMenu({ userName, onProfile }: UserMenuProps) {
+export function UserMenu({ userName, onProfile, onSwitchUser }: UserMenuProps) {
   const detailsRef = useRef<HTMLDetailsElement>(null);
 
   function close() {
@@ -33,6 +35,18 @@ export function UserMenu({ userName, onProfile }: UserMenuProps) {
         <button className="user-menu-item" role="menuitem" onClick={handleProfile}>
           Profile settings
         </button>
+        {onSwitchUser !== undefined && (
+          <button
+            className="user-menu-item"
+            role="menuitem"
+            onClick={() => {
+              close();
+              onSwitchUser();
+            }}
+          >
+            Switch user
+          </button>
+        )}
       </div>
     </details>
   );
