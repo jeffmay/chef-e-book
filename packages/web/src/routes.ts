@@ -18,6 +18,6 @@ export default [
   route("recipes/:recipe_id/v/:version_id", "routes/recipes.$recipe_id.v.$version_id.tsx"),
   route("settings", "routes/settings.tsx"),
   route("sessions/:session_id", "routes/sessions.$session_id.tsx"),
-  // route("profile", "routes/profile.tsx"),
+  route("profile", "routes/profile.tsx"),
   ...ignoreDevToolsRoutes,
 ] satisfies RouteConfig;

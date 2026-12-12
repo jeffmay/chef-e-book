@@ -25,6 +25,22 @@ describe("UserMenu", () => {
     expect(screen.getByRole("menuitem", { name: "Profile settings" })).toBeInTheDocument();
   });
 
+  it("offers Switch user only when it can, and calls it", async () => {
+    const { unmount } = render(<UserMenu userName="Alice" onProfile={vi.fn()} />);
+    await userEvent.click(screen.getByLabelText("User menu for Alice"));
+    expect(screen.queryByRole("menuitem", { name: "Switch user" })).not.toBeInTheDocument();
+    unmount();
+
+    const onSwitchUser = vi.fn();
+    render(<UserMenu userName="Alice" onProfile={vi.fn()} onSwitchUser={onSwitchUser} />);
+    await userEvent.click(screen.getByLabelText("User menu for Alice"));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Switch user" }));
+    expect(onSwitchUser).toHaveBeenCalledOnce();
+    expect(screen.getByLabelText("User menu for Alice").closest("details")).not.toHaveAttribute(
+      "open",
+    );
+  });
+
   it("calls onProfile when Profile settings is clicked", async () => {
     const onProfile = vi.fn();
     render(<UserMenu userName="Alice" onProfile={onProfile} />);

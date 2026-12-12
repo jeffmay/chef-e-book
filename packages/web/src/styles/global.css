@@ -275,10 +275,12 @@ svg.p-checkbox-icon > path {
 
 /* Every page leaves blank space at the bottom for the on-screen keyboard.
    `.app > main` covers all authenticated routes (the route's <main> renders
-   directly inside `.app` via <Outlet>); `main.select-user-page` covers the
-   pre-auth book picker rendered outside the app shell. */
+   directly inside `.app` via <Outlet>); `main.select-user-page` and
+   `main.select-book-page` cover the user and book pickers rendered outside the
+   app shell. */
 .app > main,
-main.select-user-page {
+main.select-user-page,
+main.select-book-page {
   padding-bottom: calc(var(--keyboard-clearance) + var(--spacing-lg));
 }
 
