@@ -18,6 +18,10 @@ export function useSyncBookName(
   const { id, name } = book;
   useEffect(() => {
     let cancelled = false;
+    // The handler is only added once the document has synced. Cleanup can run before that (StrictMode
+    // re-runs effects in development; a book can close while still loading), and Yjs logs an error
+    // when asked to remove a handler it never had.
+    let observing = false;
     const map = getBookMetaYmap(doc);
     function sync() {
       const stored = map.get("name");
@@ -27,10 +31,11 @@ export function useSyncBookName(
       if (cancelled) return;
       sync();
       map.observe(sync);
+      observing = true;
     });
     return () => {
       cancelled = true;
-      map.unobserve(sync);
+      if (observing) map.unobserve(sync);
     };
   }, [doc, whenSynced, id, name, onNameChange]);
 }
