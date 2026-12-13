@@ -211,7 +211,9 @@ Bearer` or the cookies, checks the token against the server's clock, and stores 
   (`auth/deviceRequests.ts`, `DeviceRequestStore` in `auth_state`): a new device posts a
   `DeviceRequest` signed by the key it asks to add; the user's devices `GET` the waiting ones (those
   whose device the account now has are dropped) and `DELETE /:device_id` declines one. At most 10
-  per user, kept a week.
+  per user (`MAX_DEVICE_REQUESTS`), kept a week (`DEVICE_REQUEST_TTL_MS`). The rules are shared
+  (`liveDeviceRequests`, `checkNewDeviceRequest`, `addDeviceRequest` in
+  `packages/shared/src/account/deviceRequest.ts`) so the web tests' fake server follows them too.
 - **Server flow tests** (`routes/__tests__/serverFlows.test.ts`) run the shared client flows
   (`linkServer`, `logIn`, `syncUserDoc`, `joinFromNewDevice`, `approveDeviceRequest`) against the
   real app through `testing/testTransport.ts`, which keeps cookies like a browser.
@@ -322,10 +324,12 @@ unavailable`). A refusal is recorded on the account as a `SyncFailure` (written 
   `useDeviceUsers().joinUser`): a passkey login, a new key (`newDeviceKey`), the account stored here
   (`adoptDeviceUser`) and a signed `DeviceRequest`. `useUserAccount().deviceOnAccount` is false until
   another device approves it; `signAccountChanges` refuses to sign until then, and the profile says
-  so.
+  so. While the account is still loading the profile passes `LinkedServers` `deviceOnAccount`
+  `undefined`, which shows neither the waiting note nor linking and unlinking.
 - The profile page's "Servers" section is `LinkedServers` (`components/linked_servers/`).
 - Web tests use `server/__tests__/fakeUserServer.ts`, an in-memory server that checks updates like
-  the real one and skips the WebAuthn cryptography. `e2e/LinkServer.spec.ts` runs two browsers
+  the real one, keeps device requests by the same shared rules (pass `{ now }` to control their
+  expiry), and skips the WebAuthn cryptography. `e2e/LinkServer.spec.ts` runs two browsers
   against the real server (Playwright starts it in memory) with Chrome's virtual authenticator.
 - Tests that render `Root` put an active user in `chefe_users` first; tests that create users use
   `fake-indexeddb` (`globalThis.indexedDB = new IDBFactory()`) and cheap argon2 `params`.

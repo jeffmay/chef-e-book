@@ -2,7 +2,7 @@ import { type } from "arktype";
 import type { ReadonlyDeep } from "type-fest";
 import { Base64Url } from "../crypto/base64.ts";
 import { signWithDeviceKey, verifyDeviceSignature } from "../crypto/deviceKeys.ts";
-import { DeviceKey } from "../types/account.ts";
+import { DeviceKey, type UserAccount } from "../types/account.ts";
 import { Companion } from "../types/companion.ts";
 import { UserId } from "../types/recipeBook.ts";
 
@@ -80,4 +80,73 @@ export function readDeviceRequest(
     return "the request is not signed by the device it names";
   }
   return payload;
+}
+
+/** How long a request waits for a device on the account to approve it. */
+export const DEVICE_REQUEST_TTL_MS = 7 * 24 * 60 * 60_000;
+/** The most requests one user can have waiting; the oldest goes when another comes. */
+export const MAX_DEVICE_REQUESTS = 10;
+
+/** A stored request with the payload it reads as. */
+export type ReadableDeviceRequest = { request: DeviceRequest; payload: DeviceRequestPayload };
+
+/**
+ * The rules a server keeps device requests by, shared so that the server and the web tests' fake
+ * server cannot drift apart: the requests that still read, verify and had not expired at `now`, in
+ * the order given (oldest first, as stored).
+ */
+export function liveDeviceRequests(
+  requests: ReadonlyDeep<DeviceRequest[]>,
+  now: number,
+): ReadableDeviceRequest[] {
+  const cutoff = now - DEVICE_REQUEST_TTL_MS;
+  const live: ReadableDeviceRequest[] = [];
+  for (const request of requests) {
+    const payload = readDeviceRequest(request);
+    if (typeof payload !== "string" && payload.requested_at > cutoff) {
+      live.push({ request: { ...request }, payload });
+    }
+  }
+  return live;
+}
+
+/**
+ * Checks a new device's request to join `userId`'s account. Returns it with its payload, or why a
+ * server refuses it, with the HTTP status: it does not verify (400), it is for another user (403),
+ * or its device is already on the account (409).
+ */
+export function checkNewDeviceRequest(
+  userId: UserId,
+  account: ReadonlyDeep<Pick<UserAccount, "devices">>,
+  request: ReadonlyDeep<DeviceRequest>,
+):
+  | { ok: true; readable: ReadableDeviceRequest }
+  | { ok: false; status: 400 | 403 | 409; reason: string } {
+  const payload = readDeviceRequest(request);
+  if (typeof payload === "string") return { ok: false, status: 400, reason: payload };
+  if (payload.user_id !== userId) {
+    return { ok: false, status: 403, reason: "This request is for another user." };
+  }
+  if (account.devices.some((d) => d.device_id === payload.device.device_id)) {
+    return { ok: false, status: 409, reason: "This device is already on the account." };
+  }
+  return { ok: true, readable: { request: { ...request }, payload } };
+}
+
+/**
+ * `waiting` with `added` in place of any earlier request from the same device, keeping only the
+ * newest `MAX_DEVICE_REQUESTS`.
+ */
+export function addDeviceRequest(
+  waiting: ReadonlyDeep<ReadableDeviceRequest[]>,
+  added: ReadonlyDeep<ReadableDeviceRequest>,
+): ReadableDeviceRequest[] {
+  const deviceId = added.payload.device.device_id;
+  return [...waiting, added]
+    .filter((r) => r === added || r.payload.device.device_id !== deviceId)
+    .slice(-MAX_DEVICE_REQUESTS)
+    .map((r) => ({
+      request: { ...r.request },
+      payload: { ...r.payload, device: { ...r.payload.device } },
+    }));
 }

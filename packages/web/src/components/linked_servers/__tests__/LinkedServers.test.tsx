@@ -144,6 +144,17 @@ describe("LinkedServers", () => {
     expect(screen.queryByRole("button", { name: `Unlink ${SERVER}` })).toBeNull();
     expect(screen.queryByRole("button", { name: "Link with a passkey" })).toBeNull();
   });
+
+  it("while the account loads, offers no changes to it and does not say it is waiting", () => {
+    renderSection({
+      deviceOnAccount: undefined,
+      servers: [{ server: SERVER, status: { state: "idle" }, device_requests: [] }],
+    });
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByRole("button", { name: `Unlink ${SERVER}` })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Link with a passkey" })).toBeNull();
+    expect(screen.queryByLabelText("Server address")).toBeNull();
+  });
 });
 
 describe("describeServerStatus", () => {

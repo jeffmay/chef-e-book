@@ -179,7 +179,8 @@ device already on the account approves it, so a passkey alone never gives contro
    `DELETE /users/device-requests/:device_id` declines it.
 3. The server keeps requests in `auth_state` (one list per user, under a per-user lock), at most 10,
    for a week, and refuses one that does not verify, names another user, or names a device already
-   on the account.
+   on the account. These rules live in `deviceRequest.ts` (`liveDeviceRequests`,
+   `checkNewDeviceRequest`, `addDeviceRequest`), shared by the server and the web tests' fake.
 
 Until then the new device can read the account and use the books on the device, and its profile
 says it is waiting for approval.

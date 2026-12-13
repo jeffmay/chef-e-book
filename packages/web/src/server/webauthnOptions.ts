@@ -58,7 +58,9 @@ export const PasskeyRequestOptions = Companion(
   }),
 );
 
-// The checked shapes must be ones the library accepts.
+// Compile-time checks, not casts: each returns its argument unchanged, so it only typechecks while
+// every value the companion above accepts is also one the library's JSON type accepts. A library
+// bump that narrows its types fails `npm run typecheck` here instead of reaching the authenticator.
 export const creationOptionsFit: (
   options: typeof PasskeyCreationOptions.type.infer,
 ) => PublicKeyCredentialCreationOptionsJSON = (options) => options;

@@ -29,15 +29,17 @@ function first<T>(items: readonly T[] | undefined): T {
   return item;
 }
 
+const NOW = 1_800_000_000_000;
+
 async function setUp() {
-  const fake = fakeUserServer(SERVER);
+  const fake = fakeUserServer(SERVER, { now: () => NOW });
   const deps: LinkedServersDeps = {
     apiFor: () => fake.api,
     authenticator: fakeAuthenticator,
     discover: async (address) =>
       address === SERVER ? { ok: true, server: SERVER } : { ok: false, message: "not a server" },
     sign: signAccountChanges,
-    now: () => 1_800_000_000_000,
+    now: () => NOW,
   };
   const entry = await createDeviceUser({ name: "Ada" });
   const hook = renderHook(
@@ -164,13 +166,13 @@ describe("useLinkedServers", () => {
         user_id: entry.id,
         device: TABLET.key,
         secret_key: TABLET.secret_key,
-        requested_at: 7,
+        requested_at: NOW - 7,
       }),
     ]);
     act(() => result.current.servers.syncNow());
     await waitFor(() => expect(result.current.servers.servers[0]?.device_requests).toHaveLength(1));
     const request = first(first(result.current.servers.servers).device_requests);
-    expect(request).toMatchObject({ device: { name: "tablet" }, requested_at: 7 });
+    expect(request).toMatchObject({ device: { name: "tablet" }, requested_at: NOW - 7 });
 
     await act(async () => {
       expect(await result.current.servers.approveDevice(request)).toBeNull();
@@ -186,7 +188,12 @@ describe("useLinkedServers", () => {
   it("declines a new device's request", async () => {
     const { result, fake, entry } = await setUpLinked();
     fake.requests.set(entry.id, [
-      signDeviceRequest({ user_id: entry.id, device: TABLET.key, secret_key: TABLET.secret_key }),
+      signDeviceRequest({
+        user_id: entry.id,
+        device: TABLET.key,
+        secret_key: TABLET.secret_key,
+        requested_at: NOW,
+      }),
     ]);
     act(() => result.current.servers.syncNow());
     await waitFor(() => expect(result.current.servers.servers[0]?.device_requests).toHaveLength(1));

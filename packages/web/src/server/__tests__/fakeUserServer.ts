@@ -1,6 +1,9 @@
 import {
+  addDeviceRequest,
+  checkNewDeviceRequest,
   checkUserDocUpdate,
   fromBase64NoPad,
+  liveDeviceRequests,
   readDeviceRequest,
   readUserAccount,
   toBase64,
@@ -43,9 +46,13 @@ function merged(state: Uint8Array | undefined, update: Uint8Array): Uint8Array {
 /**
  * A sync server in memory, for web tests: it checks every user update with `checkUserDocUpdate`
  * as the real one does, keeps one session (as the browser's cookies would), and skips the WebAuthn
- * cryptography (any passkey answer is accepted for the user who holds `FAKE_PASSKEY`).
+ * cryptography (any passkey answer is accepted for the user who holds `FAKE_PASSKEY`). Device
+ * requests follow the server's own rules (`checkNewDeviceRequest`, `liveDeviceRequests`,
+ * `addDeviceRequest`): refused when the device is already on the account, one per device, at most
+ * `MAX_DEVICE_REQUESTS`, and gone after `DEVICE_REQUEST_TTL_MS` by `now`.
  */
-export function fakeUserServer(server: ServerUrl) {
+export function fakeUserServer(server: ServerUrl, options: { now?: () => number } = {}) {
+  const now = options.now ?? Date.now;
   const users = new Map<UserId, Uint8Array>();
   const usernames = new Map<string, UserId>();
   const requests = new Map<UserId, DeviceRequest[]>();
@@ -171,19 +178,21 @@ export function fakeUserServer(server: ServerUrl) {
       }),
     requestDevice: (request) =>
       authed((userId) => {
-        const payload = readDeviceRequest(request);
-        if (typeof payload === "string") return no(400, payload);
-        if (payload.user_id !== userId) return no(403, "This request is for another user.");
-        requests.set(userId, [...(requests.get(userId) ?? []), { ...request }]);
+        const checked = checkNewDeviceRequest(userId, account(userId) ?? { devices: [] }, request);
+        if (!checked.ok) return no(checked.status, checked.reason);
+        const live = liveDeviceRequests(requests.get(userId) ?? [], now());
+        requests.set(
+          userId,
+          addDeviceRequest(live, checked.readable).map((r) => r.request),
+        );
         return ok(null);
       }),
     deviceRequests: () =>
       authed((userId) => {
         const onAccount = new Set(account(userId)?.devices.map((d) => d.device_id));
-        const waiting = (requests.get(userId) ?? []).filter((r) => {
-          const payload = readDeviceRequest(r);
-          return typeof payload !== "string" && !onAccount.has(payload.device.device_id);
-        });
+        const waiting = liveDeviceRequests(requests.get(userId) ?? [], now())
+          .filter((r) => !onAccount.has(r.payload.device.device_id))
+          .map((r) => r.request);
         requests.set(userId, waiting);
         return ok({ requests: waiting });
       }),
