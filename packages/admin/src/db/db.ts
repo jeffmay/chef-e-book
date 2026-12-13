@@ -1,5 +1,6 @@
 /** A value a query parameter may take. Epoch-millisecond times are plain numbers. */
-export type SqlParam = string | number | boolean | null;
+/** A query parameter. A string array binds to `text[]` (use `= ANY($1::text[])`). */
+export type SqlParam = string | number | boolean | null | readonly string[];
 
 export type QueryResult = {
   /** The rows, unvalidated: read them with `readRows` or `readRow` (`rows.ts`). */

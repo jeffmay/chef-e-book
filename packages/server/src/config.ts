@@ -11,6 +11,7 @@ export type StorageEngine = typeof StorageEngine.type.infer;
 
 const Port = type("string.integer.parse").to("0 <= number.integer <= 65535");
 const PositiveInteger = type("string.integer.parse").to("number.integer >= 1");
+const Flag = type("'true' | 'false'").pipe((value) => value === "true");
 
 export const ServerConfig = type({
   PORT: Port.default("3001"),
@@ -67,6 +68,17 @@ export const ServerConfig = type({
    * the proxy's address, and one person guessing can lock out everyone.
    */
   ADMIN_TRUST_PROXY: TrustProxy.type.default(DEFAULT_TRUST_PROXY),
+  /**
+   * How verification codes for email addresses and phone numbers are sent. `console` (the only
+   * choice for now) prints them to the server log, for an admin to read out.
+   */
+  CONTACT_DELIVERY: type("'console'").default("console"),
+  /** Also append each verification code to this file as one JSON line (end-to-end tests read it). */
+  "CONTACT_OUTBOX_FILE?": "string > 0",
+  /** Whether Server AI needs a logged-in book user with a running license. */
+  AI_REQUIRE_LICENSE: Flag.default("true"),
+  /** Days to keep AI job prompts and answers before they are cleared (usage counts are kept). */
+  AI_JOB_RETENTION_DAYS: PositiveInteger.default("30"),
 });
 export type ServerConfig = typeof ServerConfig.infer;
 

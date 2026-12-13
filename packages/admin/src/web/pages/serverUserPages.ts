@@ -3,6 +3,9 @@ import { type } from "arktype";
 import { type Request, type Response, Router } from "express";
 import { recordAudit } from "../../audit/auditLog.ts";
 import { listBookUsers } from "../../bookUsers/bookUserRepository.ts";
+import { listContacts } from "../../contacts/contacts.ts";
+import { activeLicensesOf } from "../../licenses/groupLicenses.ts";
+import { listLicenseRequests } from "../../licenses/licenseRequests.ts";
 import { createLinkCode, formatLinkCode, LINK_CODE_TTL_MS } from "../../bookUsers/linkCodes.ts";
 import { formatGrant } from "../../permissions/grant.ts";
 import { can, canAddGroupMember, canRemoveServerUser } from "../../permissions/permissions.ts";
@@ -126,9 +129,13 @@ export function createServerUserPagesRouter(deps: AdminAppDependencies): Router 
     const target = serverUserTarget(context, user.id);
     const grants = await listGrants(deps.db, user.id);
     const grantee = granteeOf(context, user, grants);
-    const [bookUsers, groups] = await Promise.all([
+    const showContacts = can(context.grants, "view_contacts", target);
+    const [bookUsers, groups, licenses, requests, contacts] = await Promise.all([
       listBookUsers(deps.db, { server_user_id: user.id }),
       listGroups(deps.db),
+      activeLicensesOf(deps.db, user.id, (deps.now ?? Date.now)()),
+      listLicenseRequests(deps.db, { server_user_id: user.id, limit: 10 }),
+      showContacts ? listContacts(deps.db, user.id) : Promise.resolve([]),
     ]);
     const memberOf = new Set(context.groupsOf(user.id));
     const joinable = groups.filter(
@@ -222,6 +229,61 @@ export function createServerUserPagesRouter(deps: AdminAppDependencies): Router 
                     </div>
                     <div><button type="submit">Add</button></div>
                   </form>`
+            }
+          </section>
+          <section class="admin-section">
+            <h2>Server AI</h2>
+            ${
+              licenses.length === 0
+                ? html`<p>No running license.</p>`
+                : html`<ul>
+                    ${licenses.map(
+                      (license) =>
+                        html`<li>
+                          <span class="admin-tag admin-tag--solid">licensed</span>
+                          ${license.kind_name}, through
+                          <a href="/groups/${license.group_id}">${license.group_name}</a>
+                          ${license.ends_at === null ? "" : html`until ${formatTime(license.ends_at)} UTC`}
+                        </li>`,
+                    )}
+                  </ul>`
+            }
+            ${
+              requests.length === 0
+                ? ""
+                : html`<h3>License requests</h3>
+                    <ul>
+                      ${requests.map(
+                        (request) =>
+                          html`<li>
+                            ${request.kind_name}, ${request.status}, asked
+                            ${formatTime(request.created_at)} UTC
+                          </li>`,
+                      )}
+                    </ul>
+                    <p><a href="/license-requests?status=pending">Pending license requests</a></p>`
+            }
+            ${
+              showContacts
+                ? html`<h3>Contacts</h3>
+                    ${
+                      contacts.length === 0
+                        ? html`<p>None.</p>`
+                        : html`<ul>
+                            ${contacts.map(
+                              (contact) =>
+                                html`<li>
+                                  ${contact.kind}: ${contact.value}
+                                  ${
+                                    contact.verified_at === null
+                                      ? html`<span class="admin-tag">not verified</span>`
+                                      : html`<span class="admin-tag">verified</span>`
+                                  }
+                                </li>`,
+                            )}
+                          </ul>`
+                    }`
+                : ""
             }
           </section>
           ${

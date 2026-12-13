@@ -1,6 +1,7 @@
 import {
   AttemptLimiter,
   createLinkCode,
+  type ContactDelivery,
   type Db,
   formatLinkCode,
   getBookUser,
@@ -12,16 +13,13 @@ import {
   redeemLinkCode,
   unlinkBookUser,
 } from "@recipe-book/admin";
-import {
-  LinkRequest,
-  type LinkCodeResponse,
-  type ServerUserResponse,
-  type UserId,
-} from "@recipe-book/shared";
+import { LinkRequest, type LinkCodeResponse, type UserId } from "@recipe-book/shared";
 import { type } from "arktype";
 import { Router, type Request, type Response } from "express";
+import { serverUserSummary } from "../admin/serverUsers.ts";
 import type { AuthServices } from "../auth/services.ts";
 import { authOf, createAuthenticate } from "../middleware/requireUser.ts";
+import { addLicenseRoutes } from "./licenseRoutes.ts";
 
 /** Wrong link codes a book user may enter before a 15-minute wait. */
 const MAX_LINK_ATTEMPTS = 5;
@@ -31,9 +29,14 @@ const LINK_LOCKOUT_MS = 15 * 60 * 1000;
  * A book user's link to their server user on this server (the account that holds groups, roles
  * and licenses). `GET /server-user` says which it is. A linked book user makes a one-time code
  * (`POST /link-codes`) that another of their book users (on another device, or a family member)
- * enters (`POST /link`) to share it. `DELETE /link` unlinks.
+ * enters (`POST /link`) to share it. `DELETE /link` unlinks. Contacts and license requests are
+ * in `licenseRoutes.ts`.
  */
-export function createServerUserRouter(services: AuthServices, db: Db): Router {
+export function createServerUserRouter(
+  services: AuthServices,
+  db: Db,
+  delivery: ContactDelivery,
+): Router {
   const router = Router();
   const attempts = new AttemptLimiter({
     max: MAX_LINK_ATTEMPTS,
@@ -52,17 +55,7 @@ export function createServerUserRouter(services: AuthServices, db: Db): Router {
     ),
   );
 
-  async function summary(userId: UserId): Promise<ServerUserResponse> {
-    const row = await getBookUser(db, userId);
-    return {
-      server_user:
-        row?.server_user_id === null ||
-        row?.server_user_id === undefined ||
-        row.server_username === null
-          ? null
-          : { id: row.server_user_id, username: row.server_username },
-    };
-  }
+  const summary = (userId: UserId) => serverUserSummary(db, userId, services.now());
 
   router.get("/", async (req: Request, res: Response) => {
     res.json(await summary(authOf(req).user_id));
@@ -178,5 +171,6 @@ export function createServerUserRouter(services: AuthServices, db: Db): Router {
     res.json({ server_user: null });
   });
 
+  addLicenseRoutes(router, services, db, delivery);
   return router;
 }

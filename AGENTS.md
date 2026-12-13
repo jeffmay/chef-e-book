@@ -45,7 +45,7 @@ npm run setup
 
 - **TypeScript is installed twice.** `@typescript/native` is TypeScript 7 and provides `tsc` (what `npm run typecheck` runs). The package named `typescript` is an alias of `@typescript/typescript6`, because typescript-eslint and other tools still need the compiler API that TypeScript 7 does not ship. Drop the alias once they support 7.
 - **`primereact` stays on 10 and `primeicons` on 7.** PrimeReact 11 and PrimeIcons 8 moved from MIT to the commercial PrimeUI license (a license key is required, with a free tier for those who qualify), and PrimeReact 11 is an unstyled rewrite. Do not bump either without the user's agreement.
-- **ArkType 3** cannot type a Type built from a generic parameter, so generic helpers use an overload or `.as<T>()` (see `types/enums.ts`, `types/sets.ts`, `types/ids.ts`). Errors are read with `errors.summary`; `ArkErrors` is not an array.
+- **ArkType 3** cannot type a Type built from a generic parameter, so generic helpers use an overload or `.as<T>()` (see `types/enums.ts`, `types/sets.ts`, `types/ids.ts`). Errors are read with `errors.summary`; `ArkErrors` is not an array. Write a nullable as `.or(type.null)`, never `.or("null")`: under TypeScript 7 the string form infers as `any` once the type is large, which hides missing fields.
 - **Server settings** are validated with ArkType directly (`parseServerConfig` in `packages/server/src/config.ts`).
 
 ### Local settings (`.env`)
@@ -283,9 +283,27 @@ target)` is the highest role among the grants that reach a `PermissionTarget` (a
   waiting devices with Decline, link to an existing or new server user, unlink, and removal behind a
   confirm box that names the books only they own); `/server-users` and `/server-users/:id` (linked
   book users, groups with add and "✕", roles for managers, "Make a link code", removal); `/groups`
-  and `/groups/:id` (members, add by username, "✕", new group). Every list shows only what the
-  admin's grants reach (`view_identity`), and a page out of reach answers 404. Shared helpers are in
+  and `/groups/:id` (members, add by username or by a verified email or phone, "✕", new group,
+  and licenses: give one with an optional end date, "✕" ends a running one). `/book-users` filters
+  "Licensed only" and tags licensed rows; `/server-users/:id` has a "Server AI" section (running
+  licenses, latest requests, contacts for `view_contacts`). Every list shows only what the admin's
+  grants reach (`view_identity`), and a page out of reach answers 404. Shared helpers are in
   `web/pages/common.ts` (`granteeOf`, and `loadGrantee`, which reads the grants too).
+- **Licenses** (`licenses/`): `licenseKinds.ts` (`UNLIMITED_LICENSE_KIND` is seeded; a `null` limit
+  is no limit; a retired kind can no longer be asked for or given), `groupLicenses.ts`
+  (`assignLicense`, `endLicense`, `groupLicenses`, `activeLicensesOf` a server user,
+  `licensedBookUsers` for badges; a license runs from `starts_at` until `ends_at`, if any) and
+  `licenseRequests.ts` (one pending request per server user; `approveLicenseRequest` starts the
+  license in a `LicenseDestination`: `personal`, a group named after the server user, or a group
+  they are in). Pages (`web/pages/licensePages.ts`): `/license-kinds` (edit with
+  `edit_license_kinds`) and `/license-requests` (approve with `approve_license_request` on the
+  server user, plus `create_groups` for a personal group or `assign_license` on the chosen group;
+  decline). The wire types are in `shared/src/licenses/licenseWire.ts`.
+- **Contacts** (`contacts/`): a server user's email addresses (lower-cased) and phone numbers
+  (E.164), checked by `normalizeContact`. `startContactVerification` gives a 6-digit code (hashed,
+  10 minutes, 5 tries; a verified contact gets none) and `verifyContact` checks it.
+  `ContactDelivery` sends codes; `createConsoleDelivery` prints them to the log and, with
+  `CONTACT_OUTBOX_FILE`, appends them as JSON lines (`CONTACT_DELIVERY=console` is the only choice).
 - **Console tests** use `testing/consoleKit.ts`: `consoleKit({ directory?, open? })` gives the app on a migrated memory
   database with a movable clock, `makeAdmin(username, grants, { bootstrap?, groups? })`, `code()`
   (the test secret's TOTP now) and `login(username)`, a session whose `post` adds the origin and CSRF
@@ -346,13 +364,23 @@ Bearer` or the cookies, checks the token against the server's clock, and stores 
   `GET /` (the caller's server user or `null`, `ServerUserResponse` in
   `shared/src/account/serverUser.ts`), `POST /link-codes` (a linked book user makes a code another
   book user enters), `POST /link { code }` (five wrong codes, then 15 minutes' wait), `DELETE /link`.
+  `GET /` carries `licensed` and the running `licenses` (`admin/serverUsers.ts`,
+  `serverUserSummary`). Asking for a license (`routes/licenseRoutes.ts`): `GET /license-kinds`,
+  `GET|POST /contacts` (a book user's first contact makes their server user, named after the
+  username, `ensureServerUser`; at most five codes per 15 minutes), `POST /contacts/:id/verify`,
+  `DELETE /contacts/:id`, `GET|POST /license-requests` (needs a verified contact) and
+  `DELETE /license-requests/:id`. `GET /books/:id/access` members carry `licensed`. `UserServerApi`
+  has a method for each, and the web tests' fake server follows the same rules
+  (`server/__tests__/fakeServerUsers.ts`, codes are `FAKE_CONTACT_CODE`, `approveLicense` plays the
+  admin).
   With `adminDb`, `createApp` also records book users (`auth.admin_hooks`) and returns the
   `directory` the console reads them through. Removing a book user (`directory.remove`) takes them
   off every book and takes back their waiting requests for a role (`BookService.removeUser`, each
   book under its lock; a book they alone own is deleted from this server, see `orphanedBooks`, and
   the ids deleted are returned), clears their device requests, and forgets their document, username and passkey
   counters (`UserRepository.remove`); `/sync` and the refresh grant then refuse their tokens. Tests
-  use `createAdminTestServer()` (a migrated memory admin database).
+  use `createAdminTestServer()` (a migrated memory admin database, whose verification codes land in
+  `outbox`).
 - **Server flow tests** (`routes/__tests__/serverFlows.test.ts`) run the shared client flows
   (`linkServer`, `logIn`, `syncUserDoc`, `joinFromNewDevice`, `approveDeviceRequest`) against the
   real app through `testing/testTransport.ts`, which keeps cookies like a browser.

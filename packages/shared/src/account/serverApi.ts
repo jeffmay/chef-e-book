@@ -2,6 +2,15 @@ import { type } from "arktype";
 import type { ReadonlyDeep } from "type-fest";
 import { Passkey, type ServerUrl } from "../types/account.ts";
 import { Companion, type AnyCompanion } from "../types/companion.ts";
+import type { AddContactRequest, NewLicenseRequest } from "../licenses/licenseWire.ts";
+import {
+  ContactResponse,
+  ContactsResponse,
+  LicenseKindsResponse,
+  LicenseRequestResponse,
+  LicenseRequestsResponse,
+} from "../licenses/licenseWire.ts";
+import { LinkCodeResponse, ServerUserResponse } from "./serverUser.ts";
 import { AccessRequest, BookMember, BookRole, type AccessRequestId } from "../types/bookAccess.ts";
 import { UserId, type RecipeBookId } from "../types/recipeBook.ts";
 import { DeviceRequest } from "./deviceRequest.ts";
@@ -71,19 +80,21 @@ export const ServerBooksResponse = Companion(
     books: type({ book_id: "string > 0", role: BookRole.type, name: "string | null" }).array(),
   }),
 );
-const ServerUserSummary = type({
+/** A book user as a server describes them beside a book. */
+const BookUserOnServer = type({
   user_id: UserId.type,
   name: "string | null",
   username: "string | null",
 });
 export const BookOwnersResponse = Companion(
   "BookOwnersResponse",
-  type({ owners: ServerUserSummary.array() }),
+  type({ owners: BookUserOnServer.array() }),
 );
 export const BookAccessResponse = Companion(
   "BookAccessResponse",
   type({
-    members: ServerUserSummary.and(BookMember.type).array(),
+    /** `licensed`: the member has Server AI on this server (a server with licenses says so). */
+    members: BookUserOnServer.and(BookMember.type).and({ "licensed?": "boolean" }).array(),
     requests: AccessRequest.type.array(),
   }),
 );
@@ -143,6 +154,28 @@ export type UserServerApi = {
   ): Promise<ApiResult<null>>;
   /** An owner declines a request, or the requester withdraws it. */
   declineRequest(bookId: RecipeBookId, requestId: AccessRequestId): Promise<ApiResult<null>>;
+  /** The server user this book user is linked to here, with the licenses running for it. */
+  serverUser(): Promise<ApiResult<ServerUserResponse>>;
+  /** A one-time code another book user enters to link to the same server user. */
+  makeLinkCode(): Promise<ApiResult<LinkCodeResponse>>;
+  link(code: string): Promise<ApiResult<ServerUserResponse>>;
+  unlink(): Promise<ApiResult<null>>;
+  /** The license kinds that may be asked for. */
+  licenseKinds(): Promise<ApiResult<LicenseKindsResponse>>;
+  contacts(): Promise<ApiResult<ContactsResponse>>;
+  /**
+   * Adds an email address or phone number and sends it a code. A book user with no server user
+   * here gets one, named after their username.
+   */
+  addContact(contact: ReadonlyDeep<AddContactRequest>): Promise<ApiResult<ContactResponse>>;
+  verifyContact(contactId: string, code: string): Promise<ApiResult<ContactResponse>>;
+  deleteContact(contactId: string): Promise<ApiResult<null>>;
+  /** Asks for a license, with a verified contact. An earlier pending request is withdrawn. */
+  requestLicense(
+    request: ReadonlyDeep<NewLicenseRequest>,
+  ): Promise<ApiResult<LicenseRequestResponse>>;
+  licenseRequests(): Promise<ApiResult<LicenseRequestsResponse>>;
+  withdrawLicenseRequest(requestId: string): Promise<ApiResult<null>>;
 };
 
 /**
@@ -279,6 +312,35 @@ export function createUserServerApi(options: {
     deleteDeviceRequest: async (deviceId) =>
       none(
         await authed(Anything, "DELETE", `/users/device-requests/${encodeURIComponent(deviceId)}`),
+      ),
+    serverUser: () => authed(ServerUserResponse, "GET", "/server-user"),
+    makeLinkCode: () => authed(LinkCodeResponse, "POST", "/server-user/link-codes", {}),
+    link: (code) => authed(ServerUserResponse, "POST", "/server-user/link", { code }),
+    unlink: async () => none(await authed(Anything, "DELETE", "/server-user/link")),
+    licenseKinds: () => authed(LicenseKindsResponse, "GET", "/server-user/license-kinds"),
+    contacts: () => authed(ContactsResponse, "GET", "/server-user/contacts"),
+    addContact: (contact) => authed(ContactResponse, "POST", "/server-user/contacts", contact),
+    verifyContact: (contactId, code) =>
+      authed(
+        ContactResponse,
+        "POST",
+        `/server-user/contacts/${encodeURIComponent(contactId)}/verify`,
+        { code },
+      ),
+    deleteContact: async (contactId) =>
+      none(
+        await authed(Anything, "DELETE", `/server-user/contacts/${encodeURIComponent(contactId)}`),
+      ),
+    requestLicense: (request) =>
+      authed(LicenseRequestResponse, "POST", "/server-user/license-requests", request),
+    licenseRequests: () => authed(LicenseRequestsResponse, "GET", "/server-user/license-requests"),
+    withdrawLicenseRequest: async (requestId) =>
+      none(
+        await authed(
+          Anything,
+          "DELETE",
+          `/server-user/license-requests/${encodeURIComponent(requestId)}`,
+        ),
       ),
   };
 }

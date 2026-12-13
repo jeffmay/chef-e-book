@@ -76,4 +76,5 @@ export * from "./account/serverApi.ts";
 export * from "./account/serverFlows.ts";
 export * from "./account/bookSync.ts";
 export * from "./account/serverUser.ts";
+export * from "./licenses/licenseWire.ts";
 export * from "./fixtures/account.ts";

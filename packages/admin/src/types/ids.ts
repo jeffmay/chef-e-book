@@ -11,3 +11,19 @@ export type GroupId = typeof GroupId.type.infer;
 /** One role a server user holds over one scope. */
 export const GrantId = IdCompanion("GrantId", 12);
 export type GrantId = typeof GrantId.type.infer;
+
+/** What a license allows. The seeded "unlimited" kind is `---unlimited`. */
+export const LicenseKindId = IdCompanion("LicenseKindId", 12);
+export type LicenseKindId = typeof LicenseKindId.type.infer;
+
+/** A license a group holds (or held) for a time. */
+export const GroupLicenseId = IdCompanion("GroupLicenseId", 12);
+export type GroupLicenseId = typeof GroupLicenseId.type.infer;
+
+/** A server user's email address or phone number. */
+export const ContactId = IdCompanion("ContactId", 12);
+export type ContactId = typeof ContactId.type.infer;
+
+/** A book user's request for a license for their server user. */
+export const LicenseRequestId = IdCompanion("LicenseRequestId", 12);
+export type LicenseRequestId = typeof LicenseRequestId.type.infer;

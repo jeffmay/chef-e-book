@@ -25,6 +25,7 @@ import * as Y from "yjs";
 import { SoftAuthenticator } from "../../testing/softAuthenticator.ts";
 import {
   CLIENT_ID,
+  createAdminTestServer,
   createTestServer,
   ISSUER,
   RP_ID,
@@ -373,5 +374,72 @@ describe("a new device", () => {
     await logIn({ api: laptop.api, authenticator: laptop.authenticator, username: "ada" });
     const after = await laptop.api.deviceRequests();
     expect(after.ok && after.value.requests).toEqual([]);
+  });
+});
+
+describe("asking for a license through the client", () => {
+  it("adds and verifies a contact, asks, withdraws, and links another book user by code", async () => {
+    const server = await createAdminTestServer();
+    const { api } = await linked(server);
+
+    expect(await api.serverUser()).toEqual({ ok: true, value: { server_user: null } });
+    const kinds = await api.licenseKinds();
+    if (!kinds.ok) throw new Error(kinds.error);
+    const [kind] = kinds.value.kinds;
+    if (kind === undefined) throw new Error("No license kind");
+
+    const added = await api.addContact({ kind: "email", value: "ada@example.com" });
+    if (!added.ok) throw new Error(added.error);
+    expect((await api.verifyContact(added.value.contact.id, "000000x")).ok).toBe(false);
+    const verified = await api.verifyContact(
+      added.value.contact.id,
+      server.outbox.at(-1)?.code ?? "",
+    );
+    expect(verified).toMatchObject({ ok: true, value: { contact: { verified: true } } });
+    expect(await api.contacts()).toMatchObject({
+      ok: true,
+      value: { contacts: [{ verified: true }] },
+    });
+
+    const asked = await api.requestLicense({
+      license_kind_id: kind.id,
+      contact_id: added.value.contact.id,
+    });
+    if (!asked.ok) throw new Error(asked.error);
+    expect(await api.licenseRequests()).toMatchObject({
+      ok: true,
+      value: { requests: [{ id: asked.value.request.id, status: "pending" }] },
+    });
+    expect(await api.withdrawLicenseRequest(asked.value.request.id)).toEqual({
+      ok: true,
+      value: null,
+    });
+    expect(await api.serverUser()).toMatchObject({
+      ok: true,
+      value: { server_user: { username: "ada", licensed: false, licenses: [] } },
+    });
+
+    const code = await api.makeLinkCode();
+    if (!code.ok) throw new Error(code.error);
+    const bob = testUser("bob", "Bob");
+    const b = browser(server);
+    const bobLinked = await linkServer({
+      api: b.api,
+      authenticator: b.authenticator,
+      sign: signer(bob),
+      doc: testUserDoc(bob),
+      user_id: bob.user_id,
+      username: "bob",
+      passkey_name: "Phone",
+    });
+    if (!bobLinked.ok) throw new Error(bobLinked.message);
+    expect(await b.api.link(code.value.code)).toMatchObject({
+      ok: true,
+      value: { server_user: { username: "ada" } },
+    });
+    expect(await b.api.unlink()).toEqual({ ok: true, value: null });
+    expect(await b.api.serverUser()).toEqual({ ok: true, value: { server_user: null } });
+    expect(await api.deleteContact(added.value.contact.id)).toEqual({ ok: true, value: null });
+    await server.adminDb.close();
   });
 });

@@ -70,7 +70,7 @@ describe("book users and the admin database", () => {
       const family = await serverUserFor(ada, "family");
 
       await asUser(server, ada, "get", "/server-user").expect(200, {
-        server_user: { id: family.id, username: "family" },
+        server_user: { id: family.id, username: "family", licensed: false, licenses: [] },
       });
     });
 
@@ -85,7 +85,9 @@ describe("book users and the admin database", () => {
       const typed = String(made.body.code).toLowerCase().replace("-", " ");
       await asUser(server, bob, "post", "/server-user/link")
         .send({ code: typed })
-        .expect(200, { server_user: { id: family.id, username: "family" } });
+        .expect(200, {
+          server_user: { id: family.id, username: "family", licensed: false, licenses: [] },
+        });
       expect(await getBookUser(server.adminDb, bob.user.user_id)).toMatchObject({
         server_user_id: family.id,
         linked_via: "code",

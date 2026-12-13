@@ -14,6 +14,7 @@ import {
   listServerUsers,
 } from "../../serverUsers/serverUserRepository.ts";
 import { MIGRATED_ADAPTERS, type TestDb } from "../../testing/testDb.ts";
+import { ServerUserId } from "../../types/ids.ts";
 import {
   deleteBookUser,
   getBookUser,
@@ -160,8 +161,17 @@ describe.each(MIGRATED_ADAPTERS)("book users, links, codes and groups ($adapter)
     });
 
     it("lists server users by text and group, and never deletes the bootstrap admin", async () => {
-      const root = await insertServerUser(test.db, { username: "root", is_bootstrap: true }, 1);
-      const ada = await insertServerUser(test.db, { username: "ada" }, 1);
+      // Fixed ids: the text filter matches ids too, and a random one could contain "ro"
+      const root = await insertServerUser(
+        test.db,
+        { id: fixedId(ServerUserId, "root"), username: "root", is_bootstrap: true },
+        1,
+      );
+      const ada = await insertServerUser(
+        test.db,
+        { id: fixedId(ServerUserId, "ada"), username: "ada" },
+        1,
+      );
       const group = await createGroup(test.db, "Family", undefined, 1);
       if (group === undefined) throw new Error("No group");
       await addGroupMember(test.db, group.id, ada.id, undefined, 1);

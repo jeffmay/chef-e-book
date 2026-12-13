@@ -22,6 +22,7 @@ import {
   type UserServerApi,
 } from "@recipe-book/shared";
 import * as Y from "yjs";
+import { fakeServerUsers } from "./fakeServerUsers.ts";
 
 /** The passkey every fake ceremony makes. */
 export const FAKE_PASSKEY: Passkey = {
@@ -56,7 +57,8 @@ function merged(state: Uint8Array | undefined, update: Uint8Array): Uint8Array {
  * cryptography (any passkey answer is accepted for the user who holds `FAKE_PASSKEY`). Device
  * requests follow the server's own rules (`checkNewDeviceRequest`, `liveDeviceRequests`,
  * `addDeviceRequest`): refused when the device is already on the account, one per device, at most
- * `MAX_DEVICE_REQUESTS`, and gone after `DEVICE_REQUEST_TTL_MS` by `now`.
+ * `MAX_DEVICE_REQUESTS`, and gone after `DEVICE_REQUEST_TTL_MS` by `now`. Server users, contacts
+ * and license requests are in `fakeServerUsers.ts`.
  */
 export function fakeUserServer(server: ServerUrl, options: { now?: () => number } = {}) {
   const now = options.now ?? Date.now;
@@ -119,8 +121,15 @@ export function fakeUserServer(server: ServerUrl, options: { now?: () => number 
   const authed = <T>(run: (userId: UserId) => ApiResult<T>) =>
     guard(() => (state.session === null ? no(401, "log in") : run(state.session)));
 
+  const serverUsers = fakeServerUsers({
+    authed,
+    usernameOf: (userId) => account(userId)?.username,
+    now,
+  });
+
   const api: UserServerApi = {
     server,
+    ...serverUsers.methods,
     registerOptions: (body) =>
       guard(() => {
         const update = fromBase64NoPad(body.user_doc);
@@ -346,5 +355,7 @@ export function fakeUserServer(server: ServerUrl, options: { now?: () => number 
     /** Stores a user's whole document as if it had joined here earlier. */
     seed: (userId: UserId, doc: Y.Doc) => save(userId, Y.encodeStateAsUpdate(doc)),
     requests,
+    /** As an admin: approves the book user's pending license request. */
+    approveLicense: serverUsers.approve,
   };
 }

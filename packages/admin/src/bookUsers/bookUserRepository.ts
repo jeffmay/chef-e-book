@@ -21,9 +21,9 @@ export const BookUserRow = Companion(
     username: "string | null",
     created_at: "number.epoch",
     last_seen_at: "number.epoch",
-    server_user_id: ServerUserId.type.or("null"),
+    server_user_id: ServerUserId.type.or(type.null),
     server_username: "string | null",
-    linked_via: LinkedVia.type.or("null"),
+    linked_via: LinkedVia.type.or(type.null),
   }),
 );
 export type BookUserRow = typeof BookUserRow.type.infer;
@@ -59,6 +59,8 @@ export type BookUserFilter = {
   group_id?: GroupId | undefined;
   /** Only book users linked to this server user. */
   server_user_id?: ServerUserId | undefined;
+  /** Only book users with a license running at this time (through their server user's groups). */
+  licensed_at?: number | undefined;
   limit?: number | undefined;
 };
 
@@ -81,6 +83,15 @@ export async function listBookUsers(
     params.push(filter.group_id);
     where.push(
       `l.server_user_id IN (SELECT server_user_id FROM group_members WHERE group_id = $${params.length})`,
+    );
+  }
+  if (filter.licensed_at !== undefined) {
+    params.push(filter.licensed_at);
+    const now = `$${params.length}`;
+    where.push(
+      `l.server_user_id IN (SELECT m.server_user_id FROM group_members m
+         JOIN group_licenses gl ON gl.group_id = m.group_id
+         WHERE gl.starts_at <= ${now} AND (gl.ends_at IS NULL OR gl.ends_at > ${now}))`,
     );
   }
   params.push(filter.limit ?? 500);
