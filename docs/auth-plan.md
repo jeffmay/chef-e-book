@@ -3,6 +3,12 @@
 The plan for users, servers, and who may read or write a recipe book. It is delivered as a stack of
 pull requests (listed at the end); each one updates this document as it lands.
 
+**Terms.** Every "user" in this document is a **book user**: the account a person creates on a
+device, with its signed account log, devices, passkeys and book roles. A **server user** is a
+separate, per-server account in the admin database that book users can be linked to, for grants,
+groups and licenses; see [`server-admin-plan.md`](server-admin-plan.md). In code, `BookUserId` is an
+alias of `UserId`.
+
 ## Goals
 
 - **Local-first stays local-first.** A person can create a user on a device and use the app with no
@@ -214,7 +220,7 @@ Status: all 7 are done (the server side, users on a device, linking servers, and
 1. **Shared account model** — ids, `UserAccount`, the signed account log and its replay, the user
    document and its update check, device keys, short password hashing, book roles. This document.
 2. **Server tokens** — ML-DSA JWS/JWT, key store, JWKS endpoint.
-3. **Server users and login** — user document storage and sync, username reservation, passkeys,
+3. **Book users on the server, and login** — user document storage and sync, username reservation, passkeys,
    OAuth 2 code + PKCE, token cookies, auth middleware.
 4. **Server book access** — authoritative ACL store, the `book_access` mirror, authorization on
    `/sync`, viewer write rejection, access requests and approval, `GET /books`.

@@ -106,7 +106,7 @@ The `datasets/` folder is git-ignored: the raw scraped data and the files genera
 
 ## Architecture
 
-### Monorepo Structure (3 npm sub-projects)
+### Monorepo Structure (4 npm sub-projects)
 
 ```
 recipe-book/
@@ -132,7 +132,9 @@ recipe-book/
 │   │           ├── sessions.$session_id.tsx               # /sessions/:session_id
 │           ├── settings.tsx                           # /settings (book settings)
 │   │           └── profile.tsx                            # /profile (user name, short password)
-│   └── server/        # Node.js sync server (Yjs document store per user) + Ollama AI endpoints
+│   ├── server/        # Node.js sync server (Yjs document store per user) + Ollama AI endpoints
+│   └── admin/         # Admin database (Postgres/PGlite): server users, grants, groups, licenses, AI jobs
+│       └── migrations/              # NNNN_name.sql, run in order on server start
 ├── AGENTS.md
 └── PROJECT_SUMMARY.md
 ```
@@ -168,6 +170,30 @@ The sync server runs a local language model through Ollama (`packages/server/src
 - The web app reaches the server only through `server/serverAiClient.ts`, at the `VITE_SERVER_URL` build variable (`SERVER_URL` in `config.ts`). Its calls never reject: each returns a `ServerResult`, or an unavailable status. `useServerAiStatus` asks on mount and again on `recheck`, and knows at once that there is nothing to ask when no server is configured (`recheck` is then absent). The import dialog's "Check again" button calls it, and with a server configured an ingredients import stops at the options even when the server cannot run AI, so the button can be reached.
 - **A single failure never stops a run.** The organize and interpret prompts skip what times out or answers unusably (`isSkippable` in `ai/skippable.ts`; a failed batch of ingredients is asked again one by one) and return its ids as `skipped`; `unavailable` still fails the request. `maxTokens` caps every answer (`num_predict`) so a repeating model is cut off long before `AI_TIMEOUT_MS`, thinking is off, and the one retry samples differently. The default model is `gemma4`; the measurements are in `docs/server-ai.md`.
 - **The AI only suggests.** The model runs ahead of planning, its answers are plain data, and a pure function applies the accepted ones to a copy of the export before `planImport` sees it. A slow or failed model can never leave a half-written import.
+
+### Server Admin (`packages/admin/`)
+
+Being built as a stack of PRs (`docs/server-admin-plan.md`, which has the full design, data model
+and permission table). **Terms:** the accounts people create on a device (`UserId`, now also named
+`BookUserId`) are **book users**; a **server user** is a per-server account in the admin database
+that book users link to (at most one per book user, many book users per server user) for grants,
+groups and, through groups, licenses. An "admin" is a server user with grants, plus the bootstrap
+admin the first-run wizard creates. Wire paths and storage keys (`/users`, `user-<id>`) keep their
+names.
+
+- **Database:** `Db` (`db/db.ts`: `query` with `$1` parameters, `exec` for scripts, `transaction`,
+  `close`) has two adapters: `createPgDb` (`pg`, Postgres 15 or later) and `createPgliteDb` (PGlite,
+  in a folder or in memory). `openDb(DATABASE_URL)` picks one: `postgres://…`, `pglite://<folder>`
+  (the default, `pglite://./data/admin-db`, so `npm run server` needs no database installed) or
+  `memory://`. `bigint` columns (epoch milliseconds, counts) read as numbers on both. Rows are
+  `unknown` until checked with `readRows` / `readRow` (`db/rows.ts`) against a `Companion`.
+- **Migrations:** `migrate(db)` runs every `migrations/NNNN_name.sql` not yet in `schema_migrations`,
+  in one transaction under an advisory lock (so several instances can start at once), and refuses a
+  database with a migration this build does not know. A change to the schema is a new file, never an
+  edit to one that has shipped. The sync server opens and migrates the database on start.
+- **Tests:** `testing/testDb.ts` gives `pgliteTestDb()` (memory), `pgTestDb()` (the `pg` adapter
+  against PGlite served over the Postgres wire protocol by `@electric-sql/pglite-socket`) and
+  `migratedTestDb()`. Adapter tests run on both with `describe.each`.
 
 ### Server Authentication (`packages/server/src/auth/`)
 

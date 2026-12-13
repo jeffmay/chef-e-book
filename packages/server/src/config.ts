@@ -1,3 +1,4 @@
+import { DatabaseUrl } from "@recipe-book/admin";
 import { AiEngine, EnumCompanion, ServerUrl } from "@recipe-book/shared";
 import { type } from "arktype";
 
@@ -47,6 +48,11 @@ export const ServerConfig = type({
    * (localhost:5173 and localhost:3001 do); use `none` when they are on different sites.
    */
   COOKIE_SAME_SITE: type("'lax' | 'strict' | 'none'").default("lax"),
+  /**
+   * The admin database (server users, grants, groups, licenses, AI jobs): a `postgres://` URL
+   * (Postgres 15 or later), `pglite://<folder>` for PGlite in a local folder, or `memory://`.
+   */
+  DATABASE_URL: DatabaseUrl.type.default("pglite://./data/admin-db"),
 });
 export type ServerConfig = typeof ServerConfig.infer;
 
