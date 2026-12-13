@@ -201,7 +201,12 @@ export function useLinkedServers(
           const outcome = await syncOne(server);
           if (outcome.status === "refused") refused.add(server);
         }
-        // A failure recorded (or cleared) during the pass is news for the servers synced before it.
+        // A sync failure is stored in the account document, so every device can show it, and a
+        // server only learns of it by syncing again. When one is recorded (or cleared) during this
+        // pass, the servers synced before it have not seen it: sync them once more. This settles:
+        // failure ids are stable, so recording the same failure again replaces it rather than
+        // changing the state, and a server that refused this pass is skipped (it would only refuse
+        // again).
         if (failureState(doc) !== failuresBefore) {
           for (const server of servers) if (!refused.has(server)) await syncOne(server);
         }

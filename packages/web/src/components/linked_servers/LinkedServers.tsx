@@ -16,8 +16,12 @@ export type LinkedServersProps = ReadonlyDeep<{
   syncFailures: SyncFailure[];
   /** The account's username, offered when linking another server. */
   username: string | undefined;
-  /** False on a device that joined from a server and is waiting for approval. */
-  deviceOnAccount: boolean;
+  /**
+   * False on a device that joined from a server and is waiting for approval. Undefined while the
+   * account loads: then neither the waiting note nor the account's own actions (unlinking, linking
+   * another server) show, since the account may not have this device on it.
+   */
+  deviceOnAccount: boolean | undefined;
   /** The address the link form starts with (the build's server, if any). */
   defaultAddress: string;
   onSyncNow: () => void;
@@ -108,7 +112,7 @@ export function LinkedServers({
       <h2 id="linked-servers-heading" className="linked-servers__heading">
         Servers
       </h2>
-      {!deviceOnAccount && (
+      {deviceOnAccount === false && (
         <p className="linked-servers__waiting" role="status">
           This device is waiting for approval. Open this app on another of your devices: it will ask
           whether to let this one in. Until then, this device cannot change your account.
@@ -143,7 +147,7 @@ export function LinkedServers({
                   </button>
                 )}
               </div>
-              {deviceOnAccount && (
+              {deviceOnAccount === true && (
                 <RemoveButton label={`Unlink ${server}`} onClick={() => setUnlinking(server)} />
               )}
               {device_requests.length > 0 && (
@@ -220,7 +224,7 @@ export function LinkedServers({
         </>
       )}
 
-      {deviceOnAccount && (
+      {deviceOnAccount === true && (
         <form className="linked-servers__form" onSubmit={(e) => void handleLink(e)}>
           <h3 className="linked-servers__subheading">Link a server</h3>
           <p className="linked-servers__note">

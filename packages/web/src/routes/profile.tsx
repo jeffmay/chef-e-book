@@ -31,7 +31,7 @@ export default function Profile() {
           servers={servers.servers}
           syncFailures={syncFailures}
           username={account?.username}
-          deviceOnAccount={account === undefined || deviceOnAccount}
+          deviceOnAccount={account === undefined ? undefined : deviceOnAccount}
           defaultAddress={SERVER_URL ?? ""}
           onSyncNow={servers.syncNow}
           onLink={(address, username) => servers.linkServer(address, username)}
