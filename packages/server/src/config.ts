@@ -53,6 +53,13 @@ export const ServerConfig = type({
    * (Postgres 15 or later), `pglite://<folder>` for PGlite in a local folder, or `memory://`.
    */
   DATABASE_URL: DatabaseUrl.type.default("pglite://./data/admin-db"),
+  /** The port the admin console listens on, beside the sync server's `PORT`. */
+  ADMIN_PORT: Port.default("3002"),
+  /**
+   * The address admins reach the console at. It names the server in authenticator apps and in the
+   * links the console makes, and is the only origin the console accepts changes from.
+   */
+  ADMIN_PUBLIC_URL: ServerUrl.type.default("http://localhost:3002"),
 });
 export type ServerConfig = typeof ServerConfig.infer;
 

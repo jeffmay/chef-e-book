@@ -194,6 +194,38 @@ names.
   refuses inside one (`CREATE INDEX CONCURRENTLY`, `VACUUM`); the first that needs it must change
   `migrate` first. The sync server opens and migrates the database on start (`openAdminDb` in
   `server/src/admin/`), and exits with one line saying why when it cannot.
+- **Server users** (`serverUsers/serverUserRepository.ts`, `ServerUserId`/`GroupId`/`GrantId` in
+  `types/ids.ts`): functions over a `Queryable`, so they compose inside one transaction —
+  `insertServerUser`, `getServerUser`, `findServerUserByUsername`, `getBootstrapAdmin`, `listGrants`,
+  `addGrant` (giving a held grant changes nothing), `removeGrant`, `groupIdsOf`, `useTotpStep`,
+  `endAdminSessions`. Rows keep the database's `null`s.
+- **Grants and permissions** (`permissions/`): `AdminRole` (`monitor < maintainer < manager <
+owner`), `GrantScope` (`global | group | server_user`) and `Grant`, written `role/*`,
+  `role/group:<id>`, `role/server_user:<id>` (`parseGrant` / `formatGrant`). `roleOn(grants,
+target)` is the highest role among the grants that reach a `PermissionTarget` (a group reaches its
+  members, their book users and the jobs it is billed for; an unlinked book user only `*` reaches),
+  so overlapping grants union to their widest scope. `can(grants, action, target)` checks the one
+  table `ACTION_ROLES`. `canGrant` needs owner (through `*` or a group, never `server_user:`) over
+  both the grantee and the grant's scope, so a new admin's allowance never exceeds the granter's;
+  `canChangeServerUser` / `canRemoveServerUser` also need owner over every scope a target's owner
+  grants reach, and always refuse the bootstrap admin.
+- **Credentials** (`crypto/`): admin passwords are argon2id PHC strings (12–128 characters,
+  `hashPassword` / `verifyPassword`). TOTP is RFC 6238 (`matchTotp` accepts a step either side and
+  returns it; `useTotpStep` makes each code work once). TOTP secrets are sealed with `SecretBox`
+  (AES-256-GCM), whose key lives in the sync server's `server_keys` store (`loadSecretBox`, which
+  refuses to replace a key it cannot read), never in the database.
+- **Bootstrap admin** (`bootstrap/`): `createBootstrapAdmin` makes the one server user with
+  `is_bootstrap` and `owner/*` (refused when one exists; the console can never change it);
+  `resetBootstrapAdmin` replaces its password and TOTP and ends its sessions. Both write the audit
+  log (`audit/auditLog.ts`, `recordAudit` inside the same transaction). `runBootstrapWizard` /
+  `runBootstrapResetWizard` ask through a `Prompter` (`terminalPrompter` hides passwords and keeps
+  piped lines; tests use `testing/scriptedPrompter.ts`) and show the `otpauth://` link as a terminal
+  QR code. On start the server calls `ensureBootstrapAdmin`: at a terminal it runs the wizard;
+  without one the console stays closed and the log says to run `npm run admin:setup` (and
+  `npm run admin:reset-bootstrap` to reset), both in `packages/server/src/scripts/`.
+- **Console app** (`web/createAdminApp.ts`): the server listens on `ADMIN_PORT` (3002) once there is
+  a bootstrap admin; `ADMIN_PUBLIC_URL` names it in authenticator apps (`adminIssuer`). It only
+  answers `/healthz` until the console shell lands.
 - **Tests:** `testing/testDb.ts` gives `pgliteTestDb()` (memory), `pgTestDb()` (the `pg` adapter
   against PGlite served over the Postgres wire protocol by `@electric-sql/pglite-socket`) and
   `migratedTestDb()`. Adapter tests run on both with `describe.each`.

@@ -146,7 +146,7 @@ Datetimes are `bigint` epoch milliseconds, matching the `number.epoch` rule.
 
 ## Pull requests
 
-Status: 1 of 8 done (the Postgres foundation). Each is on its own branch, stacked on the one
+Status: 2 of 8 done (the Postgres foundation; server users, grants and the bootstrap admin). Each is on its own branch, stacked on the one
 before.
 
 Every PR runs typecheck, test, format, lint and `graphify update .`. It updates `AGENTS.md`
@@ -183,6 +183,9 @@ status), and adds `.env.example` entries along with their template tests.
   `ADMIN_PORT` (3002, config `ADMIN_PORT`, `ADMIN_PUBLIC_URL`).
 - Extend `startup.test.ts` to boot both under plain `node` with `memory://` and a pre-seeded
   bootstrap.
+- Also: `0002_totp_last_step.sql` records the TOTP step each server user last used, so a code
+  works once; the console app answers only `/healthz` until PR 3.
+- **Done.**
 
 **3. `server-admin-03-console-shell`: console UI, login, admins**
 
