@@ -33,9 +33,23 @@ describe("loadSigningKeys", () => {
     expect(later.find(first.current().kid)).toBeUndefined();
   });
 
-  it("refuses to replace keys it cannot read", async () => {
+  it.each([
+    ["the wrong shape", '{"keys":[{"kid":1}]}'],
+    ["not JSON", '{"keys":['],
+    ["a seed that is not base64url", '{"keys":[{"kid":"k","seed":"no/pe","created_at":0}]}'],
+    ["a seed of the wrong length", '{"keys":[{"kid":"k","seed":"AAAA","created_at":0}]}'],
+  ])("refuses to replace keys it cannot read: %s", async (_, stored) => {
     const store = new LocalMemoryStore();
-    await store.save("token-signing-keys", new TextEncoder().encode('{"keys":[{"kid":1}]}'));
+    await store.save("token-signing-keys", new TextEncoder().encode(stored));
+    await expect(loadSigningKeys(store, options)).rejects.toThrow(
+      "stored token signing keys are invalid",
+    );
+    expect(await store.load("token-signing-keys")).toEqual(new TextEncoder().encode(stored));
+  });
+
+  it("refuses stored bytes that are not UTF-8", async () => {
+    const store = new LocalMemoryStore();
+    await store.save("token-signing-keys", new Uint8Array([0xff, 0xfe]));
     await expect(loadSigningKeys(store, options)).rejects.toThrow(
       "stored token signing keys are invalid",
     );
