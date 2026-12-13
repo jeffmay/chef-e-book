@@ -146,7 +146,7 @@ Datetimes are `bigint` epoch milliseconds, matching the `number.epoch` rule.
 
 ## Pull requests
 
-Status: 4 of 8 done (the Postgres foundation; server users, grants and the bootstrap admin; the console shell; the directory and groups). Each is on its own branch, stacked on the one
+Status: 5 of 8 done (the Postgres foundation; server users, grants and the bootstrap admin; the console shell; the directory and groups; licenses). Each is on its own branch, stacked on the one
 before.
 
 Every PR runs typecheck, test, format, lint and `graphify update .`. It updates `AGENTS.md`
@@ -245,8 +245,8 @@ status), and adds `.env.example` entries along with their template tests.
     whose document is gone), so they cannot come back as a book's first owner.
   - Adding a server user to a group needs manager on the group and on the server user, unless
     they are a newcomer (no group, no role): joining a group hands its admins power over them.
-    Making groups needs manager on `*` (`create_groups`). Adding by verified contact and the
-    "licensed" filter wait for PR 5, and "contacts" on the server user page too.
+    Making groups needs manager on `*` (`create_groups`). Adding by verified contact, the
+    "licensed" filter and contacts on the server user page came in PR 5.
   - After review:
     - `directory.remove` answers with the books it deleted, and the audit records those, not what
       the confirm page expected (an owner added in between keeps the book).
@@ -278,6 +278,26 @@ status), and adds `.env.example` entries along with their template tests.
 - `/users/me` gains `server_user: {id, username, licensed, licenses}`, and
   `GET /books/:id/access` members gain `licensed`.
 - Shared wire types go in `shared/src/licenses/`, along with new `UserServerApi` methods.
+- **Done.** As built, with these changes to the plan:
+  - The book user's endpoints sit on the existing `/server-user` router rather than new top-level
+    paths: `GET /license-kinds`, `GET|POST /contacts`, `POST /contacts/:id/verify`,
+    `DELETE /contacts/:id`, `GET|POST /license-requests`, `DELETE /license-requests/:id`. The
+    licenses come back on `GET /server-user` (`licensed`, `licenses`), not on `/users/me`.
+  - The server user is made for a book user's **first contact**, not their first request:
+    contacts belong to server users, and a request needs a verified contact. It is named after
+    the username, with `-2`, `-3` … when that is taken.
+  - At most five codes are sent per book user in 15 minutes (`AttemptLimiter`, per instance). A
+    second request withdraws the server user's earlier pending one.
+  - Approving into a new personal group needs `create_groups` (manager on `*`), since nobody else
+    reaches the group it makes; into a group the server user is in, `assign_license` on it. The
+    group is named after the server user (`name (2)` … when taken).
+  - Groups take members by username or by a verified email or phone that exactly one server user
+    has. `/book-users` filters "Licensed only" and tags licensed rows; `/server-users/:id` shows
+    a "Server AI" section (running licenses, the latest requests, and contacts for managers).
+  - `AI_REQUIRE_LICENSE` and `AI_JOB_RETENTION_DAYS` are already in the config (the
+    `.env.example` test lists every setting); PR 6 reads them.
+  - ArkType's `.or("null")` came out as `any` once a type grew large under TypeScript 7, which
+    hid a missing field. Every nullable is now written `.or(type.null)`.
 
 **6. `server-admin-06-ai-jobs`: gating, tracing, control**
 

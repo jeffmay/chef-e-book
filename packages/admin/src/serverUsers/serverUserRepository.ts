@@ -21,7 +21,7 @@ export const ServerUser = Companion(
     totp_last_step: "number.integer | null",
     is_bootstrap: "boolean",
     created_at: "number.epoch",
-    created_by: ServerUserId.type.or("null"),
+    created_by: ServerUserId.type.or(type.null),
     disabled_at: "number.epoch | null",
   }),
 );
@@ -46,7 +46,7 @@ const GrantRow = Companion(
     role: AdminRole.type,
     scope_kind: "'global' | 'group' | 'server_user'",
     scope_id: "string | null",
-    granted_by: ServerUserId.type.or("null"),
+    granted_by: ServerUserId.type.or(type.null),
     created_at: "number.epoch",
   }),
 );

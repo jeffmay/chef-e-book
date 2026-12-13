@@ -176,6 +176,11 @@ label {
   flex: 1 1 12em;
 }
 
+/* In a column the basis would be a height, so stacked fields take only the room they need */
+.admin-form--stacked .admin-form__field {
+  flex: none;
+}
+
 .admin-inline-form {
   display: inline;
 }
@@ -192,7 +197,7 @@ label {
   padding: var(--spacing-xs) var(--spacing-sm);
   text-align: left;
   vertical-align: top;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 
 .admin-table th {

@@ -21,14 +21,20 @@ function send<T>(res: Response, result: BookResult<{ value: T }>, status = 200):
  * - `GET /books` — the books the user has a role on, with the role and the book's name.
  * - `GET /books/:book_id/owners` — the owners' names, for any logged-in user (a device member who
  *   sees a book stored on the device can see who to ask).
- * - `GET /books/:book_id/access` — members and requests, for members.
+ * - `GET /books/:book_id/access` — members and requests, for members. With licenses, each member
+ *   says whether they have Server AI here (`licensed`).
  * - `POST /books/:book_id/requests` `{ role }` — ask for a role.
  * - `POST /books/:book_id/requests/:request_id/approve` `{ role? }` — an owner approves.
  * - `DELETE /books/:book_id/requests/:request_id` — an owner declines, or the requester withdraws.
  * - `PUT /books/:book_id/members/:user_id` `{ role }` — an owner changes a role.
  * - `DELETE /books/:book_id/members/:user_id` — an owner removes a member, or a member leaves.
  */
-export function createBooksRouter(auth: AuthServices, books: BookService): Router {
+export function createBooksRouter(
+  auth: AuthServices,
+  books: BookService,
+  /** Which of these book users have Server AI here (with an admin database). */
+  licensedOf?: (ids: readonly UserId[]) => Promise<ReadonlySet<UserId>>,
+): Router {
   const router = Router();
   router.use(
     createAuthenticate(
@@ -96,9 +102,17 @@ export function createBooksRouter(auth: AuthServices, books: BookService): Route
       res.status(404).json({ error: "You are not a member of this book here." });
       return;
     }
+    const ids = Object.keys(access.members).map((userId) => UserId.type.assert(userId));
+    const licensed = licensedOf === undefined ? undefined : await licensedOf(ids);
     const members = [];
-    for (const [userId, member] of Object.entries(access.members)) {
-      members.push({ ...(await describeUser(UserId.type.assert(userId))), ...member });
+    for (const userId of ids) {
+      const member = access.members[userId];
+      if (member === undefined) continue;
+      members.push({
+        ...(await describeUser(userId)),
+        ...member,
+        ...(licensed !== undefined && { licensed: licensed.has(userId) }),
+      });
     }
     res.json({ members, requests: Object.values(access.requests) });
   });

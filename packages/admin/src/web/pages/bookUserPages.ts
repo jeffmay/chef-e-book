@@ -2,6 +2,7 @@ import { BookUserId, Companion, Username } from "@recipe-book/shared";
 import { type } from "arktype";
 import { type Request, type Response, Router } from "express";
 import { recordAudit } from "../../audit/auditLog.ts";
+import { licensedBookUsers } from "../../licenses/groupLicenses.ts";
 import type { BookUserDirectory } from "../../bookUsers/bookUserDirectory.ts";
 import {
   type BookUserRow,
@@ -57,6 +58,8 @@ export function filterForm(
   text: string | undefined,
   groups: readonly { id: string; name: string }[],
   groupId: string | undefined,
+  /** Whether "Licensed only" is ticked; absent leaves the box out. */
+  licensedOnly?: boolean,
 ): SafeHtml {
   return html`<form class="admin-form" method="get" action="${action}">
     <div class="admin-form__field">
@@ -75,6 +78,20 @@ export function filterForm(
         )}
       </select>
     </div>
+    ${
+      licensedOnly === undefined
+        ? ""
+        : html`<div>
+            <input
+              type="checkbox"
+              id="filter-licensed"
+              name="licensed"
+              value="yes"
+              ${licensedOnly ? html`checked` : ""}
+            />
+            <label for="filter-licensed" class="admin-inline-label">Licensed only</label>
+          </div>`
+    }
     <div><button type="submit">Filter</button></div>
   </form>`;
 }
@@ -177,14 +194,27 @@ export function createBookUserPagesRouter(deps: AdminAppDependencies): Router {
     const groups = (await listGroups(deps.db)).filter((g) =>
       can(context.grants, "view_identity", { kind: "group", id: g.id }),
     );
-    const rows = (await listBookUsers(deps.db, { text, group_id: groupId })).filter((row) =>
+    const licensedOnly = queryText(req, "licensed") === "yes";
+    const at = (deps.now ?? Date.now)();
+    const rows = (
+      await listBookUsers(deps.db, {
+        text,
+        group_id: groupId,
+        licensed_at: licensedOnly ? at : undefined,
+      })
+    ).filter((row) =>
       can(context.grants, "view_identity", bookUserTarget(context, row.server_user_id)),
+    );
+    const licensed = await licensedBookUsers(
+      deps.db,
+      rows.map((row) => row.id),
+      at,
     );
     res.send(
       page(
         { title: "Book users", session: sessionOf(context), current: "book_users" },
         html`<p>The accounts people made on their devices that this server has seen.</p>
-          ${filterForm("/book-users", text, groups, groupId)}
+          ${filterForm("/book-users", text, groups, groupId, licensedOnly)}
           <table class="admin-table">
             <thead>
               <tr>
@@ -198,7 +228,10 @@ export function createBookUserPagesRouter(deps: AdminAppDependencies): Router {
               ${rows.map(
                 (row) =>
                   html`<tr>
-                    <td><a href="/book-users/${row.id}">${row.username ?? "(none)"}</a></td>
+                    <td>
+                      <a href="/book-users/${row.id}">${row.username ?? "(none)"}</a>
+                      ${licensed.has(row.id) ? html`<span class="admin-tag admin-tag--solid">licensed</span>` : ""}
+                    </td>
                     <td class="admin-code">${row.id}</td>
                     <td>${serverUserCell(context, row)}</td>
                     <td>${formatTime(row.last_seen_at)}</td>

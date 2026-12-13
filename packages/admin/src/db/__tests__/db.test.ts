@@ -46,6 +46,17 @@ describe.each([
     expect(rows).toEqual([{ id: "a", at: 1_765_000_000_000 }]);
   });
 
+  it("binds a string array to text[]", async () => {
+    await db.query("INSERT INTO items (id, at) VALUES ('a', 1), ('b', 2), ('c', 3)");
+
+    const result = await db.query(
+      "SELECT id, at FROM items WHERE id = ANY($1::text[]) ORDER BY id",
+      [["a", "c", "missing"]],
+    );
+
+    expect(readRows(Item, result.rows).map((row) => row.id)).toEqual(["a", "c"]);
+  });
+
   it("counts the rows a change touched", async () => {
     await db.query("INSERT INTO items (id, at) VALUES ('a', 1), ('b', 2)");
 

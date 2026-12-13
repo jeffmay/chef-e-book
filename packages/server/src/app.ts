@@ -1,7 +1,10 @@
 import {
   type BookUserDirectory,
+  type ContactDelivery,
   createAdminHooks,
+  createConsoleDelivery,
   type Db,
+  licensedBookUsers,
   NO_ADMIN_HOOKS,
 } from "@recipe-book/admin";
 import express, { type Express } from "express";
@@ -41,6 +44,8 @@ export type AppDependencies = {
    * `/server-user`, and returns the directory the admin console reads book users through.
    */
   adminDb?: Db;
+  /** Sends verification codes. Without it, as `CONTACT_DELIVERY` says. */
+  contactDelivery?: ContactDelivery;
 };
 
 /** The whole server as an Express app, so tests can drive it with in-memory stores. */
@@ -74,9 +79,21 @@ export function createApp(deps: AppDependencies): {
   app.use("/oauth", createOAuthRouter(auth));
   app.use("/users", createUsersRouter(auth));
   app.use("/sync", createSyncRouter(auth, books));
-  app.use("/books", createBooksRouter(auth, books));
+  const adminDb = deps.adminDb;
+  app.use(
+    "/books",
+    createBooksRouter(
+      auth,
+      books,
+      adminDb === undefined ? undefined : (ids) => licensedBookUsers(adminDb, ids, auth.now()),
+    ),
+  );
   app.use("/ai", createAiRouter(deps.aiRunner));
-  if (deps.adminDb !== undefined)
-    app.use("/server-user", createServerUserRouter(auth, deps.adminDb));
+  if (adminDb !== undefined) {
+    const delivery =
+      deps.contactDelivery ??
+      createConsoleDelivery({ outboxFile: deps.config.CONTACT_OUTBOX_FILE });
+    app.use("/server-user", createServerUserRouter(auth, adminDb, delivery));
+  }
   return { app, auth, books, directory: createBookUserDirectory(auth, books) };
 }

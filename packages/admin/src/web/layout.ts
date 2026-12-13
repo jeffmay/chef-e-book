@@ -6,6 +6,8 @@ export const NAV_ITEMS = [
   { key: "book_users", href: "/book-users", label: "Book users" },
   { key: "server_users", href: "/server-users", label: "Server users" },
   { key: "groups", href: "/groups", label: "Groups" },
+  { key: "license_requests", href: "/license-requests", label: "License requests" },
+  { key: "license_kinds", href: "/license-kinds", label: "License kinds" },
   { key: "admins", href: "/admins", label: "Admins" },
   { key: "audit", href: "/audit", label: "Audit log" },
 ] as const;

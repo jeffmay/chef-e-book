@@ -1,5 +1,12 @@
 import { randomBytes } from "node:crypto";
-import { type BookUserDirectory, type Db, migrate, openDb } from "@recipe-book/admin";
+import {
+  type BookUserDirectory,
+  type ContactDelivery,
+  type ContactMessage,
+  type Db,
+  migrate,
+  openDb,
+} from "@recipe-book/admin";
 import {
   appendAccountEntries,
   ServerUrl,
@@ -51,7 +58,7 @@ export type TestServer = {
  */
 export function createTestServer(
   env: Record<string, string> = {},
-  options: { adminDb?: Db } = {},
+  options: { adminDb?: Db; contactDelivery?: ContactDelivery } = {},
 ): TestServer {
   const config = parseServerConfig({
     PUBLIC_URL: ISSUER,
@@ -79,13 +86,22 @@ export function createTestServer(
   return { app, auth, books, directory, ring, stores, clock };
 }
 
-/** A test server with a migrated in-memory admin database. Close the database when done. */
+/**
+ * A test server with a migrated in-memory admin database. Close the database when done. The
+ * verification codes it sends land in `outbox`.
+ */
 export async function createAdminTestServer(
   env: Record<string, string> = {},
-): Promise<TestServer & { adminDb: Db }> {
+): Promise<TestServer & { adminDb: Db; outbox: ContactMessage[] }> {
   const adminDb = await openDb("memory://");
   await migrate(adminDb);
-  return { ...createTestServer(env, { adminDb }), adminDb };
+  const outbox: ContactMessage[] = [];
+  const contactDelivery: ContactDelivery = {
+    send: async (message) => {
+      outbox.push(message);
+    },
+  };
+  return { ...createTestServer(env, { adminDb, contactDelivery }), adminDb, outbox };
 }
 
 export function pkce(): { verifier: string; challenge: string } {
