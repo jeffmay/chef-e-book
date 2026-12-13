@@ -3,6 +3,9 @@ import express, { type Express, type NextFunction, type Request, type Response }
 import { type AdminAppDependencies, createRequireAdmin } from "./adminRequest.ts";
 import { errorPage } from "./layout.ts";
 import { createAdminPagesRouter } from "./pages/adminPages.ts";
+import { createBookUserPagesRouter } from "./pages/bookUserPages.ts";
+import { createGroupPagesRouter } from "./pages/groupPages.ts";
+import { createServerUserPagesRouter } from "./pages/serverUserPages.ts";
 import { createLoginRouter } from "./pages/loginPages.ts";
 
 export type { AdminAppDependencies } from "./adminRequest.ts";
@@ -43,12 +46,19 @@ export function createAdminApp(deps: AdminAppDependencies): Express {
   app.get("/assets/admin.css", async (_req: Request, res: Response) => {
     res
       .type("text/css")
-      .set("Cache-Control", "public, max-age=3600")
+      // Asked for again each time (answered 304 by its ETag), so a new build's styles show at once
+      .set("Cache-Control", "no-cache")
       .send(await stylesheet);
   });
 
   app.use(createLoginRouter(deps));
-  app.use(createRequireAdmin(deps), createAdminPagesRouter(deps));
+  app.use(
+    createRequireAdmin(deps),
+    createAdminPagesRouter(deps),
+    createBookUserPagesRouter(deps),
+    createServerUserPagesRouter(deps),
+    createGroupPagesRouter(deps),
+  );
 
   app.use((_req: Request, res: Response) => {
     res.status(404).send(errorPage("Not found", "There is no such page."));

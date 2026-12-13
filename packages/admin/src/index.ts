@@ -28,7 +28,11 @@ export * from "./permissions/grant.ts";
 export * from "./permissions/permissions.ts";
 export * from "./serverUsers/serverUserRepository.ts";
 export * from "./types/ids.ts";
+export * from "./bookUsers/bookUserDirectory.ts";
+export * from "./bookUsers/bookUserRepository.ts";
+export * from "./bookUsers/linkCodes.ts";
 export * from "./serverUsers/admins.ts";
+export { AttemptLimiter, type AttemptLimiterOptions } from "./web/attemptLimiter.ts";
 export * from "./serverUsers/groups.ts";
 export * from "./serverUsers/setupTokens.ts";
 export {

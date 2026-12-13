@@ -78,6 +78,16 @@ export class DeviceRequestStore {
     });
   }
 
+  /** Every request still waiting for `userId`, with what each reads as, oldest first. */
+  async readable(userId: UserId): Promise<ReadableDeviceRequest[]> {
+    return this.locks.run(userId, () => this.load(userId));
+  }
+
+  /** Forgets every request for `userId` (the user was removed from this server). */
+  async clear(userId: UserId): Promise<void> {
+    await this.locks.run(userId, () => this.store.delete(this.key(userId)));
+  }
+
   /** Removes the request from `deviceId` (declined by a device on the account, or withdrawn). */
   async remove(userId: UserId, deviceId: string): Promise<boolean> {
     return this.locks.run(userId, async () => {

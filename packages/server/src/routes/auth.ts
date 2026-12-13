@@ -201,6 +201,7 @@ export function createAuthRouter(services: AuthServices): Router {
       user_id: pending.user_id,
       counter: verified.counter,
     });
+    await services.admin_hooks.bookUserSeen({ id: pending.user_id, username: result.username });
     res.json({
       code: services.codes.issue(pending.user_id, pending.pkce),
       user_doc: Buffer.from(result.state).toString("base64"),
@@ -254,6 +255,10 @@ export function createAuthRouter(services: AuthServices): Router {
     await services.users.savePasskeyRecord(passkey.credential_id, {
       user_id: record.user_id,
       counter,
+    });
+    await services.admin_hooks.bookUserSeen({
+      id: record.user_id,
+      username: await services.users.reservedUsername(record.user_id),
     });
     res.json({ code: services.codes.issue(record.user_id, body) });
   });

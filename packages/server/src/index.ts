@@ -40,7 +40,7 @@ setInterval(() => {
   );
 }, KEY_REFRESH_MS).unref();
 
-const { app } = createApp({
+const { app, directory } = createApp({
   config,
   stores: {
     books: createDocumentStore(),
@@ -50,6 +50,7 @@ const { app } = createApp({
   },
   ring: () => signingKeys,
   aiRunner: createAiRunner(config),
+  adminDb,
 });
 
 app.listen(config.PORT, () => {
@@ -62,6 +63,7 @@ if (consoleOpen) {
     box: secretBox,
     publicUrl: config.ADMIN_PUBLIC_URL,
     trustProxy: config.ADMIN_TRUST_PROXY,
+    directory,
   }).listen(config.ADMIN_PORT, () => {
     console.log(`Recipe Book admin console listening on port ${config.ADMIN_PORT}`);
   });

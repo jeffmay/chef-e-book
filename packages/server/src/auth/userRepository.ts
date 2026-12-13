@@ -142,6 +142,36 @@ export class UserRepository {
     });
   }
 
+  /**
+   * Forgets a user on this server: their document, the username reserved for them and their
+   * passkeys' counters, so they can no longer log in or sync. Their devices keep their own copies.
+   */
+  async remove(userId: UserId): Promise<void> {
+    await this.locks.run(userId, async () => {
+      const account = await this.loadAccount(userId);
+      for (const passkey of account?.passkeys ?? []) {
+        const key = hashedKey("passkey", passkey.credential_id);
+        const record = PasskeyRecord.type(await loadJson(this.authState, key));
+        if (!(record instanceof type.errors) && record.user_id === userId) {
+          await this.authState.delete(key);
+        }
+      }
+      await this.locks.run(USERNAMES_LOCK, async () => {
+        const held = UsernameRecord.type(
+          await loadJson(this.authState, hashedKey("user-username", userId)),
+        );
+        if (
+          !(held instanceof type.errors) &&
+          (await this.usernameOwner(held.username)) === userId
+        ) {
+          await this.authState.delete(hashedKey("username", held.username));
+        }
+        await this.authState.delete(hashedKey("user-username", userId));
+      });
+      await this.users.delete(userId);
+    });
+  }
+
   private async reconcileUsername(
     doc: Y.Doc,
     userId: UserId,

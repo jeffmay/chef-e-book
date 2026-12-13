@@ -1,4 +1,11 @@
+import {
+  type BookUserDirectory,
+  createAdminHooks,
+  type Db,
+  NO_ADMIN_HOOKS,
+} from "@recipe-book/admin";
 import express, { type Express } from "express";
+import { createBookUserDirectory } from "./admin/bookUserDirectory.ts";
 import type { AiRunner } from "./ai/aiRunner.ts";
 import { createAuthServices, type AuthServices } from "./auth/services.ts";
 import type { SigningKeyRing } from "./auth/signingKeys.ts";
@@ -7,6 +14,7 @@ import { createCors, parseCorsOrigins } from "./middleware/cors.ts";
 import { createAiRouter } from "./routes/ai.ts";
 import { createAuthRouter } from "./routes/auth.ts";
 import { createOAuthRouter } from "./routes/oauth.ts";
+import { createServerUserRouter } from "./routes/serverUser.ts";
 import { BookAccessRepository } from "./books/bookAccessRepository.ts";
 import { BookService } from "./books/bookService.ts";
 import { createBooksRouter } from "./routes/books.ts";
@@ -28,6 +36,11 @@ export type AppDependencies = {
   ring: () => SigningKeyRing;
   aiRunner: AiRunner;
   now?: () => number;
+  /**
+   * The admin database. With it the server records the book users it sees, serves
+   * `/server-user`, and returns the directory the admin console reads book users through.
+   */
+  adminDb?: Db;
 };
 
 /** The whole server as an Express app, so tests can drive it with in-memory stores. */
@@ -35,8 +48,15 @@ export function createApp(deps: AppDependencies): {
   app: Express;
   auth: AuthServices;
   books: BookService;
+  directory: BookUserDirectory;
 } {
-  const auth = createAuthServices(deps.config, deps.stores, deps.ring, deps.now);
+  const auth = createAuthServices(
+    deps.config,
+    deps.stores,
+    deps.ring,
+    deps.now,
+    deps.adminDb === undefined ? NO_ADMIN_HOOKS : createAdminHooks(deps.adminDb, deps.now),
+  );
   const books = new BookService(
     deps.stores.books,
     new BookAccessRepository(deps.stores.book_access),
@@ -56,5 +76,7 @@ export function createApp(deps: AppDependencies): {
   app.use("/sync", createSyncRouter(auth, books));
   app.use("/books", createBooksRouter(auth, books));
   app.use("/ai", createAiRouter(deps.aiRunner));
-  return { app, auth, books };
+  if (deps.adminDb !== undefined)
+    app.use("/server-user", createServerUserRouter(auth, deps.adminDb));
+  return { app, auth, books, directory: createBookUserDirectory(auth, books) };
 }

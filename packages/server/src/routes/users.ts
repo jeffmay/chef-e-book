@@ -68,6 +68,7 @@ export function createUsersRouter(services: AuthServices): Router {
       res.status(result.status).json({ error: result.reason });
       return;
     }
+    await services.admin_hooks.bookUserSeen({ id: user_id, username: result.username });
     res.json({ update: Buffer.from(result.state).toString("base64") });
   });
 

@@ -43,8 +43,14 @@ export function createSyncRouter(auth: AuthServices, books: BookService): Router
       res.status(400).json({ error: body.summary });
       return;
     }
+    const { user_id } = authOf(req);
+    // A token outlives a user removed from this server; it must not bring them back as an owner
+    if ((await auth.users.loadState(user_id)) === null) {
+      res.status(403).json({ error: "This server no longer has your account." });
+      return;
+    }
     const update = body.update === undefined ? undefined : Buffer.from(body.update, "base64");
-    const result = await books.sync(body.book_id, authOf(req).user_id, update);
+    const result = await books.sync(body.book_id, user_id, update);
     if (!result.ok) {
       res.status(result.status).json({ error: result.reason });
       return;
