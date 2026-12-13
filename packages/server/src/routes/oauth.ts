@@ -103,7 +103,11 @@ export function createOAuthRouter(services: AuthServices): Router {
       return oauthError(res, 400, "invalid_request", "No refresh token.");
     }
     const rotated = await services.refresh.rotate(presented, body.client_id);
-    if (rotated === undefined) {
+    // A user removed from this server keeps no session here, whatever tokens they still hold
+    const removed =
+      rotated !== undefined && (await services.users.loadState(rotated.user_id)) === null;
+    if (removed) await services.refresh.revoke(rotated.token);
+    if (rotated === undefined || removed) {
       clearAuthCookies(res, services.cookies);
       return oauthError(res, 400, "invalid_grant", "The refresh token is not valid.");
     }

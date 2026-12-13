@@ -2,7 +2,7 @@ import { Companion, randomId, Username } from "@recipe-book/shared";
 import { type } from "arktype";
 import { type Request, type Response, Router } from "express";
 import { recordAudit } from "../../audit/auditLog.ts";
-import { formatGrant, type Grant, parseGrant } from "../../permissions/grant.ts";
+import { formatGrant, parseGrant } from "../../permissions/grant.ts";
 import {
   canCreateAdmins,
   canGrant,
@@ -41,6 +41,7 @@ import {
 } from "../adminRequest.ts";
 import { html, type SafeHtml } from "../html.ts";
 import { errorPage, page } from "../layout.ts";
+import { formatTime, granteeOf, sessionOf } from "./common.ts";
 import { readRows } from "../../db/rows.ts";
 
 const GiveRoleForm = Companion("GiveRoleForm", type({ username: "string", grant: "string" }));
@@ -56,23 +57,6 @@ const AuditRow = Companion(
     detail: "Record<string, unknown>",
   }),
 );
-
-function sessionOf(context: AdminContext) {
-  return { username: context.user.username, csrf: context.csrf };
-}
-
-function granteeOf(context: AdminContext, user: ServerUser, grants: Grant[]): Grantee {
-  return {
-    id: user.id,
-    group_ids: [...context.groupsOf(user.id)],
-    grants,
-    is_bootstrap: user.is_bootstrap,
-  };
-}
-
-function formatTime(at: number): string {
-  return new Date(at).toISOString().replace("T", " ").slice(0, 16);
-}
 
 /** The page shown after making a setup link: the only time the link is ever shown. */
 function setupLinkPage(

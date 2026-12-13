@@ -2,6 +2,7 @@ import type { AnyCompanion } from "@recipe-book/shared";
 import { isInvalid, validate } from "@recipe-book/shared/src/yjs/validation.ts";
 import type { NextFunction, Request, RequestHandler, Response } from "express";
 import type { Argon2idParams } from "@recipe-book/shared";
+import type { BookUserDirectory } from "../bookUsers/bookUserDirectory.ts";
 import type { SecretBox } from "../crypto/secretBox.ts";
 import type { Db } from "../db/db.ts";
 import {
@@ -36,6 +37,8 @@ export type AdminAppDependencies = {
   now?: () => number;
   /** Cheaper argon2id settings for tests. */
   passwordParams?: Argon2idParams;
+  /** The sync server's book users. Without it the console shows only what the database holds. */
+  directory?: BookUserDirectory;
 };
 
 /** The logged-in admin a request acts for. */

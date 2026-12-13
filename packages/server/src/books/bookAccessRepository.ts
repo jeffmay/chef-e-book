@@ -50,6 +50,14 @@ export class BookAccessRepository {
     }
   }
 
+  /** Forgets a book's list, taking the book out of every member's index. */
+  async remove(bookId: string, previous: ReadonlyDeep<BookAccess>): Promise<void> {
+    for (const userId of Object.keys(previous.members)) {
+      await this.updateIndex(userId, (ids) => ids.filter((id) => id !== bookId));
+    }
+    await this.store.delete(`book-${bookId}`);
+  }
+
   private async updateIndex(userId: string, change: (ids: string[]) => string[]): Promise<void> {
     const key = `user-${userId}`;
     await this.indexLocks.run(key, async () => {

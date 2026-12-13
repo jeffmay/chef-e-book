@@ -146,7 +146,7 @@ Datetimes are `bigint` epoch milliseconds, matching the `number.epoch` rule.
 
 ## Pull requests
 
-Status: 3 of 8 done (the Postgres foundation; server users, grants and the bootstrap admin; the console shell). Each is on its own branch, stacked on the one
+Status: 4 of 8 done (the Postgres foundation; server users, grants and the bootstrap admin; the console shell; the directory and groups). Each is on its own branch, stacked on the one
 before.
 
 Every PR runs typecheck, test, format, lint and `graphify update .`. It updates `AGENTS.md`
@@ -235,6 +235,18 @@ status), and adds `.env.example` entries along with their template tests.
     link/unlink, and remove.
   - `/groups` and `/groups/:id`: members as an expandable list, add a member by username or
     verified contact, remove, create a group (creator joins), and join (manager on it).
+- **Done.** As built:
+  - `GET /server-user` says which server user the caller is linked to. Codes are 10 characters of
+    Crockford base 32 (shown `ABCDE-FGHJK`, typed in any case), hashed, one use, 15 minutes; five
+    wrong codes lock a book user out for 15 minutes. A console admin can also make a code for a
+    server user, or link a book user to an existing or new server user directly.
+  - Removing a book user also clears their waiting device requests and passkey counters. A token
+    they still hold can neither refresh nor sync a book (`/sync` and `/oauth/token` refuse a user
+    whose document is gone), so they cannot come back as a book's first owner.
+  - Adding a server user to a group needs manager on the group and on the server user, unless
+    they are a newcomer (no group, no role): joining a group hands its admins power over them.
+    Making groups needs manager on `*` (`create_groups`). Adding by verified contact and the
+    "licensed" filter wait for PR 5, and "contacts" on the server user page too.
 
 **5. `server-admin-05-licenses`: kinds, contacts, requests**
 

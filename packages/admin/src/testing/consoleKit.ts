@@ -1,4 +1,5 @@
 import type { Express } from "express";
+import type { BookUserDirectory } from "../bookUsers/bookUserDirectory.ts";
 import request from "supertest";
 import { hashPassword } from "../crypto/password.ts";
 import { SecretBox } from "../crypto/secretBox.ts";
@@ -55,7 +56,9 @@ export function csrfOf(page: string): string {
   return match[1];
 }
 
-export async function consoleKit(): Promise<ConsoleKit> {
+export async function consoleKit(
+  options: { directory?: BookUserDirectory } = {},
+): Promise<ConsoleKit> {
   const test = await migratedTestDb();
   const box = SecretBox.generate();
   let clock = 1_765_000_000_000;
@@ -65,6 +68,7 @@ export async function consoleKit(): Promise<ConsoleKit> {
     publicUrl: CONSOLE_URL,
     now: () => clock,
     passwordParams: CHEAP_PASSWORDS,
+    ...options,
   };
   const app = createAdminApp(deps);
   const passwordHash = await hashPassword(TEST_PASSWORD, CHEAP_PASSWORDS);

@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { type BookUserDirectory, type Db, migrate, openDb } from "@recipe-book/admin";
 import {
   appendAccountEntries,
   ServerUrl,
@@ -33,6 +34,8 @@ export type TestServer = {
   auth: AuthServices;
   ring: SigningKeyRing;
   books: BookService;
+  /** What the admin console reads book users through. */
+  directory: BookUserDirectory;
   stores: {
     books: LocalMemoryStore;
     users: LocalMemoryStore;
@@ -42,7 +45,14 @@ export type TestServer = {
   clock: { now: number };
 };
 
-export function createTestServer(env: Record<string, string> = {}): TestServer {
+/**
+ * The whole server on in-memory stores, with a clock tests move by hand. Pass `adminDb` (a migrated
+ * memory database, see `createAdminTestServer`) to record book users and serve `/server-user`.
+ */
+export function createTestServer(
+  env: Record<string, string> = {},
+  options: { adminDb?: Db } = {},
+): TestServer {
   const config = parseServerConfig({
     PUBLIC_URL: ISSUER,
     CORS_ORIGINS: WEB_ORIGIN,
@@ -58,14 +68,24 @@ export function createTestServer(env: Record<string, string> = {}): TestServer {
     auth_state: new LocalMemoryStore(),
     book_access: new LocalMemoryStore(),
   };
-  const { app, auth, books } = createApp({
+  const { app, auth, books, directory } = createApp({
     config,
     stores,
     ring: () => ring,
     aiRunner: createDisabledRunner(),
     now: () => clock.now,
+    ...options,
   });
-  return { app, auth, books, ring, stores, clock };
+  return { app, auth, books, directory, ring, stores, clock };
+}
+
+/** A test server with a migrated in-memory admin database. Close the database when done. */
+export async function createAdminTestServer(
+  env: Record<string, string> = {},
+): Promise<TestServer & { adminDb: Db }> {
+  const adminDb = await openDb("memory://");
+  await migrate(adminDb);
+  return { ...createTestServer(env, { adminDb }), adminDb };
 }
 
 export function pkce(): { verifier: string; challenge: string } {

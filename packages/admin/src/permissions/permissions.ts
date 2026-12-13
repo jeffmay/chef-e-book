@@ -87,6 +87,8 @@ export const ACTION_ROLES = {
   remove_server_user: "manager",
   /** On the `global` target: license kinds belong to no group. */
   edit_license_kinds: "manager",
+  /** On the `global` target: making groups. Their members are `manage_group_members`. */
+  create_groups: "manager",
 } as const satisfies Record<string, AdminRole>;
 export type AdminAction = keyof typeof ACTION_ROLES;
 
@@ -209,5 +211,31 @@ export function canRemoveServerUser(
       id: target.id,
       group_ids: target.group_ids,
     }) && canChangeServerUser(actorGrants, target, groupsOf)
+  );
+}
+
+/**
+ * Whether an admin may add `member` to `groupId`. Adding someone to a group hands the group's
+ * admins power over them, so besides `manage_group_members` on the group the actor must already
+ * manage the member, unless the member is in no group and holds no role (a newcomer).
+ */
+export function canAddGroupMember(
+  actorGrants: ReadonlyDeep<Grant[]>,
+  groupId: GroupId,
+  member: ReadonlyDeep<Grantee>,
+): boolean {
+  if (
+    member.is_bootstrap ||
+    !can(actorGrants, "manage_group_members", { kind: "group", id: groupId })
+  )
+    return false;
+  const newcomer = member.group_ids.length === 0 && member.grants.length === 0;
+  return (
+    newcomer ||
+    can(actorGrants, "manage_group_members", {
+      kind: "server_user",
+      id: member.id,
+      group_ids: member.group_ids,
+    })
   );
 }

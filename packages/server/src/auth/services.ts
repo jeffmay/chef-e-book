@@ -1,3 +1,4 @@
+import { type AdminHooks, NO_ADMIN_HOOKS } from "@recipe-book/admin";
 import type { Passkey, ServerUrl, UserId } from "@recipe-book/shared";
 import type { ServerConfig } from "../config.ts";
 import { parseCorsOrigins } from "../middleware/cors.ts";
@@ -41,6 +42,8 @@ export type AuthServices = {
   logins: EphemeralStore<{ challenge: string }>;
   /** New devices waiting for one already on the account to approve them. */
   device_requests: DeviceRequestStore;
+  /** Tells the admin database about the book users this server sees. */
+  admin_hooks: AdminHooks;
   now: () => number;
 };
 
@@ -51,6 +54,7 @@ export function createAuthServices(
   stores: AuthStores,
   ring: () => SigningKeyRing,
   now: () => number = Date.now,
+  adminHooks: AdminHooks = NO_ADMIN_HOOKS,
 ): AuthServices {
   const origins = parseCorsOrigins(config.CORS_ORIGINS);
   const refreshTtlMs = config.REFRESH_TOKEN_TTL_DAYS * DAY_MS;
@@ -70,6 +74,7 @@ export function createAuthServices(
     registrations: new EphemeralStore(now),
     logins: new EphemeralStore(now),
     device_requests: new DeviceRequestStore(stores.auth_state, now),
+    admin_hooks: adminHooks,
     now,
   };
 }

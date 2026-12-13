@@ -118,16 +118,24 @@ export class BookService {
       if (previous === undefined) return refuse(404, "This book is not on this server.");
       const result = change(structuredClone(previous));
       if (!result.ok) return result;
-      const access = { ...result.access, updated_at: this.now() };
-      await this.access.save(bookId, access, previous);
-      const state = await this.books.load(bookId);
-      const doc = new Y.Doc();
-      if (state !== null) Y.applyUpdate(doc, state);
-      if (writeBookAccessMirror(doc, this.server, access)) {
-        await this.books.save(bookId, Y.encodeStateAsUpdate(doc));
-      }
+      await this.saveAccess(bookId, { ...result.access, updated_at: this.now() }, previous);
       return { ok: true, value: result.value };
     });
+  }
+
+  /** Saves a book's list and mirrors it into the book document. Under the book's lock. */
+  private async saveAccess(
+    bookId: string,
+    access: BookAccess,
+    previous: BookAccess | undefined,
+  ): Promise<void> {
+    await this.access.save(bookId, access, previous);
+    const state = await this.books.load(bookId);
+    const doc = new Y.Doc();
+    if (state !== null) Y.applyUpdate(doc, state);
+    if (writeBookAccessMirror(doc, this.server, access)) {
+      await this.books.save(bookId, Y.encodeStateAsUpdate(doc));
+    }
   }
 
   /**
@@ -235,6 +243,48 @@ export class BookService {
       delete access.members[memberId];
       return { ok: true, access, value: null };
     });
+  }
+
+  /**
+   * The books `userId` is the only owner of here, with how many other members each has: the books
+   * removing them from this server would delete.
+   */
+  async orphanedBooks(userId: UserId): Promise<{ book_id: string; other_members: number }[]> {
+    const orphaned: { book_id: string; other_members: number }[] = [];
+    for (const { book_id, role } of await this.access.booksOf(userId)) {
+      const access = role === "owner" ? await this.access.get(book_id) : undefined;
+      if (access !== undefined && ownerCount(access) === 1) {
+        orphaned.push({ book_id, other_members: Object.keys(access.members).length - 1 });
+      }
+    }
+    return orphaned;
+  }
+
+  /**
+   * Takes `userId` off every book on this server. A book they are the only owner of is deleted
+   * from this server (its document and access list), since a book always keeps an owner; members'
+   * devices keep their copies. Returns the ids of the books deleted.
+   */
+  async removeUser(userId: UserId): Promise<string[]> {
+    const deleted: string[] = [];
+    for (const { book_id } of await this.access.booksOf(userId)) {
+      const removed = await this.locks.run(book_id, async () => {
+        const previous = await this.access.get(book_id);
+        const member = previous?.members[userId];
+        if (previous === undefined || member === undefined) return false;
+        if (member.role === "owner" && ownerCount(previous) === 1) {
+          await this.access.remove(book_id, previous);
+          await this.books.delete(book_id);
+          return true;
+        }
+        const access = structuredClone(previous);
+        delete access.members[userId];
+        await this.saveAccess(book_id, { ...access, updated_at: this.now() }, previous);
+        return false;
+      });
+      if (removed) deleted.push(book_id);
+    }
+    return deleted;
   }
 
   private isOwner(access: BookAccess, userId: UserId): boolean {

@@ -6,6 +6,7 @@ import {
   can,
   canChangeServerUser,
   canCreateAdmins,
+  canAddGroupMember,
   canGrant,
   canManageAdmin,
   canRemoveServerUser,
@@ -102,6 +103,35 @@ describe("roleOn", () => {
       false,
     );
     expect(can(grants("maintainer/*"), "edit_license_kinds", { kind: "global" })).toBe(false);
+  });
+});
+
+describe("canAddGroupMember", () => {
+  const DAVE = fixedId(ServerUserId, "dave");
+
+  it("lets a group's manager add a newcomer, or someone they already manage", () => {
+    const familyManager = grants("manager/group:------family");
+
+    expect(canAddGroupMember(familyManager, FAMILY, grantee(DAVE))).toBe(true);
+    expect(canAddGroupMember(familyManager, FAMILY, grantee(BOB))).toBe(true);
+  });
+
+  it("refuses someone in another group, an admin, or the bootstrap admin", () => {
+    const familyManager = grants("manager/group:------family");
+
+    expect(canAddGroupMember(familyManager, FAMILY, grantee(CAROL))).toBe(false);
+    expect(canAddGroupMember(familyManager, FAMILY, grantee(DAVE, grants("monitor/*")))).toBe(
+      false,
+    );
+    expect(canAddGroupMember(grants("owner/*"), FAMILY, grantee(DAVE, [], true))).toBe(false);
+  });
+
+  it("needs manager on the group itself", () => {
+    expect(canAddGroupMember(grants("maintainer/*"), FAMILY, grantee(DAVE))).toBe(false);
+    expect(canAddGroupMember(grants("manager/group:------others"), FAMILY, grantee(DAVE))).toBe(
+      false,
+    );
+    expect(canAddGroupMember(grants("manager/*"), FAMILY, grantee(CAROL))).toBe(true);
   });
 });
 

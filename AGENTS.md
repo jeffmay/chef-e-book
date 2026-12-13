@@ -260,7 +260,28 @@ target)` is the highest role among the grants that reach a `PermissionTarget` (a
     username becomes a new server user in the grant's group, with a setup link shown once), and
     `/audit` (any role over `*`). Taking someone's last grant ends their sessions. Every change is
     audited in its own transaction.
-- **Console tests** use `testing/consoleKit.ts`: `consoleKit()` gives the app on a migrated memory
+- **Book users and links** (`bookUsers/`): the sync server tells the admin database about each
+  book user it sees (join, login, account sync) through `AdminHooks.bookUserSeen`
+  (`createAdminHooks(db)`, which logs and swallows a failure), into `book_users`
+  (`recordBookUserSeen`, `getBookUser`, `listBookUsers` with text/group/server user filters,
+  `deleteBookUser`). `linkBookUser` / `unlinkBookUser` keep `server_user_links` (at most one server
+  user per book user). Link codes (`linkCodes.ts`): 10 characters of Crockford base 32, hashed,
+  one use, 15 minutes (`createLinkCode`, `redeemLinkCode`, `normalizeLinkCode` reads O/I/L as
+  digits). `BookUserDirectory` is how the console reads what only the sync server holds (account,
+  books, waiting devices, the books a removal would delete) and removes a book user; the server
+  implements it (`server/src/admin/bookUserDirectory.ts`), and tests use `testing/fakeDirectory.ts`.
+- **Groups** (`serverUsers/groups.ts`): `createGroup` (unique name, `GroupName` up to 64),
+  `listGroups` with member counts, `groupMembers`, `addGroupMember`, `removeGroupMember`.
+  `canAddGroupMember` needs manager on the group and on the member, unless the member is a newcomer
+  (no group, no role); making groups is `create_groups` (manager on `*`).
+- **Directory pages**: `/book-users` and `/book-users/:id` (account, devices, books on this server,
+  waiting devices with Decline, link to an existing or new server user, unlink, and removal behind a
+  confirm box that names the books only they own); `/server-users` and `/server-users/:id` (linked
+  book users, groups with add and "✕", roles for managers, "Make a link code", removal); `/groups`
+  and `/groups/:id` (members, add by username, "✕", new group). Every list shows only what the
+  admin's grants reach (`view_identity`), and a page out of reach answers 404. Shared helpers are in
+  `web/pages/common.ts`.
+- **Console tests** use `testing/consoleKit.ts`: `consoleKit({ directory? })` gives the app on a migrated memory
   database with a movable clock, `makeAdmin(username, grants, { bootstrap?, groups? })`, `code()`
   (the test secret's TOTP now) and `login(username)`, a session whose `post` adds the origin and CSRF
   token.
@@ -313,6 +334,16 @@ Bearer` or the cookies, checks the token against the server's clock, and stores 
   per user (`MAX_DEVICE_REQUESTS`), kept a week (`DEVICE_REQUEST_TTL_MS`). The rules are shared
   (`liveDeviceRequests`, `checkNewDeviceRequest`, `addDeviceRequest` in
   `packages/shared/src/account/deviceRequest.ts`) so the web tests' fake server follows them too.
+- **`/server-user`** (`routes/serverUser.ts`, mounted when `createApp` is given `adminDb`):
+  `GET /` (the caller's server user or `null`, `ServerUserResponse` in
+  `shared/src/account/serverUser.ts`), `POST /link-codes` (a linked book user makes a code another
+  book user enters), `POST /link { code }` (five wrong codes, then 15 minutes' wait), `DELETE /link`.
+  With `adminDb`, `createApp` also records book users (`auth.admin_hooks`) and returns the
+  `directory` the console reads them through. Removing a book user (`directory.remove`) takes them
+  off every book (`BookService.removeUser`; a book they alone own is deleted from this server, see
+  `orphanedBooks`), clears their device requests, and forgets their document, username and passkey
+  counters (`UserRepository.remove`); `/sync` and the refresh grant then refuse their tokens. Tests
+  use `createAdminTestServer()` (a migrated memory admin database).
 - **Server flow tests** (`routes/__tests__/serverFlows.test.ts`) run the shared client flows
   (`linkServer`, `logIn`, `syncUserDoc`, `joinFromNewDevice`, `approveDeviceRequest`) against the
   real app through `testing/testTransport.ts`, which keeps cookies like a browser.

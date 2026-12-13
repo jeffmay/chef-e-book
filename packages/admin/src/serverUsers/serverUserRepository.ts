@@ -2,6 +2,7 @@ import { Companion, randomId } from "@recipe-book/shared";
 import { type } from "arktype";
 import type { ReadonlyDeep } from "type-fest";
 import type { Queryable } from "../db/db.ts";
+import { containsPattern } from "../db/like.ts";
 import { readRow, readRows } from "../db/rows.ts";
 import { AdminRole, type Grant, GrantScope } from "../permissions/grant.ts";
 import { GrantId, GroupId, ServerUserId } from "../types/ids.ts";
@@ -122,6 +123,46 @@ export async function findServerUserByUsername(
     [username],
   );
   return readRow(ServerUser, result.rows);
+}
+
+/** Server users whose username or id contains `text` (case ignored), in a group if given. */
+export async function listServerUsers(
+  q: Queryable,
+  filter: {
+    text?: string | undefined;
+    group_id?: GroupId | undefined;
+    limit?: number | undefined;
+  } = {},
+): Promise<ServerUser[]> {
+  const where: string[] = [];
+  const params: (string | number)[] = [];
+  if (filter.text !== undefined && filter.text.trim() !== "") {
+    params.push(containsPattern(filter.text));
+    where.push(`(lower(username) LIKE $${params.length} OR lower(id) LIKE $${params.length})`);
+  }
+  if (filter.group_id !== undefined) {
+    params.push(filter.group_id);
+    where.push(
+      `id IN (SELECT server_user_id FROM group_members WHERE group_id = $${params.length})`,
+    );
+  }
+  params.push(filter.limit ?? 500);
+  const result = await q.query(
+    `SELECT ${SERVER_USER_COLUMNS} FROM server_users
+     ${where.length === 0 ? "" : `WHERE ${where.join(" AND ")}`}
+     ORDER BY username LIMIT $${params.length}`,
+    params,
+  );
+  return readRows(ServerUser, result.rows);
+}
+
+/**
+ * Deletes a server user with their grants, group memberships, links and sessions. Their book users
+ * stay, unlinked. Never the bootstrap admin: returns false for it.
+ */
+export async function deleteServerUser(q: Queryable, id: ServerUserId): Promise<boolean> {
+  const result = await q.query("DELETE FROM server_users WHERE id = $1 AND NOT is_bootstrap", [id]);
+  return result.affected === 1;
 }
 
 /** The server user the first-run wizard made, if it has run. */

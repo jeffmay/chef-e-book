@@ -112,6 +112,11 @@ input[type="radio"] {
   accent-color: var(--color-fg);
 }
 
+.admin-inline-label {
+  display: inline;
+  margin-left: var(--spacing-xs);
+}
+
 label {
   display: block;
   margin-bottom: var(--spacing-xs);
