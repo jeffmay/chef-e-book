@@ -1,3 +1,4 @@
+import { migrate, openDb } from "@recipe-book/admin";
 import { createAiRunner } from "./ai/createAiRunner.ts";
 import { createApp } from "./app.ts";
 import { loadSigningKeys, signingKeyOptions } from "./auth/signingKeys.ts";
@@ -5,6 +6,10 @@ import config from "./config.ts";
 import { createDocumentStore } from "./storage/index.ts";
 
 const KEY_REFRESH_MS = 60 * 60 * 1000;
+
+const adminDb = openDb(config.DATABASE_URL);
+const migrated = await migrate(adminDb);
+if (migrated.length > 0) console.log(`Admin database migrated: ${migrated.join(", ")}`);
 
 const keyStore = createDocumentStore(undefined, "server_keys");
 const keyOptions = signingKeyOptions(

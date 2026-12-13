@@ -1,0 +1,24 @@
+{
+  "name": "@recipe-book/admin",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --passWithNoTests",
+    "lint": "eslint src"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite-socket": "^0.3.3",
+    "@types/node": "^26.6.11",
+    "@types/pg": "^8.23.1",
+    "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "^0.6.3",
+    "arktype": "^3.0.6",
+    "pg": "^8.23.1",
+    "type-fest": "^6.0.3"
+  }
+}

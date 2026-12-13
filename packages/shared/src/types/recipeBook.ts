@@ -6,6 +6,14 @@ import { IdCompanion } from "./ids.ts";
 export const UserId = IdCompanion("UserId", 12);
 export type UserId = typeof UserId.type.infer;
 
+/**
+ * A book user: the account a person creates on a device (its signed account log, devices, passkeys
+ * and book roles). The same id as {@link UserId}, which predates the name; new code says
+ * `BookUserId`, as distinct from a server user (`ServerUserId`, in the admin database).
+ */
+export const BookUserId = UserId;
+export type BookUserId = UserId;
+
 export const RecipeBookId = IdCompanion("RecipeBookId", 12);
 export type RecipeBookId = typeof RecipeBookId.type.infer;
 

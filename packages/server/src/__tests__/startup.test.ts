@@ -11,7 +11,7 @@ const SERVER_ROOT = fileURLToPath(new URL("../..", import.meta.url));
 function startServer(): Promise<string> {
   const child = spawn(process.execPath, ["src/index.ts"], {
     cwd: SERVER_ROOT,
-    env: { ...process.env, PORT: "0", STORAGE_ENGINE: "local-memory" },
+    env: { ...process.env, PORT: "0", STORAGE_ENGINE: "local-memory", DATABASE_URL: "memory://" },
   });
   let stdout = "";
   let stderr = "";
