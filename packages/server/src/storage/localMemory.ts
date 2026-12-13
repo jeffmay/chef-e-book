@@ -14,6 +14,7 @@ export class LocalMemoryStore implements DocumentStore {
   }
 
   async delete(bookId: string): Promise<void> {
+    assertSafeKey(bookId);
     this.docs.delete(bookId);
   }
 }

@@ -1,7 +1,7 @@
 import { sha256 } from "@noble/hashes/sha2.js";
 import { randomBytes } from "@noble/hashes/utils.js";
 import { ml_dsa65 } from "@noble/post-quantum/ml-dsa.js";
-import { Companion, fromBase64Url, toBase64Url } from "@recipe-book/shared";
+import { Base64Url, Companion, fromBase64Url, toBase64Url } from "@recipe-book/shared";
 import { type } from "arktype";
 import type { DocumentStore } from "../storage/types.ts";
 
@@ -37,7 +37,10 @@ const StoredSigningKeys = Companion(
   type({
     keys: type({
       kid: "string > 0",
-      seed: "string > 0",
+      seed: Base64Url.type.narrow(
+        (s, ctx) =>
+          fromBase64Url(s).length === SEED_BYTES || ctx.mustBe(`a ${SEED_BYTES}-byte seed`),
+      ),
       created_at: "number.epoch",
     }).array(),
   }),
@@ -91,7 +94,10 @@ export class SigningKeyRing {
     };
   }
 
-  /** A ring of one freshly generated key. For tests. */
+  /**
+   * A ring of one freshly generated key that is never stored, so the tokens it signs stop being
+   * accepted when the process ends. The server loads its keys with `loadSigningKeys`; tests use this.
+   */
   static generate(now = Date.now()): SigningKeyRing {
     return new SigningKeyRing([keyFromSeed(randomBytes(SEED_BYTES), now)]);
   }
@@ -108,9 +114,15 @@ export type SigningKeyOptions = {
 async function readStored(store: DocumentStore): Promise<StoredSigningKeys> {
   const bytes = await store.load(STORE_KEY);
   if (bytes === null) return { keys: [] };
-  const parsed = StoredSigningKeys.type(JSON.parse(new TextDecoder().decode(bytes)));
+  // Never replace keys that cannot be read: tokens they signed would silently stop working.
+  let json: unknown;
+  try {
+    json = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  } catch (error) {
+    throw new Error("The stored token signing keys are invalid: not UTF-8 JSON", { cause: error });
+  }
+  const parsed = StoredSigningKeys.type(json);
   if (parsed instanceof type.errors) {
-    // Never replace keys that cannot be read: tokens they signed would silently stop working.
     throw new Error(`The stored token signing keys are invalid: ${parsed.summary}`);
   }
   return parsed;

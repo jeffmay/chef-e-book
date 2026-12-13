@@ -15,5 +15,6 @@ describe("assertSafeKey", () => {
     const store = new LocalMemoryStore();
     await expect(store.save("../x", new Uint8Array())).rejects.toThrow("Unsafe storage key");
     await expect(store.load("../x")).rejects.toThrow("Unsafe storage key");
+    await expect(store.delete("../x")).rejects.toThrow("Unsafe storage key");
   });
 });
