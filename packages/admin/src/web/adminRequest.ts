@@ -1,0 +1,131 @@
+import type { AnyCompanion } from "@recipe-book/shared";
+import { isInvalid, validate } from "@recipe-book/shared/src/yjs/validation.ts";
+import type { NextFunction, Request, RequestHandler, Response } from "express";
+import type { Argon2idParams } from "@recipe-book/shared";
+import type { SecretBox } from "../crypto/secretBox.ts";
+import type { Db } from "../db/db.ts";
+import {
+  groupsOfFn,
+  hasConsoleCredentials,
+  loadMemberships,
+  type Memberships,
+} from "../serverUsers/admins.ts";
+import {
+  getServerUser,
+  listGrants,
+  type ServerUser,
+  type StoredGrant,
+} from "../serverUsers/serverUserRepository.ts";
+import type { GroupId, ServerUserId } from "../types/ids.ts";
+import { html, type SafeHtml } from "./html.ts";
+import { errorPage } from "./layout.ts";
+import { clearSessionCookie, findSession, readCookie, SESSION_COOKIE } from "./sessions.ts";
+
+export type AdminAppDependencies = {
+  db: Db;
+  box: SecretBox;
+  /** `ADMIN_PUBLIC_URL`: the only origin changes are accepted from, and the base of links. */
+  publicUrl: string;
+  now?: () => number;
+  /** Cheaper argon2id settings for tests. */
+  passwordParams?: Argon2idParams;
+};
+
+/** The logged-in admin a request acts for. */
+export type AdminContext = {
+  user: ServerUser;
+  grants: StoredGrant[];
+  token: string;
+  /** Every form that changes something carries this back. */
+  csrf: string;
+  memberships: Memberships;
+  groupsOf: (id: ServerUserId) => readonly GroupId[];
+};
+
+const contexts = new WeakMap<Request, AdminContext>();
+
+/** The admin `requireAdmin` found for this request. Throws if it did not run. */
+export function adminOf(req: Request): AdminContext {
+  const context = contexts.get(req);
+  if (context === undefined) throw new Error("requireAdmin did not run for this request");
+  return context;
+}
+
+/**
+ * Lets a request through only with a live session of a server user who may use the console: not
+ * disabled, with a password and TOTP, and holding at least one grant. Otherwise a page goes to the
+ * login form and anything else gets 403.
+ */
+export function createRequireAdmin(deps: AdminAppDependencies): RequestHandler {
+  const now = deps.now ?? Date.now;
+  return async (req: Request, res: Response, next: NextFunction) => {
+    const token = readCookie(req, SESSION_COOKIE);
+    const session = token === undefined ? undefined : await findSession(deps.db, token, now());
+    const user =
+      session === undefined ? undefined : await getServerUser(deps.db, session.server_user_id);
+    const grants = user === undefined ? [] : await listGrants(deps.db, user.id);
+    if (
+      token === undefined ||
+      session === undefined ||
+      user === undefined ||
+      user.disabled_at !== null ||
+      !hasConsoleCredentials(user) ||
+      grants.length === 0
+    ) {
+      if (token !== undefined) clearSessionCookie(res);
+      if (req.method === "GET") res.redirect(303, "/login");
+      else res.status(403).send(errorPage("Log in again", "Your session has ended."));
+      return;
+    }
+    const memberships = await loadMemberships(deps.db);
+    contexts.set(req, {
+      user,
+      grants,
+      token,
+      csrf: session.csrf_token,
+      memberships,
+      groupsOf: groupsOfFn(memberships),
+    });
+    next();
+  };
+}
+
+/**
+ * Whether a change may go ahead: it comes from the console's own origin (a page on another site
+ * cannot post here, even with the cookie) and, for a logged-in form, carries the session's CSRF
+ * token. Answers 403 itself when not.
+ */
+export function allowChange(
+  req: Request,
+  res: Response,
+  deps: AdminAppDependencies,
+  context?: AdminContext,
+): boolean {
+  const origin = new URL(deps.publicUrl).origin;
+  const body: unknown = req.body;
+  const csrf = typeof body === "object" && body !== null ? Reflect.get(body, "_csrf") : undefined;
+  if (req.headers.origin !== origin || (context !== undefined && csrf !== context.csrf)) {
+    res.status(403).send(errorPage("Refused", "That form did not come from this console."));
+    return false;
+  }
+  return true;
+}
+
+/** The hidden field that carries the CSRF token in a form. */
+export function csrfField(context: AdminContext): SafeHtml {
+  return html`<input type="hidden" name="_csrf" value="${context.csrf}" />`;
+}
+
+/** A form's fields checked against `companion`, or `undefined` after answering 400. */
+export function readForm<C extends AnyCompanion>(
+  req: Request,
+  res: Response,
+  companion: C,
+): C["type"]["infer"] | undefined {
+  const form = validate(companion, req.body);
+  if (isInvalid(form)) {
+    res.status(400).send(errorPage("That form was not filled in right", form.errors.summary));
+    return undefined;
+  }
+  return form;
+}

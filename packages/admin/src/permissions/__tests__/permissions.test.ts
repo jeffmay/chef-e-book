@@ -7,6 +7,7 @@ import {
   canChangeServerUser,
   canCreateAdmins,
   canGrant,
+  canManageAdmin,
   canRemoveServerUser,
   type Grantee,
   type PermissionTarget,
@@ -101,6 +102,29 @@ describe("roleOn", () => {
       false,
     );
     expect(can(grants("maintainer/*"), "edit_license_kinds", { kind: "global" })).toBe(false);
+  });
+});
+
+describe("canManageAdmin", () => {
+  it("lets an owner of a group manage its members, and nobody else", () => {
+    const familyOwner = grants("owner/group:------family");
+
+    expect(canManageAdmin(familyOwner, grantee(BOB, grants("monitor/*")), groupsOf)).toBe(true);
+    expect(canManageAdmin(familyOwner, grantee(CAROL), groupsOf)).toBe(false);
+  });
+
+  it("needs ownership through * or a group, never server_user:", () => {
+    expect(canManageAdmin(grants(`owner/server_user:${BOB}`), grantee(BOB), groupsOf)).toBe(false);
+    expect(canManageAdmin(grants("manager/*"), grantee(BOB), groupsOf)).toBe(false);
+  });
+
+  it("needs ownership of every scope the target's owner grants reach, and refuses the bootstrap admin", () => {
+    const familyOwner = grants("owner/group:------family");
+
+    expect(canManageAdmin(familyOwner, grantee(BOB, grants("owner/*")), groupsOf)).toBe(false);
+    expect(
+      canManageAdmin(grants("owner/*"), grantee(ALICE, grants("owner/*"), true), groupsOf),
+    ).toBe(false);
   });
 });
 
