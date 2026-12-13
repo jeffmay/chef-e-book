@@ -166,13 +166,26 @@ export function canGrant(
   groupsOf: (id: ServerUserId) => readonly GroupId[],
 ): boolean {
   return (
+    canManageAdmin(actorGrants, grantee, groupsOf) &&
+    adminOwnerOf(actorGrants, scopeTarget(grant.scope, groupsOf))
+  );
+}
+
+/**
+ * Whether an admin holding `actorGrants` may manage `grantee` as an admin (give it a setup link,
+ * take its grants): they own it through `*` or one of its groups, and may change it.
+ */
+export function canManageAdmin(
+  actorGrants: ReadonlyDeep<Grant[]>,
+  grantee: ReadonlyDeep<Grantee>,
+  groupsOf: (id: ServerUserId) => readonly GroupId[],
+): boolean {
+  return (
     adminOwnerOf(actorGrants, {
       kind: "server_user",
       id: grantee.id,
       group_ids: grantee.group_ids,
-    }) &&
-    adminOwnerOf(actorGrants, scopeTarget(grant.scope, groupsOf)) &&
-    canChangeServerUser(actorGrants, grantee, groupsOf)
+    }) && canChangeServerUser(actorGrants, grantee, groupsOf)
   );
 }
 

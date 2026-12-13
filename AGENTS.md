@@ -227,9 +227,37 @@ target)` is the highest role among the grants that reach a `PermissionTarget` (a
   QR code. On start the server calls `ensureBootstrapAdmin`: at a terminal it runs the wizard;
   without one the console stays closed and the log says to run `npm run admin:setup` (and
   `npm run admin:reset-bootstrap` to reset), both in `packages/server/src/scripts/`.
-- **Console app** (`web/createAdminApp.ts`): the server listens on `ADMIN_PORT` (3002) once there is
-  a bootstrap admin; `ADMIN_PUBLIC_URL` names it in authenticator apps (`adminIssuer`). It only
-  answers `/healthz` until the console shell lands.
+- **Console app** (`web/createAdminApp.ts`, `createAdminApp({ db, box, publicUrl })`): the server
+  listens on `ADMIN_PORT` (3002) once there is a bootstrap admin; `ADMIN_PUBLIC_URL` is its origin
+  and names it in authenticator apps (`adminIssuer`). Server-rendered pages and plain forms, no
+  script; a strict CSP, `Referrer-Policy: same-origin` (not `no-referrer`, under which browsers
+  post forms with `Origin: null`) and `no-store`.
+  - **Markup** is built with the `html` tagged template (`web/html.ts`), which escapes every value
+    that is not already `SafeHtml`; `raw()` only for markup the server drew (the QR SVG). Prettier
+    formats `html` templates, so whitespace inside them is not significant. `layout.ts` wraps a
+    page in the header and nav; `admin.css` (served at `/assets/admin.css`) is the web app's e-ink
+    look, kept in step by hand.
+  - **Sessions** (`web/sessions.ts`): a random token in the `chefe_admin` cookie (`HttpOnly`,
+    `Secure`, `SameSite=Strict`, 12 hours), stored as its SHA-256 in `admin_sessions` with the
+    session's CSRF token. `createRequireAdmin` lets a request through only for a live session of a
+    server user who is not disabled, has a password and TOTP, and holds a grant; `adminOf(req)` gives
+    the `AdminContext` (user, grants, memberships, `groupsOf`, `csrf`). Every change goes through
+    `allowChange`: `Origin` must be `ADMIN_PUBLIC_URL`'s, and a logged-in form must carry `_csrf`.
+  - **Login** (`pages/loginPages.ts`): username, password and a TOTP code, each code once
+    (`useTotpStep`); every failure gives the same answer, and `AttemptLimiter` locks a username after
+    5 failures and an address after 20, for 15 minutes (in memory, per instance). `/setup/:token`
+    (`serverUsers/setupTokens.ts`: hashed, one use, 7 days) sets a password and enrolls TOTP; the
+    secret travels in the form sealed by the `SecretBox`. Never for the bootstrap admin.
+  - **Admins** (`pages/adminPages.ts`): `/` (your roles), `/admins` (server users holding a grant
+    that the actor may `view_grants` on, their groups and grants; "✕" on each grant `canGrant`
+    allows; a setup link for each admin `canManageAdmin` allows), "Give a role" (owners: an unknown
+    username becomes a new server user in the grant's group, with a setup link shown once), and
+    `/audit` (any role over `*`). Taking someone's last grant ends their sessions. Every change is
+    audited in its own transaction.
+- **Console tests** use `testing/consoleKit.ts`: `consoleKit()` gives the app on a migrated memory
+  database with a movable clock, `makeAdmin(username, grants, { bootstrap?, groups? })`, `code()`
+  (the test secret's TOTP now) and `login(username)`, a session whose `post` adds the origin and CSRF
+  token.
 - **Tests:** `testing/testDb.ts` gives `pgliteTestDb()` (memory), `pgTestDb()` (the `pg` adapter
   against PGlite served over the Postgres wire protocol by `@electric-sql/pglite-socket`) and
   `migratedTestDb()`. Adapter tests run on both with `describe.each`.

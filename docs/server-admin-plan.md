@@ -146,7 +146,7 @@ Datetimes are `bigint` epoch milliseconds, matching the `number.epoch` rule.
 
 ## Pull requests
 
-Status: 2 of 8 done (the Postgres foundation; server users, grants and the bootstrap admin). Each is on its own branch, stacked on the one
+Status: 3 of 8 done (the Postgres foundation; server users, grants and the bootstrap admin; the console shell). Each is on its own branch, stacked on the one
 before.
 
 Every PR runs typecheck, test, format, lint and `graphify update .`. It updates `AGENTS.md`
@@ -203,6 +203,13 @@ status), and adds `.env.example` entries along with their template tests.
 - Only server users with at least one grant can log in.
 - Tests: supertest through `createAdminApp`, a deterministic TOTP clock, and checks for CSRF and
   origin refusal, lockout and escaping.
+- **Done.** As built: CSRF and the origin check live in `adminRequest.ts` (`allowChange`), the
+  lockout in `attemptLimiter.ts` (in memory: 5 failures per username, 20 per address, 15 minutes),
+  and the audit writes reuse `audit/auditLog.ts`. "Create admin" is the same form as giving a role:
+  an unknown username becomes a new server user, put in the grant's group when the grant is over a
+  group, so an owner of a group makes admins only inside it. An admin who still needs setup, or any
+  admin the actor may manage, can be given a new setup link. Groups show on `/admins`; licenses join
+  them in PR 5. An `/audit` page (any role over `*`) shows the latest 200 entries.
 
 **4. `server-admin-04-directory-and-groups`: book users, server users, links, groups**
 

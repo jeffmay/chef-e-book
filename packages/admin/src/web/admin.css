@@ -1,0 +1,239 @@
+/* The admin console: the web app's e-ink look (black on white, monospace text, a serif display
+   face, square bordered controls, no animation, no grey text). Kept in step with
+   packages/web/src/styles/global.css by hand. */
+:root {
+  --color-bg: #fff;
+  --color-fg: #000;
+  --color-border: #333;
+  --font-body: "Courier New", Courier, monospace;
+  --font-display: Georgia, serif;
+  --background-subtle: #f8f8f8;
+  --background-danger: repeating-linear-gradient(
+    -45deg,
+    transparent,
+    transparent 4px,
+    rgba(0, 0, 0, 0.12) 4px,
+    rgba(0, 0, 0, 0.12) 8px
+  );
+  --border-width: 1px;
+  --spacing-xs: 0.25em;
+  --spacing-sm: 0.5em;
+  --spacing-md: 1em;
+  --spacing-lg: 2em;
+  --row-action-size: 2rem;
+  --keyboard-clearance: 468px;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html {
+  font-size: clamp(14px, 2vw, 18px);
+  background: var(--color-bg);
+  color: var(--color-fg);
+}
+
+body {
+  font-family: var(--font-body);
+  min-height: 100dvh;
+}
+
+h1,
+h2,
+h3 {
+  font-family: var(--font-display);
+  font-weight: normal;
+  margin-bottom: var(--spacing-sm);
+}
+
+a {
+  color: var(--color-fg);
+}
+
+p,
+ul {
+  margin-bottom: var(--spacing-sm);
+}
+
+ul {
+  padding-left: 1.5em;
+}
+
+button,
+.admin-button {
+  font-family: inherit;
+  font-size: 1em;
+  cursor: pointer;
+  border: var(--border-width) solid var(--color-border);
+  background: var(--color-bg);
+  color: var(--color-fg);
+  padding: var(--spacing-xs) var(--spacing-sm);
+  min-height: var(--row-action-size);
+  text-decoration: none;
+  display: inline-block;
+}
+
+button:active {
+  background: var(--color-fg);
+  color: var(--color-bg);
+}
+
+button.admin-button--danger {
+  background: var(--background-danger);
+}
+
+@media (hover: hover) {
+  button:hover,
+  .admin-button:hover {
+    background: var(--background-subtle);
+  }
+}
+
+input,
+select,
+textarea {
+  font-family: inherit;
+  font-size: 1em;
+  border: var(--border-width) solid var(--color-border);
+  background: var(--color-bg);
+  color: var(--color-fg);
+  padding: var(--spacing-xs) var(--spacing-sm);
+  width: 100%;
+}
+
+input[type="checkbox"],
+input[type="radio"] {
+  width: auto;
+  accent-color: var(--color-fg);
+}
+
+label {
+  display: block;
+  margin-bottom: var(--spacing-xs);
+}
+
+.admin-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-sm) var(--spacing-md);
+  padding: var(--spacing-sm) var(--spacing-md);
+  border-bottom: 2px solid var(--color-fg);
+}
+
+.admin-header__title {
+  font-family: var(--font-display);
+  font-size: 1.25em;
+  margin-right: auto;
+}
+
+.admin-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-sm);
+}
+
+.admin-nav a[aria-current="page"] {
+  background: var(--color-fg);
+  color: var(--color-bg);
+}
+
+.admin-main {
+  padding: var(--spacing-md);
+  padding-bottom: calc(var(--keyboard-clearance) + var(--spacing-lg));
+  max-width: 100vw;
+}
+
+.admin-section {
+  margin-bottom: var(--spacing-lg);
+}
+
+.admin-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--spacing-sm);
+  margin-bottom: var(--spacing-md);
+}
+
+.admin-form--stacked {
+  flex-direction: column;
+  align-items: stretch;
+  max-width: 30em;
+}
+
+.admin-form__field {
+  flex: 1 1 12em;
+}
+
+.admin-inline-form {
+  display: inline;
+}
+
+.admin-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-bottom: var(--spacing-md);
+}
+
+.admin-table th,
+.admin-table td {
+  border: var(--border-width) solid var(--color-border);
+  padding: var(--spacing-xs) var(--spacing-sm);
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.admin-table th {
+  background: var(--background-subtle);
+}
+
+.admin-tag {
+  display: inline-block;
+  border: var(--border-width) solid var(--color-fg);
+  padding: 0 var(--spacing-xs);
+  margin: 0 var(--spacing-xs) var(--spacing-xs) 0;
+}
+
+.admin-tag--solid {
+  background: var(--color-fg);
+  color: var(--color-bg);
+}
+
+.admin-notice {
+  border: 2px solid var(--color-fg);
+  padding: var(--spacing-sm) var(--spacing-md);
+  margin-bottom: var(--spacing-md);
+}
+
+.admin-qr svg {
+  width: 14em;
+  height: 14em;
+}
+
+.admin-code {
+  font-family: var(--font-body);
+  overflow-wrap: anywhere;
+}
+
+.field-required::after {
+  content: " *";
+}
+
+.field-input--error {
+  outline: 3px solid var(--color-fg);
+}
+
+.field-error {
+  font-style: italic;
+}
+
+.field-error::before {
+  content: "⚠ ";
+}

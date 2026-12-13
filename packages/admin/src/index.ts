@@ -28,4 +28,8 @@ export * from "./permissions/grant.ts";
 export * from "./permissions/permissions.ts";
 export * from "./serverUsers/serverUserRepository.ts";
 export * from "./types/ids.ts";
+export * from "./serverUsers/admins.ts";
+export * from "./serverUsers/groups.ts";
+export * from "./serverUsers/setupTokens.ts";
 export { type AdminAppDependencies, createAdminApp } from "./web/createAdminApp.ts";
+export { html, raw, SafeHtml } from "./web/html.ts";

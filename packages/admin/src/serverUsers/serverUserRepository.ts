@@ -67,6 +67,8 @@ function toStoredGrant(row: typeof GrantRow.type.infer): StoredGrant {
 }
 
 export type NewServerUser = {
+  /** A fresh random id when absent. */
+  id?: ServerUserId;
   username: string;
   password_hash?: string;
   totp_secret_enc?: string;
@@ -85,7 +87,7 @@ export async function insertServerUser(
     `INSERT INTO server_users (id, username, password_hash, totp_secret_enc, totp_confirmed_at, totp_last_step, is_bootstrap, created_at, created_by)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING ${SERVER_USER_COLUMNS}`,
     [
-      randomId(ServerUserId),
+      user.id ?? randomId(ServerUserId),
       user.username,
       user.password_hash ?? null,
       user.totp_secret_enc ?? null,
@@ -194,6 +196,16 @@ export async function addGrant(
       now,
     ],
   );
+}
+
+/** One grant by its id. */
+export async function getGrant(q: Queryable, grantId: GrantId): Promise<StoredGrant | undefined> {
+  const result = await q.query(
+    "SELECT id, server_user_id, role, scope_kind, scope_id, granted_by, created_at FROM grants WHERE id = $1",
+    [grantId],
+  );
+  const row = readRow(GrantRow, result.rows);
+  return row === undefined ? undefined : toStoredGrant(row);
 }
 
 export async function removeGrant(q: Queryable, grantId: GrantId): Promise<boolean> {

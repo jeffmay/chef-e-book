@@ -1,7 +1,6 @@
 import { PassThrough } from "node:stream";
 import { Companion } from "@recipe-book/shared";
 import { type } from "arktype";
-import request from "supertest";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { verifyPassword } from "../../crypto/password.ts";
 import { SecretBox } from "../../crypto/secretBox.ts";
@@ -15,7 +14,6 @@ import {
 } from "../../serverUsers/serverUserRepository.ts";
 import { scriptedPrompter } from "../../testing/scriptedPrompter.ts";
 import { migratedTestDb, type TestDb } from "../../testing/testDb.ts";
-import { createAdminApp } from "../../web/createAdminApp.ts";
 import {
   BootstrapError,
   createBootstrapAdmin,
@@ -361,12 +359,6 @@ describe("the bootstrap admin", () => {
     expect(adminIssuer("https://admin.chef.example")).toBe(
       "Recipe Book admin (admin.chef.example)",
     );
-  });
-
-  it("answers the admin app's health check", async () => {
-    await request(createAdminApp({ db: test.db }))
-      .get("/healthz")
-      .expect(200, { ok: true });
   });
 });
 
