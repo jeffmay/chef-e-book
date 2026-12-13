@@ -1,4 +1,11 @@
 import { exitOnStartupFailure, openAdminDb } from "./admin/openAdminDb.ts";
+import {
+  adminIssuer,
+  createAdminApp,
+  ensureBootstrapAdmin,
+  loadSecretBox,
+  terminalPrompter,
+} from "@recipe-book/admin";
 import { createAiRunner } from "./ai/createAiRunner.ts";
 import { createApp } from "./app.ts";
 import { loadSigningKeys, signingKeyOptions } from "./auth/signingKeys.ts";
@@ -7,10 +14,18 @@ import { createDocumentStore } from "./storage/index.ts";
 
 const KEY_REFRESH_MS = 60 * 60 * 1000;
 
-// Only migrated here: nothing reads the admin database yet.
-await openAdminDb(config.DATABASE_URL).catch(exitOnStartupFailure);
+const adminDb = await openAdminDb(config.DATABASE_URL).catch(exitOnStartupFailure);
 
 const keyStore = createDocumentStore(undefined, "server_keys");
+const secretBox = await loadSecretBox(keyStore);
+// On a first start at a terminal this runs the wizard that creates the bootstrap admin
+const consoleOpen = await ensureBootstrapAdmin({
+  db: adminDb,
+  box: secretBox,
+  issuer: adminIssuer(config.ADMIN_PUBLIC_URL),
+  interactive: process.stdin.isTTY === true && process.stdout.isTTY === true,
+  prompter: () => terminalPrompter(),
+});
 const keyOptions = signingKeyOptions(
   config.TOKEN_KEY_ROTATION_DAYS,
   config.ACCESS_TOKEN_TTL_SECONDS,
@@ -40,3 +55,9 @@ const { app } = createApp({
 app.listen(config.PORT, () => {
   console.log(`Recipe Book sync server listening on port ${config.PORT}`);
 });
+
+if (consoleOpen) {
+  createAdminApp({ db: adminDb }).listen(config.ADMIN_PORT, () => {
+    console.log(`Recipe Book admin console listening on port ${config.ADMIN_PORT}`);
+  });
+}

@@ -3,19 +3,27 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { migrate, openDb } from "@recipe-book/admin";
+import { insertServerUser, migrate, openDb } from "@recipe-book/admin";
 import { describe, expect, it } from "vitest";
 
 const SERVER_ROOT = fileURLToPath(new URL("../..", import.meta.url));
 
 /**
- * Boots the server the way `npm run server` does, with plain `node`. Vitest transpiles TypeScript
- * itself, so only a real `node` process notices syntax or imports that type stripping can't handle.
+ * Boots the server the way `npm run server` does, with plain `node`, and resolves with what it
+ * printed once it has printed `until`. Vitest transpiles TypeScript itself, so only a real `node`
+ * process notices syntax or imports that type stripping can't handle.
  */
-function startServer(databaseUrl = "memory://"): Promise<string> {
+function startServer(env: Readonly<Record<string, string>>, until: string): Promise<string> {
   const child = spawn(process.execPath, ["src/index.ts"], {
     cwd: SERVER_ROOT,
-    env: { ...process.env, PORT: "0", STORAGE_ENGINE: "local-memory", DATABASE_URL: databaseUrl },
+    env: {
+      ...process.env,
+      PORT: "0",
+      ADMIN_PORT: "0",
+      STORAGE_ENGINE: "local-memory",
+      DATABASE_URL: "memory://",
+      ...env,
+    },
   });
   let stdout = "";
   let stderr = "";
@@ -23,7 +31,7 @@ function startServer(databaseUrl = "memory://"): Promise<string> {
   return new Promise<string>((resolve, reject) => {
     child.stdout.on("data", (chunk: Buffer) => {
       stdout += chunk.toString();
-      if (stdout.includes("listening")) resolve(stdout);
+      if (stdout.includes(until)) resolve(stdout);
     });
     child.stderr.on("data", (chunk: Buffer) => {
       stderr += chunk.toString();
@@ -34,8 +42,11 @@ function startServer(databaseUrl = "memory://"): Promise<string> {
 }
 
 describe("server startup", () => {
-  it("starts under plain node", async () => {
-    await expect(startServer()).resolves.toContain("Recipe Book sync server listening");
+  it("starts under plain node, with the console closed until there is a bootstrap admin", async () => {
+    const printed = await startServer({}, "Recipe Book sync server listening");
+
+    expect(printed).toContain("npm run admin:setup");
+    expect(printed).not.toContain("admin console listening");
   }, 20_000);
 
   it("exits with the reason when the admin database is newer than this build", async () => {
@@ -49,7 +60,10 @@ describe("server startup", () => {
       ]);
       await db.close();
 
-      const failure = startServer(`pglite://${folder}`).then(
+      const failure = startServer(
+        { DATABASE_URL: `pglite://${folder}` },
+        "Recipe Book sync server listening",
+      ).then(
         () => "started",
         (error: unknown) => (error instanceof Error ? error.message : String(error)),
       );
@@ -63,4 +77,23 @@ describe("server startup", () => {
       await rm(folder, { recursive: true, force: true });
     }
   }, 20_000);
+
+  it("opens the admin console once there is a bootstrap admin", async () => {
+    const folder = await mkdtemp(join(tmpdir(), "chefe-startup-"));
+    try {
+      const db = openDb(`pglite://${folder}`);
+      await migrate(db);
+      await insertServerUser(db, { username: "root", is_bootstrap: true }, Date.now());
+      await db.close();
+
+      const printed = await startServer(
+        { DATABASE_URL: `pglite://${folder}` },
+        "Recipe Book admin console listening",
+      );
+
+      expect(printed).toContain("Recipe Book sync server listening");
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
+  }, 30_000);
 });

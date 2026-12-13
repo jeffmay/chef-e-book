@@ -11,15 +11,22 @@
   },
   "devDependencies": {
     "@electric-sql/pglite-socket": "^0.3.3",
+    "@types/express": "^5.0.6",
     "@types/node": "^26.6.11",
     "@types/pg": "^8.23.1",
+    "@types/qrcode": "^1.5.6",
+    "@types/supertest": "^7.2.1",
+    "supertest": "^7.3.2",
     "vitest": "^5.1.2"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.6.3",
     "@recipe-book/shared": "^0.0.1",
+    "@noble/hashes": "^2.5.0",
     "arktype": "^3.0.6",
+    "express": "^5.3.0",
     "pg": "^8.23.1",
+    "qrcode": "^1.5.4",
     "type-fest": "^6.0.3"
   }
 }

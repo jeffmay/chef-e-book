@@ -1,4 +1,31 @@
+export { type AuditEntry, recordAudit } from "./audit/auditLog.ts";
+export {
+  BootstrapError,
+  createBootstrapAdmin,
+  resetBootstrapAdmin,
+  type BootstrapDeps,
+  type Credentials,
+} from "./bootstrap/bootstrapAdmin.ts";
+export {
+  adminIssuer,
+  ensureBootstrapAdmin,
+  type EnsureBootstrapOptions,
+} from "./bootstrap/ensureBootstrapAdmin.ts";
+export { type Prompter, terminalPrompter } from "./bootstrap/prompter.ts";
+export {
+  runBootstrapResetWizard,
+  runBootstrapWizard,
+  type WizardDeps,
+} from "./bootstrap/wizard.ts";
+export { hashPassword, passwordProblem, verifyPassword } from "./crypto/password.ts";
+export { type KeyStore, loadSecretBox, SecretBox } from "./crypto/secretBox.ts";
+export { generateTotpSecret, matchTotp, otpauthUri, totpCode } from "./crypto/totp.ts";
 export type { Db, QueryResult, Queryable, SqlParam } from "./db/db.ts";
 export { loadMigrations, migrate, type Migration } from "./db/migrate.ts";
 export { DatabaseUrl, openDb } from "./db/openDb.ts";
 export { readRow, readRows } from "./db/rows.ts";
+export * from "./permissions/grant.ts";
+export * from "./permissions/permissions.ts";
+export * from "./serverUsers/serverUserRepository.ts";
+export * from "./types/ids.ts";
+export { type AdminAppDependencies, createAdminApp } from "./web/createAdminApp.ts";
