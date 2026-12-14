@@ -27,7 +27,11 @@ export type OrganizeItem = typeof OrganizeItem.type.infer;
 /** The body of `POST /ai/organize-ingredients`. */
 export const OrganizeIngredientsRequest = Companion(
   "OrganizeIngredientsRequest",
-  type({ items: OrganizeItem.type.array().atMostLength(ORGANIZE_BATCH_SIZE) }),
+  type({
+    items: OrganizeItem.type.array().atMostLength(ORGANIZE_BATCH_SIZE),
+    /** The job this step belongs to (`POST /ai/jobs`); servers that need a license require it. */
+    "job_id?": "string > 0",
+  }),
 );
 export type OrganizeIngredientsRequest = typeof OrganizeIngredientsRequest.type.infer;
 

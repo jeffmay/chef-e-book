@@ -227,6 +227,18 @@ label {
   height: 14em;
 }
 
+.admin-pre {
+  font-family: var(--font-body);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: var(--spacing-xs) 0;
+}
+
+.admin-table--facts th {
+  width: 30%;
+  text-align: left;
+}
+
 .admin-code {
   font-family: var(--font-body);
   overflow-wrap: anywhere;

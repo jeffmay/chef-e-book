@@ -48,14 +48,16 @@ Environment variables of the server
 [env template](../packages/server/.env.example) to `packages/server/.env`, which `npm run server`
 reads:
 
-| Variable             | Default                  | Meaning                                              |
-| -------------------- | ------------------------ | ---------------------------------------------------- |
-| `AI_ENGINE`          | `ollama`                 | `ollama`, or `none` to turn server AI off            |
-| `OLLAMA_URL`         | `http://localhost:11434` | Where Ollama listens                                 |
-| `OLLAMA_MODEL`       | `gemma4`                 | Any pulled model that supports structured output     |
-| `AI_TIMEOUT_MS`      | `30000`                  | How long one model request may take                  |
-| `AI_MAX_CONCURRENCY` | `1`                      | Requests sent to Ollama at once; the rest wait       |
-| `CORS_ORIGINS`       | `http://localhost:5173`  | Comma-separated web origins that may call the server |
+| Variable                | Default                  | Meaning                                              |
+| ----------------------- | ------------------------ | ---------------------------------------------------- |
+| `AI_ENGINE`             | `ollama`                 | `ollama`, or `none` to turn server AI off            |
+| `OLLAMA_URL`            | `http://localhost:11434` | Where Ollama listens                                 |
+| `OLLAMA_MODEL`          | `gemma4`                 | Any pulled model that supports structured output     |
+| `AI_TIMEOUT_MS`         | `30000`                  | How long one model request may take                  |
+| `AI_MAX_CONCURRENCY`    | `1`                      | Requests sent to Ollama at once; the rest wait       |
+| `CORS_ORIGINS`          | `http://localhost:5173`  | Comma-separated web origins that may call the server |
+| `AI_REQUIRE_LICENSE`    | `true`                   | Run AI only as licensed, traced jobs (see Licenses)  |
+| `AI_JOB_RETENTION_DAYS` | `30`                     | Days a job's prompts and answers are kept            |
 
 ## How it behaves
 
@@ -134,8 +136,21 @@ taking the longer end of a range. The model's equipment is kept only when the st
 models attach tools to steps that use none; a tool a step only implies is left to add by hand. Blocks
 are sent one per prompt, because a small model given several skips some.
 
+## Licenses and jobs
+
+With `AI_REQUIRE_LICENSE` (the default) the server runs AI only for a logged-in book user whose
+server user is in a group holding a running license (see `docs/server-admin-plan.md`). The app
+starts a **job** (`POST /ai/jobs`), names it on every request, and finishes it. Each request is one
+step of the job, recorded with its prompts, the model's answer, timings and tokens, and an admin can
+pause, resume or stop the job, or delete what it recorded, on the admin console's **AI jobs** page.
+Prompts and answers are cleared after `AI_JOB_RETENTION_DAYS`; what a job used is kept, for the
+license's monthly limits.
+
+Until the web app starts jobs itself, its AI import needs `AI_REQUIRE_LICENSE=false`, under which
+requests without a job run as before, untraced.
+
 ## Security
 
-The server has **no authentication**. `CORS_ORIGINS` only limits which web pages a browser will let
-call it; any program that can reach the port can use the AI and sync endpoints. Run it on a machine
-and network you trust.
+`/ai/status` needs no login. With `AI_REQUIRE_LICENSE`, the AI requests need a login and a license;
+without it, any program that can reach the port can use them. `CORS_ORIGINS` only limits which web
+pages a browser will let call the server. Run it on a machine and network you trust.

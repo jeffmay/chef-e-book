@@ -48,3 +48,6 @@ export * from "./contacts/delivery.ts";
 export * from "./licenses/groupLicenses.ts";
 export * from "./licenses/licenseKinds.ts";
 export * from "./licenses/licenseRequests.ts";
+export * from "./jobs/aiJobs.ts";
+export * from "./jobs/admitAiJob.ts";
+export * from "./jobs/aiJobControl.ts";

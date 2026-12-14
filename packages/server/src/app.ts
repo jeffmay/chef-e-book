@@ -9,6 +9,7 @@ import {
 } from "@recipe-book/admin";
 import express, { type Express } from "express";
 import { createBookUserDirectory } from "./admin/bookUserDirectory.ts";
+import { AiJobRegistry } from "./ai/aiJobs.ts";
 import type { AiRunner } from "./ai/aiRunner.ts";
 import { createAuthServices, type AuthServices } from "./auth/services.ts";
 import type { SigningKeyRing } from "./auth/signingKeys.ts";
@@ -54,6 +55,8 @@ export function createApp(deps: AppDependencies): {
   auth: AuthServices;
   books: BookService;
   directory: BookUserDirectory;
+  /** The AI jobs with a step running here; the admin console stops them through it. */
+  aiJobs: AiJobRegistry;
 } {
   const auth = createAuthServices(
     deps.config,
@@ -88,12 +91,32 @@ export function createApp(deps: AppDependencies): {
       adminDb === undefined ? undefined : (ids) => licensedBookUsers(adminDb, ids, auth.now()),
     ),
   );
-  app.use("/ai", createAiRouter(deps.aiRunner));
+  const aiJobs = new AiJobRegistry(deps.aiRunner);
+  app.use(
+    "/ai",
+    createAiRouter(
+      deps.aiRunner,
+      deps.adminDb === undefined
+        ? undefined
+        : {
+            db: deps.adminDb,
+            registry: aiJobs,
+            auth: {
+              ring: auth.ring,
+              issuer: auth.issuer,
+              allowedOrigins: auth.allowed_origins,
+              now: auth.now,
+            },
+            requireLicense: deps.config.AI_REQUIRE_LICENSE,
+            now: auth.now,
+          },
+    ),
+  );
   if (adminDb !== undefined) {
     const delivery =
       deps.contactDelivery ??
       createConsoleDelivery({ outboxFile: deps.config.CONTACT_OUTBOX_FILE });
     app.use("/server-user", createServerUserRouter(auth, adminDb, delivery));
   }
-  return { app, auth, books, directory: createBookUserDirectory(auth, books) };
+  return { app, auth, books, directory: createBookUserDirectory(auth, books), aiJobs };
 }

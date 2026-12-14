@@ -20,6 +20,8 @@ export const InterpretInstructionsRequest = Companion(
     ingredients: Named.array(),
     equipment: Named.array(),
     blocks: InterpretBlock.type.array().atMostLength(INTERPRET_BLOCK_LIMIT),
+    /** The job this step belongs to (`POST /ai/jobs`); servers that need a license require it. */
+    "job_id?": "string > 0",
   }),
 );
 export type InterpretInstructionsRequest = typeof InterpretInstructionsRequest.type.infer;

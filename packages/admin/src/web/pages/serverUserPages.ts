@@ -233,6 +233,7 @@ export function createServerUserPagesRouter(deps: AdminAppDependencies): Router 
           </section>
           <section class="admin-section">
             <h2>Server AI</h2>
+            <p><a href="/jobs?server_user=${user.id}">Their AI jobs</a></p>
             ${
               licenses.length === 0
                 ? html`<p>No running license.</p>`

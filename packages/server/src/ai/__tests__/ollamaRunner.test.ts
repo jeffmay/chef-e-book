@@ -1,6 +1,7 @@
 import { Companion } from "@recipe-book/shared";
 import { type } from "arktype";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createDisabledRunner } from "../aiRunner.ts";
 import { createOllamaRunner, type OllamaRunnerOptions } from "../ollamaRunner.ts";
 
 const Greeting = Companion("Greeting", type({ greeting: "string" }));
@@ -38,6 +39,46 @@ afterEach(() => {
 });
 
 describe("createOllamaRunner generateObject", () => {
+  it("reports what each answer took, in milliseconds, for tracing", async () => {
+    const fetchStub = vi.fn<typeof fetch>().mockResolvedValue(
+      Response.json({
+        message: { content: '{"greeting":"hi"}' },
+        total_duration: 2_500_000_000,
+        load_duration: 400_000_000,
+        prompt_eval_count: 30,
+        eval_count: 5,
+      }),
+    );
+    const trace = vi.fn();
+
+    await createRunner(fetchStub).generateObject({ ...REQUEST, trace });
+
+    expect(trace).toHaveBeenCalledWith({
+      model: "qwen2.5:3b",
+      answer: '{"greeting":"hi"}',
+      total_ms: 2500,
+      load_ms: 400,
+      prompt_tokens: 30,
+      answer_tokens: 5,
+    });
+  });
+
+  it("reports both answers when the first is malformed", async () => {
+    const fetchStub = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(chatReply("not json"))
+      .mockResolvedValueOnce(chatReply('{"greeting":"hello"}'));
+    const trace = vi.fn();
+
+    await createRunner(fetchStub).generateObject({ ...REQUEST, trace });
+
+    expect(trace.mock.calls.map(([call]) => call.answer)).toEqual([
+      "not json",
+      '{"greeting":"hello"}',
+    ]);
+    expect(trace.mock.calls[0]?.[0]).toMatchObject({ prompt_tokens: 0, answer_tokens: 0 });
+  });
+
   it("sends the schema as the answer format and returns the parsed answer", async () => {
     const fetchStub = vi.fn<typeof fetch>().mockResolvedValue(chatReply('{"greeting":"hi"}'));
 
@@ -194,5 +235,47 @@ describe("createOllamaRunner status", () => {
       available: false,
       reason: "Ollama is not reachable from the server.",
     });
+  });
+});
+
+describe("createOllamaRunner loadedModels", () => {
+  it("lists what Ollama has loaded", async () => {
+    const fetchStub = vi.fn<typeof fetch>().mockResolvedValue(
+      Response.json({
+        models: [
+          {
+            name: "gemma4:latest",
+            size: 9_000,
+            size_vram: 8_000,
+            expires_at: "2027-01-01T00:00:00Z",
+          },
+          { name: "other", size: 10 },
+        ],
+      }),
+    );
+
+    await expect(createRunner(fetchStub).loadedModels()).resolves.toEqual([
+      {
+        name: "gemma4:latest",
+        size_bytes: 9_000,
+        vram_bytes: 8_000,
+        expires_at: "2027-01-01T00:00:00Z",
+      },
+      { name: "other", size_bytes: 10, vram_bytes: 0 },
+    ]);
+    expect(fetchStub.mock.calls[0]?.[0]).toBe("http://ollama.test/api/ps");
+  });
+
+  it("answers an empty list when Ollama cannot be reached or answers oddly", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const down = vi.fn<typeof fetch>().mockRejectedValue(new TypeError("fetch failed"));
+    const odd = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ nope: true }));
+
+    await expect(createRunner(down).loadedModels()).resolves.toEqual([]);
+    await expect(createRunner(odd).loadedModels()).resolves.toEqual([]);
+  });
+
+  it("is empty when AI is off", async () => {
+    await expect(createDisabledRunner().loadedModels()).resolves.toEqual([]);
   });
 });

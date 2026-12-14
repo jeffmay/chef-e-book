@@ -146,7 +146,7 @@ Datetimes are `bigint` epoch milliseconds, matching the `number.epoch` rule.
 
 ## Pull requests
 
-Status: 5 of 8 done (the Postgres foundation; server users, grants and the bootstrap admin; the console shell; the directory and groups; licenses). Each is on its own branch, stacked on the one
+Status: 6 of 8 done (the Postgres foundation; server users, grants and the bootstrap admin; the console shell; the directory and groups; licenses; AI jobs). Each is on its own branch, stacked on the one
 before.
 
 Every PR runs typecheck, test, format, lint and `graphify update .`. It updates `AGENTS.md`
@@ -325,6 +325,25 @@ status), and adds `.env.example` entries along with their template tests.
   - `/jobs/:id`: steps with prompt, model, context and timings. Pause, resume and stop need
     maintainer; delete results (clears prompts and answers, keeps usage) needs manager.
 - `AI_JOB_RETENTION_DAYS` (30) purges prompts and answers hourly.
+- **Done.** As built, with these changes to the plan:
+  - `/ai/status` stays open, and the two steps take an optional login: what they need comes
+    from the `job_id` in the body (the caller's own job, else 404). `POST /ai/jobs` needs a login.
+    `POST /ai/jobs/:id/finish { failed? }` lets the app end a job; one it leaves running is marked
+    done by the hourly sweep after 10 minutes without a step, and stops counting against
+    "at once" limits then too.
+  - The limits: jobs a month and jobs at once are checked when a job starts (429
+    `over_limit`), tokens a month before every step. Months are calendar months in UTC. A
+    book user in several licensed groups gets the first (by name) with room left, unless the
+    request names `group_id`.
+  - A job stores no text of its own: each step does. Deleting results clears every step's
+    system prompt, prompt and answer, and a step still in flight then stores none either.
+  - `AiJobRegistry` lives in the server; the console reaches it through the admin package's
+    `AiJobControl` interface (`stop`, `loadedModels`, `model`), passed to `createAdminApp` as
+    `jobControl`. The `/api/ps` panel is `AiRunner.loadedModels()`.
+  - With `AI_REQUIRE_LICENSE=false` a step without a job runs untraced as before, and a job
+    may start without a license (it is still traced and can be paused). Without an admin
+    database the router is open, as before this stack.
+  - The server user page links to that server user's jobs (`/jobs?server_user=<id>`).
 
 **7. `server-admin-07-web-ai-through-servers`: web AI via linked servers**
 

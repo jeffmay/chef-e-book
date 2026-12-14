@@ -1,9 +1,50 @@
-import { InterpretInstructionsRequest, OrganizeIngredientsRequest } from "@recipe-book/shared";
+import {
+  admitAiJob,
+  AiJobId,
+  createAiJob,
+  type Db,
+  getAiJob,
+  getBookUser,
+  GroupId,
+  setAiJobState,
+} from "@recipe-book/admin";
+import {
+  type AiFailureReason,
+  FinishAiJobRequest,
+  InterpretInstructionsRequest,
+  OrganizeIngredientsRequest,
+  StartAiJobRequest,
+  type StartAiJobResponse,
+  type UserId,
+} from "@recipe-book/shared";
 import { isInvalid, validate } from "@recipe-book/shared/src/yjs/validation.ts";
+import { type } from "arktype";
 import { Router, type Request, type Response } from "express";
+import type { ReadonlyDeep } from "type-fest";
+import { type AiJobRegistry, tracedRunner } from "../ai/aiJobs.ts";
 import { AiRunnerError, type AiRunner } from "../ai/aiRunner.ts";
 import { interpretInstructions } from "../ai/prompts/interpretInstructions.ts";
 import { organizeIngredients } from "../ai/prompts/organizeIngredients.ts";
+import {
+  authOf,
+  createAuthenticate,
+  optionalAuthOf,
+  type RequireUserOptions,
+} from "../middleware/requireUser.ts";
+
+/** The status each failure answers with. */
+const FAILURE_STATUS: Record<AiFailureReason, number> = {
+  unavailable: 503,
+  timeout: 503,
+  invalid_output: 503,
+  paused: 409,
+  stopped: 409,
+  unlicensed: 403,
+  over_limit: 429,
+};
+
+const NEEDS_JOB =
+  "Server AI on this server needs a license and a job (POST /ai/jobs). Update the app, then ask for a license.";
 
 /** Aborts when the client goes away before it has been answered, so the model stops working. */
 function abortOnDisconnect(res: Response): AbortSignal {
@@ -22,36 +63,173 @@ async function answer(res: Response, work: (signal: AbortSignal) => Promise<obje
     if (signal.aborted) return;
     if (!(error instanceof AiRunnerError)) throw error;
     console.warn("AI request failed:", error);
-    res.status(503).json({ error: error.message, reason: error.reason });
+    res.status(FAILURE_STATUS[error.reason]).json({ error: error.message, reason: error.reason });
   }
 }
 
-export function createAiRouter(runner: AiRunner): Router {
+/** With these, AI requests run as traced, licensed jobs (see `docs/server-admin-plan.md`). */
+export type AiJobOptions = {
+  db: Db;
+  registry: AiJobRegistry;
+  auth: ReadonlyDeep<RequireUserOptions>;
+  /** Whether a step needs a job under a running license (`AI_REQUIRE_LICENSE`). */
+  requireLicense: boolean;
+  now: () => number;
+};
+
+/**
+ * `GET /ai/status`, and the AI steps `POST /ai/organize-ingredients` and
+ * `POST /ai/interpret-instructions`. With `jobs`, `POST /ai/jobs` starts a job for a logged-in book
+ * user (under a running license, when one is required), `POST /ai/jobs/:id/finish` ends it, and a
+ * step that names a `job_id` is traced and can be paused or stopped. Without a `job_id` a step is
+ * refused when a license is required, and runs untraced otherwise.
+ */
+export function createAiRouter(runner: AiRunner, jobs?: AiJobOptions): Router {
   const router = Router();
 
-  // GET /ai/status — whether the AI endpoints can answer right now
   router.get("/status", async (_req: Request, res: Response) => {
     res.json(await runner.status());
   });
 
-  // POST /ai/organize-ingredients — suggests parents for the ingredients in the body
+  /**
+   * The runner a step uses, or `undefined` after answering. Without `jobs`: the plain one, open and
+   * untraced, as before licenses.
+   */
+  let runnerFor = async (
+    _req: Request,
+    _res: Response,
+    _jobId: string | undefined,
+  ): Promise<AiRunner | undefined> => runner;
+
+  if (jobs !== undefined) {
+    const options = jobs;
+    const required = createAuthenticate(options.auth, true);
+    const optional = createAuthenticate(options.auth, false);
+
+    router.post("/jobs", required, async (req: Request, res: Response) => {
+      const body = StartAiJobRequest.type(req.body ?? {});
+      if (body instanceof type.errors) {
+        res.status(400).json({ error: body.summary });
+        return;
+      }
+      const groupId = body.group_id === undefined ? undefined : GroupId.type(body.group_id);
+      if (groupId instanceof type.errors) {
+        res.status(400).json({ error: "There is no such group." });
+        return;
+      }
+      const { user_id } = authOf(req);
+      const now = options.now();
+      const admission = await admitAiJob(options.db, user_id, groupId, now);
+      if (!admission.ok && options.requireLicense) {
+        res
+          .status(FAILURE_STATUS[admission.reason])
+          .json({ error: admission.message, reason: admission.reason });
+        return;
+      }
+      const serverUserId = admission.ok
+        ? admission.server_user_id
+        : ((await getBookUser(options.db, user_id))?.server_user_id ?? undefined);
+      const jobId = await createAiJob(
+        options.db,
+        {
+          kind: body.kind,
+          book_user_id: user_id,
+          server_user_id: serverUserId,
+          group_id: admission.ok ? admission.license.group_id : undefined,
+          license_id: admission.ok ? admission.license.id : undefined,
+          book_id: body.book_id,
+          book_name: body.book_name,
+          model: runner.model,
+        },
+        now,
+      );
+      const reply: StartAiJobResponse = {
+        job_id: jobId,
+        group_name: admission.ok ? admission.license.group_name : null,
+        license_name: admission.ok ? admission.kind.name : null,
+      };
+      res.status(201).json(reply);
+    });
+
+    /** The caller's job named by `id`, or `undefined` after answering 404. */
+    async function ownJob(userId: UserId, id: unknown, res: Response) {
+      const jobId = AiJobId.type(id);
+      const job = jobId instanceof type.errors ? undefined : await getAiJob(options.db, jobId);
+      if (job === undefined || job.book_user_id !== userId) {
+        res.status(404).json({ error: "You have no such AI job here." });
+        return undefined;
+      }
+      return job;
+    }
+
+    router.post("/jobs/:id/finish", required, async (req: Request, res: Response) => {
+      const body = FinishAiJobRequest.type(req.body ?? {});
+      if (body instanceof type.errors) {
+        res.status(400).json({ error: body.summary });
+        return;
+      }
+      const job = await ownJob(authOf(req).user_id, req.params["id"], res);
+      if (job === undefined) return;
+      await setAiJobState(
+        options.db,
+        job.id,
+        body.failed === true ? "failed" : "done",
+        options.now(),
+      );
+      res.json({ state: (await getAiJob(options.db, job.id))?.state ?? job.state });
+    });
+
+    router.use(["/organize-ingredients", "/interpret-instructions"], optional);
+    /** Traced for the step's job; the plain runner for none, unless a license is required. */
+    const stepRunner = async (
+      req: Request,
+      res: Response,
+      jobId: string | undefined,
+    ): Promise<AiRunner | undefined> => {
+      if (jobId === undefined) {
+        if (!options.requireLicense) return runner;
+        res.status(403).json({ error: NEEDS_JOB, reason: "unlicensed" });
+        return undefined;
+      }
+      const auth = optionalAuthOf(req);
+      if (auth === undefined) {
+        res.status(401).json({ error: "Log in to this server first." });
+        return undefined;
+      }
+      const job = await ownJob(auth.user_id, jobId, res);
+      if (job === undefined) return undefined;
+      return tracedRunner(runner, {
+        db: options.db,
+        registry: options.registry,
+        jobId: job.id,
+        requireLicense: options.requireLicense,
+        now: options.now,
+      });
+    };
+
+    runnerFor = stepRunner;
+  }
+
   router.post("/organize-ingredients", async (req: Request, res: Response) => {
     const body = validate(OrganizeIngredientsRequest, req.body);
     if (isInvalid(body)) {
       res.status(400).json({ error: body.errors.summary });
       return;
     }
-    await answer(res, (signal) => organizeIngredients(runner, body.items, signal));
+    const run = await runnerFor(req, res, body.job_id);
+    if (run === undefined) return;
+    await answer(res, (signal) => organizeIngredients(run, body.items, signal));
   });
 
-  // POST /ai/interpret-instructions — reads steps out of one recipe's blocks of text
   router.post("/interpret-instructions", async (req: Request, res: Response) => {
     const body = validate(InterpretInstructionsRequest, req.body);
     if (isInvalid(body)) {
       res.status(400).json({ error: body.errors.summary });
       return;
     }
-    await answer(res, (signal) => interpretInstructions(runner, body, signal));
+    const run = await runnerFor(req, res, body.job_id);
+    if (run === undefined) return;
+    await answer(res, (signal) => interpretInstructions(run, body, signal));
   });
 
   return router;

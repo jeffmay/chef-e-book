@@ -1,7 +1,12 @@
 import { Companion, type AiStatusResponse, type AnyCompanion } from "@recipe-book/shared";
 import { isInvalid, validate } from "@recipe-book/shared/src/yjs/validation.ts";
 import { type } from "arktype";
-import { AiRunnerError, type AiRunner, type GenerateObjectRequest } from "./aiRunner.ts";
+import {
+  AiRunnerError,
+  type AiRunner,
+  type GenerateObjectRequest,
+  type LoadedModel,
+} from "./aiRunner.ts";
 import { createLimiter } from "./limiter.ts";
 
 export type OllamaRunnerOptions = Readonly<{
@@ -26,8 +31,30 @@ const SECOND_TRY: Sampling = { temperature: 0.3, seed: 1, repeat_penalty: 1.15 }
 
 const ChatResponse = Companion(
   "ChatResponse",
-  type({ message: { content: "string" }, "done_reason?": "string" }),
+  type({
+    message: { content: "string" },
+    "done_reason?": "string",
+    // Durations are in nanoseconds
+    "total_duration?": "number >= 0",
+    "load_duration?": "number >= 0",
+    "prompt_eval_count?": "number.integer >= 0",
+    "eval_count?": "number.integer >= 0",
+  }),
 );
+
+const PsResponse = Companion(
+  "PsResponse",
+  type({
+    models: type({
+      name: "string",
+      size: "number >= 0",
+      "size_vram?": "number >= 0",
+      "expires_at?": "string",
+    }).array(),
+  }),
+);
+
+const NS_PER_MS = 1_000_000;
 
 const TagsResponse = Companion("TagsResponse", type({ models: type({ name: "string" }).array() }));
 
@@ -80,10 +107,11 @@ export function createOllamaRunner(options: OllamaRunnerOptions): AiRunner {
   }
 
   async function attempt<C extends AnyCompanion>(
-    { system, prompt, schema, maxTokens, signal }: GenerateObjectRequest<C>,
+    generate: GenerateObjectRequest<C>,
     format: unknown,
     sampling: Sampling,
   ): Promise<C["type"]["infer"]> {
+    const { system, prompt, schema, maxTokens, signal } = generate;
     const body = JSON.stringify({
       model,
       messages: [
@@ -106,6 +134,14 @@ export function createOllamaRunner(options: OllamaRunnerOptions): AiRunner {
       ),
     );
     if (isInvalid(reply)) throw new AiRunnerError("invalid_output", reply.message);
+    generate.trace?.({
+      model,
+      answer: reply.message.content,
+      ...(reply.total_duration !== undefined && { total_ms: reply.total_duration / NS_PER_MS }),
+      ...(reply.load_duration !== undefined && { load_ms: reply.load_duration / NS_PER_MS }),
+      prompt_tokens: reply.prompt_eval_count ?? 0,
+      answer_tokens: reply.eval_count ?? 0,
+    });
     if (reply.done_reason === "length") {
       throw new AiRunnerError("invalid_output", "The model's answer ran too long and was cut off.");
     }
@@ -124,6 +160,27 @@ export function createOllamaRunner(options: OllamaRunnerOptions): AiRunner {
   }
 
   return {
+    model,
+
+    async loadedModels(): Promise<LoadedModel[]> {
+      try {
+        const listed = validate(
+          PsResponse,
+          await request("/api/ps", { method: "GET" }, STATUS_TIMEOUT_MS),
+        );
+        if (isInvalid(listed)) return [];
+        return listed.models.map((entry) => ({
+          name: entry.name,
+          size_bytes: entry.size,
+          vram_bytes: entry.size_vram ?? 0,
+          ...(entry.expires_at !== undefined && { expires_at: entry.expires_at }),
+        }));
+      } catch (error) {
+        console.warn("Could not list Ollama's loaded models:", error);
+        return [];
+      }
+    },
+
     async status(): Promise<AiStatusResponse> {
       const unavailable = (reason: string): AiStatusResponse => ({
         available: false,

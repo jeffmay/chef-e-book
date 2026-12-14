@@ -6,11 +6,18 @@ import { EnumCompanion } from "../types/enums.ts";
 export const AiEngine = EnumCompanion("AiEngine", ["none", "ollama"]);
 export type AiEngine = typeof AiEngine.type.infer;
 
-/** Why an AI request could not be answered. */
+/**
+ * Why an AI request could not be answered: the model (`unavailable`, `timeout`,
+ * `invalid_output`), an admin (`paused`, `stopped`), or the license (`unlicensed`, `over_limit`).
+ */
 export const AiFailureReason = EnumCompanion("AiFailureReason", [
   "unavailable",
   "timeout",
   "invalid_output",
+  "paused",
+  "stopped",
+  "unlicensed",
+  "over_limit",
 ]);
 export type AiFailureReason = typeof AiFailureReason.type.infer;
 

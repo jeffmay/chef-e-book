@@ -27,3 +27,11 @@ export type ContactId = typeof ContactId.type.infer;
 /** A book user's request for a license for their server user. */
 export const LicenseRequestId = IdCompanion("LicenseRequestId", 12);
 export type LicenseRequestId = typeof LicenseRequestId.type.infer;
+
+/** One run of a server AI feature. */
+export const AiJobId = IdCompanion("AiJobId", 12);
+export type AiJobId = typeof AiJobId.type.infer;
+
+/** One model prompt of an AI job. */
+export const AiJobStepId = IdCompanion("AiJobStepId", 12);
+export type AiJobStepId = typeof AiJobStepId.type.infer;
