@@ -624,6 +624,7 @@ export function IngredientsTable({
               onChange={(id) => onUpdateEdit(row.id, "parent_name", id ?? "")}
               ariaLabel={`Edit parent for ${row.name}`}
               placeholder="— None —"
+              autoOpen
             />
             <div className="ingredients-table-edit-buttons">
               <button

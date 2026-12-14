@@ -125,6 +125,7 @@
 - [x] Folders in a missing folder tolerated — when one device deletes a folder while another moves a folder into it, the moved folder is treated as top-level by every read (collapse all, move, delete, export, import), not only by the tree; nothing is written on read, and the next folder edit, removal or folder-creating import stores the repair
 - [x] 🐛 Recipe editor save data loss — a new recipe dropped the sections added before its first save, and "Save updates" without "Create new version" blanked the latest version's description and gave it a new id (breaking sessions and version links pointing at it)
 - [x] 🐛 Saving from an older version — "Save updates" while viewing an older version overwrote the latest one with the older content; it now updates the version being edited and leaves the others alone
+- [x] 🐛 Ingredient parent editor opens its list — tapping a row's Parent cell now focuses the `IngredientSelector` and opens its list (`autoOpen`), so one tap reaches the list and Escape and Enter reach the editor; the list is opened one render after mount, so PrimeReact positions it under its trigger instead of at the foot of the page. The four `IngredientEditorPage` e2e tests that looked for the panel (by a class removed when the shared tree-select theme arrived) pass again, plus one for the Escape path
 
 ---
 

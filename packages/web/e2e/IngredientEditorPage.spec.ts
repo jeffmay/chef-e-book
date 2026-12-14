@@ -266,6 +266,41 @@ test.describe("Ingredient Editor", () => {
     await page.waitForTimeout(300);
   });
 
+  test("IngredientSelector Escape closes the list, then cancels the parent editor", async ({
+    page,
+  }) => {
+    const parentHeaderIndex = await page.evaluate(() => {
+      const headers = Array.from(document.querySelectorAll("th"));
+      return headers.findIndex((h) => h.textContent?.includes("Parent"));
+    });
+    expect(parentHeaderIndex).toBeGreaterThanOrEqual(0);
+
+    const parentCell = page
+      .locator(
+        `tbody tr:first-child td:nth-child(${parentHeaderIndex + 1}) span.ingredients-table-editable`,
+      )
+      .first();
+    await parentCell.click();
+
+    const panel = page.locator(".ingredient-selector-panel").first();
+    await expect(panel).toBeVisible();
+
+    // The first Escape belongs to the open list, and leaves the editor open with focus in it.
+    await page.keyboard.press("Escape");
+    await expect(panel).toBeHidden();
+    const trigger = page.locator("tbody .ingredient-selector-tree").first();
+    await expect(trigger).toBeVisible();
+    const focusInSelector = await page.evaluate(
+      () => document.activeElement?.closest(".ingredient-selector-tree") !== null,
+    );
+    expect(focusInSelector).toBe(true);
+
+    // The second reaches the editor, which closes without a change.
+    await page.keyboard.press("Escape");
+    await expect(trigger).toBeHidden();
+    await expect(parentCell).toBeVisible();
+  });
+
   test("MultiSelectFilter shows accept/revert buttons in viewport", async ({ page }) => {
     const filterInputs = page.locator(
       ".ingredients-table-filter-th .multi-select-filter-wrapper .multi-select-filter-input, th input.multi-select-filter-input",
