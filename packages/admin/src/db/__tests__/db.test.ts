@@ -3,6 +3,7 @@ import { type } from "arktype";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Db } from "../db.ts";
 import { parseInt8 } from "../db.ts";
+import { isUniqueViolation } from "../errors.ts";
 import { readRow, readRows } from "../rows.ts";
 import { pgliteTestDb, pgTestDb, type TestDb } from "../../testing/testDb.ts";
 
@@ -22,6 +23,20 @@ describe.each([
   });
 
   afterEach(() => test.dispose());
+
+  it("tells which unique constraint an insert broke", async () => {
+    await db.exec("CREATE TABLE names (name text NOT NULL UNIQUE)");
+    await db.query("INSERT INTO names (name) VALUES ($1)", ["ada"]);
+
+    const error: unknown = await db.query("INSERT INTO names (name) VALUES ($1)", ["ada"]).then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+
+    expect(isUniqueViolation(error, "names_name_key")).toBe(true);
+    expect(isUniqueViolation(error, "another_key")).toBe(false);
+    expect(isUniqueViolation(new Error("not from Postgres"), "names_name_key")).toBe(false);
+  });
 
   it("reads bigint columns as numbers", async () => {
     await db.query("INSERT INTO items (id, at) VALUES ($1, $2)", ["a", 1_765_000_000_000]);

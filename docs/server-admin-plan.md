@@ -185,7 +185,11 @@ status), and adds `.env.example` entries along with their template tests.
   bootstrap.
 - Also: `0002_totp_last_step.sql` records the TOTP step each server user last used, so a code
   works once; the console app answers only `/healthz` until PR 3.
-- **Done.**
+- **Done.** After review: two servers starting together on one database no longer race.
+  `createBootstrapAdmin` takes an advisory lock, and turns a unique violation into the refusal its
+  checks would have given (a server whose wizard lost the race opens the console). The secret box
+  key is written with a create-only `saveIfAbsent` that every store engine now has, so instances
+  starting together share one key rather than the last one's overwriting the rest.
 
 **3. `server-admin-03-console-shell`: console UI, login, admins**
 

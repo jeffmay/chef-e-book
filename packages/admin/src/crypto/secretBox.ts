@@ -8,7 +8,8 @@ import { type } from "arktype";
  */
 export interface KeyStore {
   load(key: string): Promise<Uint8Array | null>;
-  save(key: string, data: Uint8Array): Promise<void>;
+  /** Saves only when nothing is stored under the key; `false` when another writer was first. */
+  saveIfAbsent(key: string, data: Uint8Array): Promise<boolean>;
 }
 
 const STORE_KEY = "admin-secret-box-key";
@@ -75,18 +76,26 @@ export class SecretBox {
 
 /**
  * Loads the box's key, making it on a new server. Refuses to replace a key it cannot read: every
- * secret sealed with it would be lost.
+ * secret sealed with it would be lost. Instances starting together on a new server make one key
+ * between them: only the first save is kept, and the others read it back.
  */
 export async function loadSecretBox(store: KeyStore): Promise<SecretBox> {
-  const bytes = await store.load(STORE_KEY);
-  if (bytes === null) {
-    const key = randomBytes(KEY_BYTES);
-    await store.save(
-      STORE_KEY,
-      new TextEncoder().encode(JSON.stringify({ key: toBase64Url(key) })),
-    );
-    return new SecretBox(key);
+  const stored = await store.load(STORE_KEY);
+  if (stored !== null) return new SecretBox(readStoredKey(stored));
+  const key = randomBytes(KEY_BYTES);
+  const saved = await store.saveIfAbsent(
+    STORE_KEY,
+    new TextEncoder().encode(JSON.stringify({ key: toBase64Url(key) })),
+  );
+  if (saved) return new SecretBox(key);
+  const winner = await store.load(STORE_KEY);
+  if (winner === null) {
+    throw new Error("The admin secret box key was taken by another instance, then deleted");
   }
+  return new SecretBox(readStoredKey(winner));
+}
+
+function readStoredKey(bytes: Uint8Array): Uint8Array {
   let json: unknown;
   try {
     json = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
@@ -97,5 +106,5 @@ export async function loadSecretBox(store: KeyStore): Promise<SecretBox> {
   if (parsed instanceof type.errors) {
     throw new Error(`The stored admin secret box key is invalid: ${parsed.summary}`);
   }
-  return new SecretBox(fromBase64Url(parsed.key));
+  return fromBase64Url(parsed.key);
 }

@@ -213,9 +213,13 @@ target)` is the highest role among the grants that reach a `PermissionTarget` (a
   `hashPassword` / `verifyPassword`). TOTP is RFC 6238 (`matchTotp` accepts a step either side and
   returns it; `useTotpStep` makes each code work once). TOTP secrets are sealed with `SecretBox`
   (AES-256-GCM), whose key lives in the sync server's `server_keys` store (`loadSecretBox`, which
-  refuses to replace a key it cannot read), never in the database.
+  refuses to replace a key it cannot read, and makes the key with `saveIfAbsent`, so instances
+  starting together on a new server share one), never in the database.
 - **Bootstrap admin** (`bootstrap/`): `createBootstrapAdmin` makes the one server user with
-  `is_bootstrap` and `owner/*` (refused when one exists; the console can never change it);
+  `is_bootstrap` and `owner/*` (refused when one exists; the console can never change it). It runs
+  under an advisory lock, and a unique violation from a writer that slipped past its checks becomes
+  the same `BootstrapError` (`reason: "exists"` for another bootstrap admin, which
+  `ensureBootstrapAdmin` treats as the console being open; `isUniqueViolation` in `db/errors.ts`);
   `resetBootstrapAdmin` replaces its password and TOTP and ends its sessions. Both write the audit
   log (`audit/auditLog.ts`, `recordAudit` inside the same transaction). `runBootstrapWizard` /
   `runBootstrapResetWizard` ask through a `Prompter` (`terminalPrompter` hides passwords and keeps
@@ -313,7 +317,8 @@ Bearer` or the cookies, checks the token against the server's clock, and stores 
   layout (`./data/<id>.yjs`, Netlify `recipe-books`); `users`, `server_keys`, `book_access` and
   `auth_state` get `./data/<namespace>/` or a `chefe-<namespace>` Netlify store. Every store refuses
   a key outside `[A-Za-z0-9_-]{1,128}` (`assertSafeKey`), so a request can never name a path, and
-  `/sync` refuses such a `book_id` with 400.
+  `/sync` refuses such a `book_id` with 400. `saveIfAbsent(key, data)` writes only a new key (a
+  `wx` file, Netlify's `onlyIfNew`) and says whether it did, so of several racing writers one wins.
 
 ### Users on This Device (`useDeviceUsers`)
 
