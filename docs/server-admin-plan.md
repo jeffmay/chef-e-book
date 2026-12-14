@@ -146,7 +146,7 @@ Datetimes are `bigint` epoch milliseconds, matching the `number.epoch` rule.
 
 ## Pull requests
 
-Status: 6 of 8 done (the Postgres foundation; server users, grants and the bootstrap admin; the console shell; the directory and groups; licenses; AI jobs). Each is on its own branch, stacked on the one
+Status: 7 of 8 done (the Postgres foundation; server users, grants and the bootstrap admin; the console shell; the directory and groups; licenses; AI jobs; web AI through linked servers). Each is on its own branch, stacked on the one
 before.
 
 Every PR runs typecheck, test, format, lint and `graphify update .`. It updates `AGENTS.md`
@@ -366,6 +366,17 @@ status), and adds `.env.example` entries along with their template tests.
 - `VITE_SERVER_URL` stays only as the default address in the link form.
 - Tests: `fakeUserServer` gains the license, job and pause endpoints. `ImportModalAi.test.tsx`
   covers server choice, pause and resume, stop and unlicensed.
+- **Done.** As built, with these changes to the plan:
+  - One job per kind of work rather than per run, because a job's kind is what the console
+    filters and limits count; a run that organizes and interprets starts two. Each is started
+    before its first step and kept across Retry.
+  - `/ai/status` says `jobs` and `license_required`, so the app starts jobs only where the server
+    runs them; the license comes from `GET /server-user` (PR 5's endpoint), not `/users/me`.
+  - The AI options are offered whenever a server is linked, and say why each server that cannot
+    run AI for the user cannot (not licensed, logged out, model unavailable); "Check again"
+    stays.
+  - A job left open when the dialog moves on is finished (failed after an error); a stopped job
+    needs no finishing.
 
 **8. `server-admin-08-web-licenses-and-badge`: requesting licenses, badge, terms**
 

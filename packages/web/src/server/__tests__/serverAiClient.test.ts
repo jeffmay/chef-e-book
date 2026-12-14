@@ -1,10 +1,13 @@
+import { fixedId, ServerUrl, UserId } from "@recipe-book/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { serverAi } from "../serverAiClient.ts";
+import { userServerApi } from "../userServerClient.ts";
 
-vi.mock("../../config.ts", () => ({ SERVER_URL: "http://server.test" }));
-
-const { fetchAiStatus, organizeIngredients } = await import("../serverAiClient.ts");
-
+const SERVER = ServerUrl.type.assert("http://server.test");
+const ADA = fixedId(UserId, "ada");
 const fetchStub = vi.fn<typeof fetch>();
+const ai = () => serverAi(userServerApi(SERVER, ADA));
+const ORGANIZE = { items: [], job_id: "job-1" };
 
 beforeEach(() => {
   fetchStub.mockReset();
@@ -13,59 +16,117 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
-describe("fetchAiStatus", () => {
-  it("returns the server's status", async () => {
+describe("status", () => {
+  it("returns the server's status, saying whether it runs jobs and needs a license", async () => {
     fetchStub.mockResolvedValue(
-      Response.json({ available: true, engine: "ollama", model: "qwen2.5:3b" }),
+      Response.json({ available: true, engine: "ollama", jobs: true, license_required: true }),
     );
 
-    await expect(fetchAiStatus()).resolves.toMatchObject({ available: true });
+    await expect(ai().status()).resolves.toMatchObject({ available: true, license_required: true });
     expect(fetchStub.mock.calls[0]?.[0]).toBe("http://server.test/ai/status");
   });
 
   it("is unavailable, not rejected, when the server cannot be reached", async () => {
     fetchStub.mockRejectedValue(new TypeError("fetch failed"));
 
-    await expect(fetchAiStatus()).resolves.toEqual({
+    await expect(ai().status()).resolves.toEqual({
       available: false,
       engine: "none",
-      reason: "The server could not be reached.",
+      reason: "http://server.test could not be reached: fetch failed",
     });
   });
 });
 
-describe("organizeIngredients", () => {
-  it("posts the items and returns the suggestions", async () => {
+describe("steps", () => {
+  it("posts a step for its job, with the session and the user it is for", async () => {
     const suggestions = [{ item_id: "a", decision: "existing", parent_id: "b" }];
     fetchStub.mockResolvedValue(Response.json({ suggestions }));
+    const controller = new AbortController();
 
-    await expect(organizeIngredients({ items: [] })).resolves.toEqual({
+    await expect(ai().organizeIngredients(ORGANIZE, controller.signal)).resolves.toEqual({
       ok: true,
       value: { suggestions },
     });
-    expect(fetchStub.mock.calls[0]?.[1]).toMatchObject({ method: "POST", body: '{"items":[]}' });
+    const [url, init] = fetchStub.mock.calls[0] ?? [];
+    expect(url).toBe("http://server.test/ai/organize-ingredients");
+    expect(init).toMatchObject({
+      method: "POST",
+      credentials: "include",
+      body: JSON.stringify(ORGANIZE),
+      signal: controller.signal,
+      headers: { "X-Chefe-User": ADA },
+    });
   });
 
-  it("passes on why the model could not answer", async () => {
+  it("passes on why the server could not answer", async () => {
     fetchStub.mockResolvedValue(
-      Response.json({ error: "Ollama did not answer.", reason: "timeout" }, { status: 503 }),
+      Response.json({ error: "An admin paused this AI job.", reason: "paused" }, { status: 409 }),
     );
 
-    await expect(organizeIngredients({ items: [] })).resolves.toEqual({
+    await expect(ai().organizeIngredients(ORGANIZE)).resolves.toEqual({
       ok: false,
-      reason: "timeout",
-      message: "Ollama did not answer.",
+      reason: "paused",
+      message: "An admin paused this AI job.",
     });
+  });
+
+  it("says to log in again when the session cannot be refreshed", async () => {
+    fetchStub.mockImplementation(async () =>
+      Response.json({ error: "Log in to this server first." }, { status: 401 }),
+    );
+
+    await expect(ai().organizeIngredients(ORGANIZE)).resolves.toMatchObject({
+      ok: false,
+      reason: "logged_out",
+      message: expect.stringContaining("Log in to http://server.test again"),
+    });
+    // The step, the refresh
+    expect(fetchStub).toHaveBeenCalledTimes(2);
   });
 
   it("refuses an answer in the wrong shape", async () => {
     fetchStub.mockResolvedValue(Response.json({ suggestions: [{ item_id: "a" }] }));
 
-    await expect(organizeIngredients({ items: [] })).resolves.toMatchObject({
+    await expect(ai().organizeIngredients(ORGANIZE)).resolves.toMatchObject({
       ok: false,
       reason: "invalid_output",
     });
+  });
+});
+
+describe("jobs", () => {
+  it("starts a job for a book", async () => {
+    fetchStub.mockResolvedValue(
+      Response.json(
+        { job_id: "job-1", group_name: "Ada", license_name: "unlimited" },
+        { status: 201 },
+      ),
+    );
+
+    await expect(
+      ai().startJob({ kind: "organize_ingredients", book_id: "book-1" }),
+    ).resolves.toEqual({
+      ok: true,
+      value: { job_id: "job-1", group_name: "Ada", license_name: "unlimited" },
+    });
+    expect(fetchStub.mock.calls[0]?.[0]).toBe("http://server.test/ai/jobs");
+  });
+
+  it("finishes a job, and only logs a failure to", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    fetchStub
+      .mockResolvedValueOnce(Response.json({ state: "failed" }))
+      .mockResolvedValueOnce(Response.json({ error: "No such job." }, { status: 404 }));
+
+    await ai().finishJob("job-1", true);
+    await ai().finishJob("job-2", false);
+
+    expect(fetchStub.mock.calls[0]?.[0]).toBe("http://server.test/ai/jobs/job-1/finish");
+    expect(fetchStub.mock.calls[0]?.[1]).toMatchObject({ body: '{"failed":true}' });
+    expect(fetchStub.mock.calls[1]?.[1]).toMatchObject({ body: "{}" });
+    expect(warn).toHaveBeenCalledOnce();
   });
 });

@@ -21,7 +21,7 @@ import {
  * cookies travel with every request and page script never sees a token.
  */
 export function fetchTransport(base: string): ServerTransport {
-  return async ({ method, path, body, headers }) => {
+  return async ({ method, path, body, headers, signal }) => {
     const sent = {
       ...headers,
       ...(body !== undefined && { "Content-Type": "application/json" }),
@@ -29,6 +29,7 @@ export function fetchTransport(base: string): ServerTransport {
     const reply = await fetch(`${base}${path}`, {
       method,
       credentials: "include",
+      ...(signal !== undefined && { signal }),
       ...(Object.keys(sent).length > 0 && { headers: sent }),
       ...(body !== undefined && { body: JSON.stringify(body) }),
     });

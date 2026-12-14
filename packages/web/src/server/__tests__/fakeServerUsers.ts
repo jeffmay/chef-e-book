@@ -213,6 +213,27 @@ export function fakeServerUsers(options: {
 
   return {
     methods,
+    /** The licenses running for a book user's server user here. */
+    licensesOf: (userId: UserId): readonly LicenseSummary[] => serverUserOf(userId)?.licenses ?? [],
+    /**
+     * As an admin, skipping the request: links the book user to a server user named `username`
+     * (made if need be) and starts a license for it in a group of that name.
+     */
+    grantLicense(userId: UserId, username: string): void {
+      let user = serverUserOf(userId);
+      if (user === undefined) {
+        user = { id: nextId("su"), username, licenses: [] };
+        serverUsers.set(user.id, user);
+        links.set(userId, user.id);
+      }
+      user.licenses.push({
+        id: nextId("license"),
+        kind_name: FAKE_LICENSE_KIND.name,
+        group_name: username,
+        starts_at: now(),
+        ends_at: null,
+      });
+    },
     /** As an admin: approves the book user's pending request into a personal group. */
     approve(userId: UserId): void {
       const user = serverUserOf(userId);

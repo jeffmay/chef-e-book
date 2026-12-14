@@ -22,6 +22,7 @@ import {
   type UserServerApi,
 } from "@recipe-book/shared";
 import * as Y from "yjs";
+import { fakeServerAi } from "./fakeServerAi.ts";
 import { fakeServerUsers } from "./fakeServerUsers.ts";
 
 /** The passkey every fake ceremony makes. */
@@ -58,7 +59,7 @@ function merged(state: Uint8Array | undefined, update: Uint8Array): Uint8Array {
  * requests follow the server's own rules (`checkNewDeviceRequest`, `liveDeviceRequests`,
  * `addDeviceRequest`): refused when the device is already on the account, one per device, at most
  * `MAX_DEVICE_REQUESTS`, and gone after `DEVICE_REQUEST_TTL_MS` by `now`. Server users, contacts
- * and license requests are in `fakeServerUsers.ts`.
+ * and license requests are in `fakeServerUsers.ts`, and AI jobs in `fakeServerAi.ts`.
  */
 export function fakeUserServer(server: ServerUrl, options: { now?: () => number } = {}) {
   const now = options.now ?? Date.now;
@@ -127,9 +128,12 @@ export function fakeUserServer(server: ServerUrl, options: { now?: () => number 
     now,
   });
 
+  const ai = fakeServerAi({ guard, authed, licensesOf: serverUsers.licensesOf });
+
   const api: UserServerApi = {
     server,
     ...serverUsers.methods,
+    ...ai.methods,
     registerOptions: (body) =>
       guard(() => {
         const update = fromBase64NoPad(body.user_doc);
@@ -357,5 +361,9 @@ export function fakeUserServer(server: ServerUrl, options: { now?: () => number 
     requests,
     /** As an admin: approves the book user's pending license request. */
     approveLicense: serverUsers.approve,
+    /** As an admin: licenses a book user directly (see `fakeServerUsers`). */
+    grantLicense: serverUsers.grantLicense,
+    /** Its AI: settings, the model's answers, the jobs, and an admin's pause, resume and stop. */
+    ai,
   };
 }

@@ -19,9 +19,20 @@ import {
   type TestDevice,
   type TestUser,
 } from "@recipe-book/shared";
+import {
+  addGroupMember,
+  AiJobId,
+  applyAiJobEvent,
+  assignLicense,
+  createGroup,
+  insertServerUser,
+  linkBookUser,
+  UNLIMITED_LICENSE_KIND,
+} from "@recipe-book/admin";
 import type { ReadonlyDeep } from "type-fest";
 import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
+import { fakeRunner } from "../../testing/fakeAiRunner.ts";
 import { SoftAuthenticator } from "../../testing/softAuthenticator.ts";
 import {
   CLIENT_ID,
@@ -440,6 +451,66 @@ describe("asking for a license through the client", () => {
     expect(await b.api.unlink()).toEqual({ ok: true, value: null });
     expect(await b.api.serverUser()).toEqual({ ok: true, value: { server_user: null } });
     expect(await api.deleteContact(added.value.contact.id)).toEqual({ ok: true, value: null });
+    await server.adminDb.close();
+  });
+});
+
+describe("running Server AI through the client", () => {
+  it("starts a licensed job, runs its steps, hears that it is paused, and finishes it", async () => {
+    const { runner } = fakeRunner(() => ({
+      answers: [{ item: 1, decision: "existing", candidate: 1 }],
+    }));
+    const server = await createAdminTestServer({}, { aiRunner: runner });
+    const { api } = await linked(server);
+    const organize = (jobId: string) =>
+      api.organizeIngredients({
+        job_id: jobId,
+        items: [{ id: "a", name: "Cheddar Cheese", candidates: [{ id: "c", name: "Cheese" }] }],
+      });
+
+    expect(await api.aiStatus()).toEqual({
+      ok: true,
+      value: {
+        available: true,
+        engine: "ollama",
+        model: "fake",
+        jobs: true,
+        license_required: true,
+      },
+    });
+    const job = { kind: "organize_ingredients", book_id: "book-1" } as const;
+    expect(await api.startAiJob(job)).toMatchObject({
+      ok: false,
+      status: 403,
+      reason: "unlicensed",
+    });
+
+    const now = server.clock.now;
+    const user = await insertServerUser(server.adminDb, { username: "ada" }, now);
+    await linkBookUser(server.adminDb, ADA.user_id, user.id, "admin", now);
+    const group = await createGroup(server.adminDb, "Ada", undefined, now);
+    if (group === undefined) throw new Error("No group");
+    await addGroupMember(server.adminDb, group.id, user.id, undefined, now);
+    await assignLicense(server.adminDb, {
+      group_id: group.id,
+      license_kind_id: UNLIMITED_LICENSE_KIND,
+      starts_at: 1,
+    });
+
+    const started = await api.startAiJob(job);
+    if (!started.ok) throw new Error(started.error);
+    expect(started.value).toMatchObject({ group_name: "Ada", license_name: "unlimited" });
+    const jobId = AiJobId.type.assert(started.value.job_id);
+    expect(await organize(jobId)).toMatchObject({
+      ok: true,
+      value: { suggestions: [{ item_id: "a", parent_id: "c" }] },
+    });
+
+    await applyAiJobEvent(server.adminDb, jobId, "pause", now);
+    expect(await organize(jobId)).toMatchObject({ ok: false, status: 409, reason: "paused" });
+
+    expect(await api.finishAiJob(jobId)).toEqual({ ok: true, value: null });
+    expect(await organize(jobId)).toMatchObject({ ok: false, reason: "stopped" });
     await server.adminDb.close();
   });
 });

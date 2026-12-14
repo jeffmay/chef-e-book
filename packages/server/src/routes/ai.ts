@@ -88,7 +88,12 @@ export function createAiRouter(runner: AiRunner, jobs?: AiJobOptions): Router {
   const router = Router();
 
   router.get("/status", async (_req: Request, res: Response) => {
-    res.json(await runner.status());
+    const status = await runner.status();
+    res.json(
+      jobs === undefined
+        ? status
+        : { ...status, jobs: true, license_required: jobs.requireLicense },
+    );
   });
 
   /**
