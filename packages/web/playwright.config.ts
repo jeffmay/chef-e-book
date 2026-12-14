@@ -1,6 +1,7 @@
 /// <reference types="node" />
 
 import { defineConfig, devices } from "@playwright/test";
+import { adminServerEnv, ADMIN_E2E } from "./e2e/serverAdminSettings.ts";
 
 export default defineConfig({
   testDir: "./e2e",
@@ -31,6 +32,14 @@ export default defineConfig({
       cwd: "../server",
       url: "http://localhost:3001/.well-known/jwks.json",
       env: { STORAGE_ENGINE: "local-memory", AI_ENGINE: "none" },
+      reuseExistingServer: !process.env.CI,
+    },
+    {
+      // Another, with a bootstrap admin and a fake model, for ServerAdmin.spec.ts
+      command: "node src/testing/e2eServer.ts",
+      cwd: "../server",
+      url: `${ADMIN_E2E.server}/.well-known/jwks.json`,
+      env: adminServerEnv(),
       reuseExistingServer: !process.env.CI,
     },
   ],

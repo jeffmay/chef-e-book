@@ -15,6 +15,7 @@ import {
   type FlowStep,
   type PasskeyAuthenticator,
   type ServerUrl,
+  type ServerUserSummary,
   type SignedAccountEntry,
   type UserAccount,
   type UserId,
@@ -51,6 +52,11 @@ export type LinkedServer = {
   status: ServerStatus;
   /** New devices waiting for approval (only listed on a device that can approve them). */
   device_requests: DeviceRequestView[];
+  /**
+   * The server user the user is linked to there (`null`: none), which says whether they have a
+   * Server AI license. `undefined` until the server has said, or while logged out.
+   */
+  server_user?: ServerUserSummary | null;
 };
 
 /** Why an action failed, ready to show; `step` says which part. */
@@ -60,6 +66,13 @@ export interface LinkedServersStore {
   servers: LinkedServer[];
   /** The API of a server, acting for this user (one per server, so its session is shared). */
   apiFor: (server: ServerUrl) => UserServerApi;
+  /**
+   * Whether the user has a Server AI license on any linked server: `true` once one says so, `false`
+   * once every server has said not, `undefined` until then.
+   */
+  licensed: boolean | undefined;
+  /** Asks a server again for the user's server user (after linking it or asking for a license). */
+  refreshServerUser: (server: ServerUrl) => Promise<void>;
   /** Syncs the account with every linked server now (it also syncs on every change and on focus). */
   syncNow: () => void;
   /** Joins the server at `address` with a username and a new passkey, and links it. */
@@ -121,6 +134,9 @@ export function useLinkedServers(
   const depsRef = useRef(deps);
   const [statuses, setStatuses] = useState<ReadonlyMap<ServerUrl, ServerStatus>>(new Map());
   const [requests, setRequests] = useState<ReadonlyMap<ServerUrl, DeviceRequestView[]>>(new Map());
+  const [serverUsers, setServerUsers] = useState<ReadonlyMap<ServerUrl, ServerUserSummary | null>>(
+    new Map(),
+  );
   const apis = useRef(new Map<ServerUrl, UserServerApi>());
   const linked = account?.servers;
   const linkedKey = (linked ?? []).join(" ");
@@ -162,6 +178,18 @@ export function useLinkedServers(
     [apiFor, userId],
   );
 
+  const refreshServerUser = useCallback(
+    async (server: ServerUrl) => {
+      const reply = await apiFor(server).serverUser();
+      // A server without server users (no admin database) answers 404: it has no licenses
+      if (reply.ok || reply.status === 404) {
+        const found = reply.ok ? reply.value.server_user : null;
+        setServerUsers((prev) => new Map(prev).set(server, found));
+      }
+    },
+    [apiFor],
+  );
+
   const syncOne = useCallback(
     async (server: ServerUrl) => {
       setStatus(server, { state: "syncing" });
@@ -179,10 +207,13 @@ export function useLinkedServers(
             ? { state: "logged_out" }
             : { state: outcome.status, message: outcome.message },
       );
-      if (outcome.status === "synced") await refreshRequests(server);
+      if (outcome.status === "synced") {
+        await refreshRequests(server);
+        await refreshServerUser(server);
+      }
       return outcome;
     },
-    [apiFor, doc, userId, setStatus, refreshRequests],
+    [apiFor, doc, userId, setStatus, refreshRequests, refreshServerUser],
   );
 
   // One pass at a time; a request made during a pass runs one more pass after it.
@@ -302,6 +333,11 @@ export function useLinkedServers(
       await apiFor(server).logout();
       setStatus(server, { state: "logged_out" });
       setRequests((prev) => new Map(prev).set(server, []));
+      setServerUsers((prev) => {
+        const next = new Map(prev);
+        next.delete(server);
+        return next;
+      });
     },
     [apiFor, setStatus],
   );
@@ -358,12 +394,15 @@ export function useLinkedServers(
         server,
         status: statuses.get(server) ?? { state: "idle" },
         device_requests: deviceOnAccount ? (requests.get(server) ?? []) : [],
+        ...(serverUsers.has(server) && { server_user: serverUsers.get(server) ?? null }),
       })),
-    [linked, statuses, requests, deviceOnAccount],
+    [linked, statuses, requests, deviceOnAccount, serverUsers],
   );
 
   return {
     servers,
+    licensed: licensedOn(servers),
+    refreshServerUser,
     apiFor,
     syncNow: () => void syncAll(),
     linkServer,
@@ -373,6 +412,15 @@ export function useLinkedServers(
     approveDevice,
     declineDevice,
   };
+}
+
+/**
+ * Whether the user has a Server AI license on any of `servers`: `true` once one says so, `false`
+ * once every one has said not (or there are none), `undefined` while any has not said.
+ */
+export function licensedOn(servers: ReadonlyDeep<LinkedServer[]>): boolean | undefined {
+  if (servers.some((entry) => entry.server_user?.licensed === true)) return true;
+  return servers.every((entry) => entry.server_user !== undefined) ? false : undefined;
 }
 
 function readServers(doc: Y.Doc, userId: UserId): ServerUrl[] {

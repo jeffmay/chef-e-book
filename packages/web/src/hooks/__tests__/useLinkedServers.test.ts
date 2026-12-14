@@ -9,7 +9,7 @@ import {
 } from "../../server/__tests__/fakeUserServer.ts";
 import { createDeviceUser, signAccountChanges } from "../../storage/userDatabases.ts";
 import type { UserRegistryEntry } from "../../storage/userRegistry.ts";
-import { useLinkedServers, type LinkedServersDeps } from "../useLinkedServers.ts";
+import { licensedOn, useLinkedServers, type LinkedServersDeps } from "../useLinkedServers.ts";
 import { useUserAccount } from "../useUserAccount.ts";
 
 const SERVER = ServerUrl.type.assert("https://sync.example.com");
@@ -218,5 +218,53 @@ describe("useLinkedServers", () => {
     expect(result.current.servers.servers).toEqual([]);
     expect(fake.account(entry.id)?.servers).toEqual([]);
     expect(fake.state.session).toBeNull();
+  });
+});
+
+describe("useLinkedServers and Server AI licenses", () => {
+  it("reads the server user after a sync, and again when asked", async () => {
+    const { result, fake, entry } = await setUpLinked();
+    await waitFor(() => expect(result.current.servers.servers[0]?.server_user).toBeNull());
+    expect(result.current.servers.licensed).toBe(false);
+
+    fake.grantLicense(entry.id, "ada");
+    await act(() => result.current.servers.refreshServerUser(SERVER));
+
+    expect(result.current.servers.servers[0]?.server_user).toMatchObject({
+      username: "ada",
+      licensed: true,
+    });
+    expect(result.current.servers.licensed).toBe(true);
+  });
+
+  it("forgets the server user on logging out", async () => {
+    const { result } = await setUpLinked();
+    await waitFor(() => expect(result.current.servers.licensed).toBe(false));
+
+    await act(() => result.current.servers.logOut(SERVER));
+
+    expect(result.current.servers.servers[0]).not.toHaveProperty("server_user");
+    expect(result.current.servers.licensed).toBeUndefined();
+  });
+});
+
+describe("licensedOn", () => {
+  const server = (server_user?: { licensed: boolean } | null) => ({
+    server: SERVER,
+    status: { state: "idle" as const },
+    device_requests: [],
+    ...(server_user !== undefined && {
+      server_user:
+        server_user === null
+          ? null
+          : { id: "su", username: "ada", licensed: server_user.licensed, licenses: [] },
+    }),
+  });
+
+  it("is true once any server says so, false once all have said not", () => {
+    expect(licensedOn([])).toBe(false);
+    expect(licensedOn([server({ licensed: true }), server()])).toBe(true);
+    expect(licensedOn([server(null), server({ licensed: false })])).toBe(false);
+    expect(licensedOn([server(null), server()])).toBeUndefined();
   });
 });

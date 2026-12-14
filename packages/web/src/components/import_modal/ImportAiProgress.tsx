@@ -1,5 +1,6 @@
 import {
   type AiJobKind,
+  type StartAiJobResponse,
   COMMON_EQUIPMENT,
   INTERPRET_BLOCK_LIMIT,
   type InterpretedBlock,
@@ -12,7 +13,7 @@ import {
 } from "@recipe-book/shared";
 import { useEffect, useRef, useState } from "react";
 import type { ReadonlyDeep } from "type-fest";
-import type { ServerAi, ServerAiFailure } from "../../server/serverAiClient.ts";
+import type { ServerAi, ServerAiFailure, ServerResult } from "../../server/serverAiClient.ts";
 import { Modal } from "../modal/Modal.tsx";
 import { keepOpen } from "./keepOpen.ts";
 import "./ImportAiProgress.css";
@@ -82,7 +83,15 @@ export function ImportAiProgress({
   const [attempt, setAttempt] = useState(0);
   /** The jobs started and not yet finished, by kind. */
   const jobsRef = useRef<Partial<Record<AiJobKind, string>>>({});
+  /**
+   * Jobs being started, by kind, shared by every run of the effect: StrictMode runs it twice, and
+   * both must use one job.
+   */
+  const startingRef = useRef<Partial<Record<AiJobKind, Promise<ServerResult<StartAiJobResponse>>>>>(
+    {},
+  );
   const failedRef = useRef(false);
+  const mountedRef = useRef(true);
   // Answers so far, kept across retries
   const answeredRef = useRef<{
     organized: number;
@@ -110,7 +119,10 @@ export function ImportAiProgress({
   useEffect(() => {
     const open = jobsRef;
     const failed = failedRef;
+    const mounted = mountedRef;
+    mounted.current = true;
     return () => {
+      mounted.current = false;
       for (const jobId of Object.values(open.current)) void ai.finishJob(jobId, failed.current);
       open.current = {};
     };
@@ -120,7 +132,6 @@ export function ImportAiProgress({
     const controller = new AbortController();
     const { signal } = controller;
     const answered = answeredRef.current;
-    const open = jobsRef.current;
 
     /** Shows why a request failed; `true` so callers can `return fail(...)`. */
     function fail(result: { reason: ServerAiFailure; message: string }, kind?: AiJobKind) {
@@ -132,7 +143,7 @@ export function ImportAiProgress({
       if (FINAL.has(result.reason)) {
         setFinal(true);
         // An ended job takes no more steps; nothing is left to finish
-        if (kind !== undefined && result.reason === "stopped") delete open[kind];
+        if (kind !== undefined && result.reason === "stopped") delete jobsRef.current[kind];
       }
       setError(result.message);
       return true;
@@ -144,29 +155,40 @@ export function ImportAiProgress({
      */
     async function jobFor(kind: AiJobKind): Promise<string | undefined | null> {
       if (!jobs) return undefined;
-      const existing = open[kind];
+      const existing = jobsRef.current[kind];
       if (existing !== undefined) return existing;
-      const started = await ai.startJob(
-        { kind, book_id: book.id, ...(book.name !== undefined && { book_name: book.name }) },
-        signal,
-      );
-      if (signal.aborted) {
-        // Started all the same: let the server know nobody will use it
-        if (started.ok) void ai.finishJob(started.value.job_id, false);
-        return null;
+      let starting = startingRef.current[kind];
+      if (starting === undefined) {
+        // Not aborted with the run: a job the server starts is always learned of, so it is finished
+        starting = ai.startJob({
+          kind,
+          book_id: book.id,
+          ...(book.name !== undefined && { book_name: book.name }),
+        });
+        startingRef.current[kind] = starting;
       }
+      const started = await starting;
       if (!started.ok) {
-        fail(started);
+        delete startingRef.current[kind];
+        if (!signal.aborted) fail(started);
         return null;
       }
-      open[kind] = started.value.job_id;
-      return started.value.job_id;
+      if (!mountedRef.current) {
+        // The dialog moved on while it started: nobody will use it
+        delete startingRef.current[kind];
+        void ai.finishJob(started.value.job_id, false);
+        return null;
+      }
+      // Kept even when this run was abandoned (StrictMode's), so the next run or leaving uses it
+      jobsRef.current[kind] = started.value.job_id;
+      return signal.aborted ? null : started.value.job_id;
     }
 
     function finish(kind: AiJobKind) {
-      const jobId = open[kind];
+      const jobId = jobsRef.current[kind];
       if (jobId === undefined) return;
-      delete open[kind];
+      delete jobsRef.current[kind];
+      delete startingRef.current[kind];
       void ai.finishJob(jobId, false);
     }
 

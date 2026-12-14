@@ -123,3 +123,58 @@ describe("BookServers", () => {
     expect(props.onSyncNow).toHaveBeenCalled();
   });
 });
+
+describe("BookServers members", () => {
+  it("lists a member's book members, with the badge on those licensed", async () => {
+    const loadMembers = vi.fn().mockResolvedValue([
+      { user_id: ADA.user_id, name: "Ada", role: "owner", licensed: true },
+      { user_id: BOB.user_id, name: "Bob", role: "viewer" },
+    ]);
+    render(
+      <BookServers
+        servers={[server()]}
+        onSyncNow={vi.fn()}
+        onShare={vi.fn()}
+        onRequestRole={vi.fn()}
+        onWithdraw={vi.fn()}
+        onApprove={vi.fn()}
+        onDecline={vi.fn()}
+        loadOwners={vi.fn()}
+        loadMembers={loadMembers}
+      />,
+    );
+
+    const members = await screen.findByRole("list", { name: `Members on ${SERVER}` });
+    const rows = within(members).getAllByRole("listitem");
+    expect(rows.map((row) => row.textContent)).toEqual(["Ada AI (owner)", "Bob (viewer)"]);
+    expect(within(rows[0] ?? members).getByTitle("Ada has a Server AI license")).toBeVisible();
+    expect(loadMembers).toHaveBeenCalledWith(SERVER);
+  });
+
+  it("says why the members could not be read, and lists none without a role", async () => {
+    const loadMembers = vi.fn().mockResolvedValue("The server could not be reached.");
+    render(
+      <BookServers
+        servers={[
+          server(),
+          server({
+            server: ServerUrl.type.assert("https://other.example.com"),
+            role: undefined,
+            status: { state: "no_role" },
+          }),
+        ]}
+        onSyncNow={vi.fn()}
+        onShare={vi.fn()}
+        onRequestRole={vi.fn()}
+        onWithdraw={vi.fn()}
+        onApprove={vi.fn()}
+        onDecline={vi.fn()}
+        loadOwners={vi.fn().mockResolvedValue([])}
+        loadMembers={loadMembers}
+      />,
+    );
+
+    expect(await screen.findByText("The server could not be reached.")).toBeInTheDocument();
+    expect(loadMembers).toHaveBeenCalledOnce();
+  });
+});

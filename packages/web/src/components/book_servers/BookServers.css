@@ -63,3 +63,18 @@
   opacity: 0.4;
   cursor: not-allowed;
 }
+
+.book-servers__members {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 0 var(--spacing-sm);
+  border-left: 3px solid var(--color-fg);
+}
+
+.book-servers__member {
+  overflow-wrap: anywhere;
+}
+
+.book-servers__member-role {
+  font-style: italic;
+}

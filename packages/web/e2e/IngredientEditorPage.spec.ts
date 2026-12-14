@@ -5,7 +5,7 @@ test.describe("Ingredient Editor", () => {
     await page.goto("/", { waitUntil: "networkidle" });
     // Someone has to be using the device before any book shows.
     await page.fill("#select-user-name", "TestUser");
-    await page.click('button:has-text("Add user")');
+    await page.click('button:has-text("Add book user")');
     await page.fill("#select-book-name", "TestBook");
     await page.click('button:has-text("Create book")');
     await page.waitForTimeout(1000);

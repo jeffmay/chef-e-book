@@ -195,7 +195,7 @@ describe("Root — users on the device", () => {
     localStorage.clear();
     render(makeStub());
     await userEvent.type(screen.getByLabelText(/Your name/), "Grace");
-    await userEvent.click(screen.getByRole("button", { name: "Add user" }));
+    await userEvent.click(screen.getByRole("button", { name: "Add book user" }));
     expect(await screen.findByText(/Cooking as Grace/)).toBeInTheDocument();
     const registry = storedUsers();
     expect(registry.users.map((u) => u.name)).toEqual(["Grace"]);
@@ -208,7 +208,7 @@ describe("Root — users on the device", () => {
     await userEvent.click(screen.getByRole("button", { name: "Continue as Ada" }));
     // Ada is listed, but no account was stored for her (IndexedDB is mocked here).
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "This user's account could not be read on this device.",
+      "This book user's account could not be read on this device.",
     );
   });
 

@@ -21,6 +21,8 @@ export const UserRegistryEntry = Companion(
     has_short_password: "boolean",
     created_at: "number.epoch",
     last_used_at: "number.epoch",
+    /** Whether a linked server last said the user has Server AI (a cache, for the user picker). */
+    "licensed?": "boolean",
   }),
 );
 export type UserRegistryEntry = typeof UserRegistryEntry.type.infer;
@@ -104,11 +106,17 @@ export function deactivateUser(registry: ReadonlyDeep<UserRegistry>): UserRegist
   return normalizeUserRegistry({ users: registry.users });
 }
 
-/** Refreshes a user's cached name and password flag from their account. Blank names are ignored. */
+/** What the registry caches about a user: from their account, and from their linked servers. */
+export type UserEntryCache = { name?: string; has_short_password?: boolean; licensed?: boolean };
+
+/**
+ * Refreshes a user's cached name and password flag from their account, and whether they hold a
+ * Server AI license. Blank names are ignored.
+ */
 export function updateUserEntryCache(
   registry: ReadonlyDeep<UserRegistry>,
   id: UserId,
-  cache: ReadonlyDeep<{ name?: string; has_short_password?: boolean }>,
+  cache: ReadonlyDeep<UserEntryCache>,
 ): UserRegistry {
   const name = cache.name?.trim();
   return normalizeUserRegistry({
@@ -122,6 +130,7 @@ export function updateUserEntryCache(
             ...(cache.has_short_password !== undefined && {
               has_short_password: cache.has_short_password,
             }),
+            ...(cache.licensed !== undefined && { licensed: cache.licensed }),
           },
     ),
   });

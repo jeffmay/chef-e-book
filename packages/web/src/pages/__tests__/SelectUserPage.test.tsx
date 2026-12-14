@@ -37,6 +37,16 @@ describe("SelectUserPage", () => {
     expect(screen.getByRole("button", { name: "Continue as Bob" })).toHaveTextContent("Bob 🔒︎");
   });
 
+  it("marks a user who has a Server AI license", () => {
+    renderPage({ users: [{ ...ada, licensed: true }, bob] });
+
+    expect(screen.getByTitle("Ada has a Server AI license")).toHaveTextContent("AI");
+    expect(
+      screen.getByRole("button", { name: "Continue as Ada, who has a Server AI license" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByTitle("Bob has a Server AI license")).not.toBeInTheDocument();
+  });
+
   it("switches straight to a user with no short password", async () => {
     const { onUnlock } = renderPage();
     await userEvent.click(screen.getByRole("button", { name: "Continue as Ada" }));
@@ -82,13 +92,13 @@ describe("SelectUserPage", () => {
       screen.getByRole("heading", { name: "Add yourself to get started" }),
     ).toBeInTheDocument();
     await userEvent.type(screen.getByLabelText(/Your name/), " Grace ");
-    await userEvent.click(screen.getByRole("button", { name: "Add user" }));
+    await userEvent.click(screen.getByRole("button", { name: "Add book user" }));
     expect(onCreate).toHaveBeenCalledWith({ name: "Grace" }, expect.any(AbortSignal));
   });
 
   it("requires a name", async () => {
     const { onCreate } = renderPage();
-    await userEvent.click(screen.getByRole("button", { name: "Add user" }));
+    await userEvent.click(screen.getByRole("button", { name: "Add book user" }));
     expect(screen.getByText("Enter your name.")).toBeInTheDocument();
     expect(onCreate).not.toHaveBeenCalled();
   });
@@ -100,13 +110,13 @@ describe("SelectUserPage", () => {
     expect(screen.getByText("Use at least 4 characters.")).toBeInTheDocument();
     await userEvent.type(screen.getByLabelText("Short password (optional)"), "34");
     await userEvent.type(screen.getByLabelText("Repeat the short password"), "1235");
-    await userEvent.click(screen.getByRole("button", { name: "Add user" }));
+    await userEvent.click(screen.getByRole("button", { name: "Add book user" }));
     expect(screen.getByText("The two short passwords are not the same.")).toBeInTheDocument();
     expect(onCreate).not.toHaveBeenCalled();
 
     await userEvent.clear(screen.getByLabelText("Repeat the short password"));
     await userEvent.type(screen.getByLabelText("Repeat the short password"), "1234");
-    await userEvent.click(screen.getByRole("button", { name: "Add user" }));
+    await userEvent.click(screen.getByRole("button", { name: "Add book user" }));
     expect(onCreate).toHaveBeenCalledWith(
       { name: "Grace", shortPassword: "1234" },
       expect.any(AbortSignal),
@@ -116,9 +126,9 @@ describe("SelectUserPage", () => {
   it("shows why creating failed", async () => {
     renderPage({ onCreate: vi.fn().mockRejectedValue(new Error("disk full")) });
     await userEvent.type(screen.getByLabelText(/Your name/), "Grace");
-    await userEvent.click(screen.getByRole("button", { name: "Add user" }));
+    await userEvent.click(screen.getByRole("button", { name: "Add book user" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Could not create the user: disk full",
+      "Could not create the book user: disk full",
     );
   });
 

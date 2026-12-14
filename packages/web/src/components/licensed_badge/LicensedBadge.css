@@ -1,0 +1,15 @@
+/* Solid black with white text, so it reads on e-ink with no grey. */
+.licensed-badge {
+  display: inline-block;
+  padding: 0 0.3em;
+  border-radius: 0.2em;
+  background: var(--color-fg);
+  color: var(--color-bg);
+  font-size: 0.75em;
+  font-weight: bold;
+  line-height: 1.4;
+  letter-spacing: 0.05em;
+  text-decoration: none;
+  vertical-align: middle;
+  white-space: nowrap;
+}

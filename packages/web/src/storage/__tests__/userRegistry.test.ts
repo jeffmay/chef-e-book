@@ -57,6 +57,12 @@ describe("user registry", () => {
     });
     expect(updated.users[0]).toMatchObject({ name: "Ada", has_short_password: true });
     expect(updateUserEntryCache(updated, ada.id, { name: "Ada L." }).users[0]?.name).toBe("Ada L.");
+    const licensed = updateUserEntryCache(updated, ada.id, { licensed: true });
+    expect(licensed.users[0]?.licensed).toBe(true);
+    expect(updateUserEntryCache(licensed, ada.id, { name: "Ada" }).users[0]?.licensed).toBe(true);
+    expect(updateUserEntryCache(licensed, ada.id, { licensed: false }).users[0]?.licensed).toBe(
+      false,
+    );
   });
 
   it("reads what is stored, dropping only malformed entries and a dangling active id", () => {

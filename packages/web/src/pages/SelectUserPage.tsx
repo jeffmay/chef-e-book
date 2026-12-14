@@ -5,6 +5,7 @@ import { AcceptOrCancelEditor } from "../components/accept_or_cancel_editor/Acce
 import { EditActions } from "../components/edit_actions/EditActions.tsx";
 import type { UnlockResult } from "../storage/userDatabases.ts";
 import type { UserRegistryEntry } from "../storage/userRegistry.ts";
+import { LicensedBadge } from "../components/licensed_badge/LicensedBadge.tsx";
 import "./SelectUserPage.css";
 
 export type NewDeviceUser = {
@@ -37,7 +38,7 @@ function describeFailure(result: UnlockResult): string | null {
     case "wrong_password":
       return "That short password is not right.";
     case "no_account":
-      return "This user's account could not be read on this device.";
+      return "This book user's account could not be read on this device.";
     default:
       return null;
   }
@@ -132,7 +133,7 @@ export function SelectUserPage({
         newSignal(),
       );
     } catch (e) {
-      setError(`Could not create the user: ${messageOf(e)}`);
+      setError(`Could not create the book user: ${messageOf(e)}`);
     } finally {
       setBusy(null);
     }
@@ -166,7 +167,7 @@ export function SelectUserPage({
             ? "Checking…"
             : busy === "joining"
               ? "Waiting for the passkey…"
-              : "Creating the user…"}
+              : "Creating the book user…"}
         </p>
       )}
 
@@ -215,11 +216,17 @@ export function SelectUserPage({
                   <button
                     type="button"
                     className="select-user-page__choose"
-                    aria-label={`Continue as ${user.name}`}
+                    aria-label={`Continue as ${user.name}${user.licensed === true ? ", who has a Server AI license" : ""}`}
                     disabled={busy !== null}
                     onClick={() => choose(user)}
                   >
                     {user.name}
+                    {user.licensed === true && (
+                      <>
+                        {" "}
+                        <LicensedBadge who={user.name} />
+                      </>
+                    )}
                     {user.has_short_password && (
                       <span className="select-user-page__lock" aria-hidden="true">
                         {" "}
@@ -236,10 +243,11 @@ export function SelectUserPage({
 
       <section className="select-user-page__section" aria-labelledby="select-user-create-heading">
         <h2 id="select-user-create-heading" className="select-user-page__heading">
-          {users.length > 0 ? "Or add a user" : "Add yourself to get started"}
+          {users.length > 0 ? "Or add a book user" : "Add yourself to get started"}
         </h2>
         <p className="select-user-page__note">
-          A user lives on this device. Nothing is sent anywhere until you link a server.
+          A book user lives on this device, with its own account. Nothing is sent anywhere until you
+          link a server.
         </p>
         <form className="select-user-page__form" onSubmit={handleCreate} noValidate>
           <label className="select-user-page__label" htmlFor="select-user-name">
@@ -294,7 +302,7 @@ export function SelectUserPage({
           )}
 
           <button type="submit" className="select-user-page__submit" disabled={busy !== null}>
-            Add user
+            Add book user
           </button>
         </form>
       </section>

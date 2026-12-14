@@ -22,6 +22,16 @@ export default function Settings() {
           onApprove={sharing.approve}
           onDecline={sharing.decline}
           loadOwners={sharing.owners}
+          loadMembers={async (server) => {
+            const access = await sharing.access(server);
+            if (typeof access === "string") return access;
+            return access.members.map((member) => ({
+              user_id: member.user_id,
+              name: member.name ?? member.username ?? "A book user this server does not know",
+              role: member.role,
+              ...(member.licensed !== undefined && { licensed: member.licensed }),
+            }));
+          }}
         />
       }
     />

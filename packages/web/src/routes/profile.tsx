@@ -41,6 +41,8 @@ export default function Profile() {
           onApprove={servers.approveDevice}
           onDecline={servers.declineDevice}
           onDismissFailure={dismissSyncFailure}
+          apiFor={servers.apiFor}
+          onRefreshServerUser={servers.refreshServerUser}
         />
       }
     />
