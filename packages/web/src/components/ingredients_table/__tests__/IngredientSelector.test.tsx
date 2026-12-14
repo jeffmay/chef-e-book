@@ -4,55 +4,12 @@ import userEvent from "@testing-library/user-event";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { TreeSelectChangeEvent } from "primereact/treeselect";
-import type { TreeNode } from "primereact/treenode";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { flushAsyncEffects } from "../../../testUtils.ts";
 import { IngredientSelector } from "../IngredientSelector.tsx";
 
-type MockTreeSelectProps = {
-  value: string | null | undefined;
-  onChange: (e: TreeSelectChangeEvent) => void;
-  ariaLabel: string | undefined;
-  options: TreeNode[] | undefined;
-  placeholder: string | undefined;
-};
-
-// Mock TreeSelect so overlay rendering works in jsdom.
-// Tests focus on IngredientSelector's tree-building and value mapping logic.
-vi.mock("primereact/treeselect", () => ({
-  TreeSelect: ({ value, onChange, ariaLabel, options, placeholder }: MockTreeSelectProps) => {
-    const allNodes: { key: string; label: string }[] = [];
-    function collect(nodes: TreeNode[]) {
-      for (const n of nodes) {
-        allNodes.push({ key: String(n.key ?? ""), label: String(n.label ?? "") });
-        if (n.children) collect(n.children);
-      }
-    }
-    collect(options ?? []);
-    return (
-      <select
-        aria-label={ariaLabel}
-        value={value ?? ""}
-        onChange={(e) => {
-          const val = e.target.value || null;
-          onChange({
-            value: val,
-            originalEvent: e,
-            stopPropagation: () => e.stopPropagation(),
-            preventDefault: () => e.preventDefault(),
-            target: { name: "", id: "", value: val },
-          });
-        }}
-      >
-        <option value="">{placeholder}</option>
-        {allNodes.map((n) => (
-          <option key={n.key} value={n.key}>
-            {n.label}
-          </option>
-        ))}
-      </select>
-    );
-  },
+vi.mock("primereact/treeselect", async () => ({
+  TreeSelect: (await import("./mockTreeSelect.tsx")).MockTreeSelect,
 }));
 
 const DAIRY: Ingredient = {
@@ -157,6 +114,30 @@ describe("IngredientSelector — onChange", () => {
       "",
     );
     expect(onChange).toHaveBeenCalledWith(undefined);
+  });
+});
+
+describe("IngredientSelector — autoOpen", () => {
+  it("focuses the selector and opens its panel once the panel can be positioned", async () => {
+    setup({ autoOpen: true });
+    const panel = await screen.findByTestId("tree-select-panel");
+    // Opened from the render after mount, when the real TreeSelect's portal exists.
+    expect(panel).toHaveAttribute("data-positioned", "true");
+    expect(screen.getByRole("combobox", { name: "Select parent ingredient" })).toHaveFocus();
+  });
+
+  it("leaves the selector closed and unfocused without autoOpen", async () => {
+    setup();
+    await flushAsyncEffects();
+    expect(screen.queryByTestId("tree-select-panel")).not.toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Select parent ingredient" })).not.toHaveFocus();
+  });
+
+  it("gives the panel the shared and the component's own class", async () => {
+    setup({ autoOpen: true });
+    const panel = await screen.findByTestId("tree-select-panel");
+    expect(panel).toHaveClass("tree-select-panel");
+    expect(panel).toHaveClass("ingredient-selector-panel");
   });
 });
 

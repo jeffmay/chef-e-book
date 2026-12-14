@@ -11,54 +11,12 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { TreeNode } from "primereact/treenode";
-import type { TreeSelectChangeEvent } from "primereact/treeselect";
 import type { ComponentProps } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { IngredientsTable } from "../IngredientsTable.tsx";
 
-type MockTreeSelectProps = {
-  value: string | null | undefined;
-  onChange: (e: TreeSelectChangeEvent) => void;
-  ariaLabel: string | undefined;
-  options: TreeNode[] | undefined;
-  placeholder: string | undefined;
-};
-
-vi.mock("primereact/treeselect", () => ({
-  TreeSelect: ({ value, onChange, ariaLabel, options, placeholder }: MockTreeSelectProps) => {
-    const allNodes: { key: string; label: string }[] = [];
-    function collect(nodes: TreeNode[]) {
-      for (const n of nodes) {
-        allNodes.push({ key: String(n.key ?? ""), label: String(n.label ?? "") });
-        if (n.children) collect(n.children);
-      }
-    }
-    collect(options ?? []);
-    return (
-      <select
-        aria-label={ariaLabel}
-        value={value ?? ""}
-        onChange={(e) => {
-          const val = e.target.value || null;
-          onChange({
-            value: val,
-            originalEvent: e,
-            stopPropagation: () => e.stopPropagation(),
-            preventDefault: () => e.preventDefault(),
-            target: { name: "", id: "", value: val },
-          });
-        }}
-      >
-        <option value="">{placeholder}</option>
-        {allNodes.map((n) => (
-          <option key={n.key} value={n.key}>
-            {n.label}
-          </option>
-        ))}
-      </select>
-    );
-  },
+vi.mock("primereact/treeselect", async () => ({
+  TreeSelect: (await import("./mockTreeSelect.tsx")).MockTreeSelect,
 }));
 
 const DAIRY = {
@@ -515,6 +473,28 @@ describe("IngredientsTable — editable cells", () => {
     expect(onSetLabels).toHaveBeenCalledWith(DAIRY.id, ["baking"]);
   });
 
+  it("opens the parent editor with its selector focused and its list open", async () => {
+    setup([FLOUR, CHEESE]);
+    await userEvent.click(await screen.findByRole("button", { name: "Edit parent for Flour" }));
+    // One tap reaches the list, as it does for labels.
+    const panel = await screen.findByTestId("tree-select-panel");
+    expect(panel).toHaveAttribute("data-positioned", "true");
+    expect(panel).toHaveClass("ingredient-selector-panel");
+    expect(screen.getByRole("combobox", { name: "Edit parent for Flour" })).toHaveFocus();
+  });
+
+  it("cancels the parent editor on Escape, since focus is inside it", async () => {
+    setup([FLOUR, CHEESE]);
+    await userEvent.click(await screen.findByRole("button", { name: "Edit parent for Flour" }));
+    await screen.findByTestId("tree-select-panel");
+    await userEvent.keyboard("{Escape}");
+    expect(
+      screen.queryByRole("combobox", { name: "Edit parent for Flour" }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Edit parent for Flour" })).toBeInTheDocument();
+    expect(onSetParent).not.toHaveBeenCalled();
+  });
+
   it("Enter key on ingredient name toggles selection", async () => {
     setup([FLOUR]);
     const nameBtn = await screen.findByRole("button", { name: "Edit name for Flour" });
@@ -621,6 +601,12 @@ describe("IngredientsTable — bulk actions", () => {
     expect(within(bulkBar).getByText("Labels to remove")).toBeInTheDocument();
     expect(within(bulkBar).getByText("Set default measurement")).toBeInTheDocument();
     expect(within(bulkBar).getByText("Set parent")).toBeInTheDocument();
+  });
+
+  it("leaves the bulk parent selector closed until it is opened", async () => {
+    await selectFlour();
+    expect(screen.getByRole("combobox", { name: "Bulk parent" })).not.toHaveFocus();
+    expect(screen.queryByTestId("tree-select-panel")).not.toBeInTheDocument();
   });
 
   it("marks the measurement and parent editors as horizontally-arranged (--inline)", async () => {
