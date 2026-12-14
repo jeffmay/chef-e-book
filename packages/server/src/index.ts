@@ -1,4 +1,4 @@
-import { migrate, openDb } from "@recipe-book/admin";
+import { exitOnStartupFailure, openAdminDb } from "./admin/openAdminDb.ts";
 import { createAiRunner } from "./ai/createAiRunner.ts";
 import { createApp } from "./app.ts";
 import { loadSigningKeys, signingKeyOptions } from "./auth/signingKeys.ts";
@@ -7,9 +7,8 @@ import { createDocumentStore } from "./storage/index.ts";
 
 const KEY_REFRESH_MS = 60 * 60 * 1000;
 
-const adminDb = openDb(config.DATABASE_URL);
-const migrated = await migrate(adminDb);
-if (migrated.length > 0) console.log(`Admin database migrated: ${migrated.join(", ")}`);
+// Only migrated here: nothing reads the admin database yet.
+await openAdminDb(config.DATABASE_URL).catch(exitOnStartupFailure);
 
 const keyStore = createDocumentStore(undefined, "server_keys");
 const keyOptions = signingKeyOptions(
