@@ -5,6 +5,7 @@ import { errorPage } from "./layout.ts";
 import { createAdminPagesRouter } from "./pages/adminPages.ts";
 import { createBookUserPagesRouter } from "./pages/bookUserPages.ts";
 import { createGroupPagesRouter } from "./pages/groupPages.ts";
+import { createJobPagesRouter } from "./pages/jobPages.ts";
 import { createLicensePagesRouter } from "./pages/licensePages.ts";
 import { createServerUserPagesRouter } from "./pages/serverUserPages.ts";
 import { createLoginRouter } from "./pages/loginPages.ts";
@@ -60,6 +61,7 @@ export function createAdminApp(deps: AdminAppDependencies): Express {
     createServerUserPagesRouter(deps),
     createGroupPagesRouter(deps),
     createLicensePagesRouter(deps),
+    createJobPagesRouter(deps),
   );
 
   app.use((_req: Request, res: Response) => {

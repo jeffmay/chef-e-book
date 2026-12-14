@@ -1,13 +1,9 @@
-import type { AnyCompanion, OrganizeItem } from "@recipe-book/shared";
+import type { OrganizeItem } from "@recipe-book/shared";
 import express from "express";
 import request from "supertest";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  AiRunnerError,
-  createDisabledRunner,
-  type AiRunner,
-  type GenerateObjectRequest,
-} from "../../ai/aiRunner.ts";
+import { AiRunnerError, createDisabledRunner, type AiRunner } from "../../ai/aiRunner.ts";
+import { fakeRunner } from "../../testing/fakeAiRunner.ts";
 import { createAiRouter } from "../ai.ts";
 
 function createTestApp(runner: AiRunner) {
@@ -15,22 +11,6 @@ function createTestApp(runner: AiRunner) {
   app.use(express.json());
   app.use("/ai", createAiRouter(runner));
   return app;
-}
-
-/** A runner whose model answers with `reply`, checked against the schema like the real one. */
-function fakeRunner(reply: (prompt: string) => unknown) {
-  const prompts: string[] = [];
-  const runner: AiRunner = {
-    status: async () => ({ available: true, engine: "ollama", model: "fake" }),
-    generateObject: async <C extends AnyCompanion>({
-      schema,
-      prompt,
-    }: GenerateObjectRequest<C>) => {
-      prompts.push(prompt);
-      return schema.type.assert(reply(prompt));
-    },
-  };
-  return { runner, prompts };
 }
 
 const item = (id: string, name: string, ...candidates: [string, string][]): OrganizeItem => ({

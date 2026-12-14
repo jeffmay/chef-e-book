@@ -4,6 +4,7 @@ import type { NextFunction, Request, RequestHandler, Response } from "express";
 import type { Argon2idParams } from "@recipe-book/shared";
 import type { BookUserDirectory } from "../bookUsers/bookUserDirectory.ts";
 import type { SecretBox } from "../crypto/secretBox.ts";
+import type { AiJobControl } from "../jobs/aiJobControl.ts";
 import type { Db } from "../db/db.ts";
 import {
   groupsOfFn,
@@ -39,6 +40,8 @@ export type AdminAppDependencies = {
   passwordParams?: Argon2idParams;
   /** The sync server's book users. Without it the console shows only what the database holds. */
   directory?: BookUserDirectory;
+  /** The sync server's AI: stops a job's step in flight and lists loaded models. */
+  jobControl?: AiJobControl;
 };
 
 /** The logged-in admin a request acts for. */

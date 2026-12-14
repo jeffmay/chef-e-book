@@ -19,7 +19,8 @@ import { type } from "arktype";
 import type { Express } from "express";
 import request, { type Response } from "supertest";
 import * as Y from "yjs";
-import { createDisabledRunner } from "../ai/aiRunner.ts";
+import type { AiJobRegistry } from "../ai/aiJobs.ts";
+import { type AiRunner, createDisabledRunner } from "../ai/aiRunner.ts";
 import { createApp } from "../app.ts";
 import { pkceChallenge } from "../auth/oauth.ts";
 import type { AuthServices } from "../auth/services.ts";
@@ -43,6 +44,8 @@ export type TestServer = {
   books: BookService;
   /** What the admin console reads book users through. */
   directory: BookUserDirectory;
+  /** The AI jobs with a step running; the admin console stops them through it. */
+  aiJobs: AiJobRegistry;
   stores: {
     books: LocalMemoryStore;
     users: LocalMemoryStore;
@@ -58,7 +61,7 @@ export type TestServer = {
  */
 export function createTestServer(
   env: Record<string, string> = {},
-  options: { adminDb?: Db; contactDelivery?: ContactDelivery } = {},
+  options: { adminDb?: Db; contactDelivery?: ContactDelivery; aiRunner?: AiRunner } = {},
 ): TestServer {
   const config = parseServerConfig({
     PUBLIC_URL: ISSUER,
@@ -75,7 +78,7 @@ export function createTestServer(
     auth_state: new LocalMemoryStore(),
     book_access: new LocalMemoryStore(),
   };
-  const { app, auth, books, directory } = createApp({
+  const { app, auth, books, directory, aiJobs } = createApp({
     config,
     stores,
     ring: () => ring,
@@ -83,7 +86,7 @@ export function createTestServer(
     now: () => clock.now,
     ...options,
   });
-  return { app, auth, books, directory, ring, stores, clock };
+  return { app, auth, books, directory, aiJobs, ring, stores, clock };
 }
 
 /**
@@ -92,6 +95,7 @@ export function createTestServer(
  */
 export async function createAdminTestServer(
   env: Record<string, string> = {},
+  options: { aiRunner?: AiRunner } = {},
 ): Promise<TestServer & { adminDb: Db; outbox: ContactMessage[] }> {
   const adminDb = await openDb("memory://");
   await migrate(adminDb);
@@ -101,7 +105,11 @@ export async function createAdminTestServer(
       outbox.push(message);
     },
   };
-  return { ...createTestServer(env, { adminDb, contactDelivery }), adminDb, outbox };
+  return {
+    ...createTestServer(env, { adminDb, contactDelivery, ...options }),
+    adminDb,
+    outbox,
+  };
 }
 
 export function pkce(): { verifier: string; challenge: string } {

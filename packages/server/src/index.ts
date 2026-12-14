@@ -1,9 +1,11 @@
 import { exitOnStartupFailure, openAdminDb } from "./admin/openAdminDb.ts";
 import {
+  AI_JOB_IDLE_MS,
   adminIssuer,
   createAdminApp,
   ensureBootstrapAdmin,
   loadSecretBox,
+  sweepAiJobs,
   terminalPrompter,
 } from "@recipe-book/admin";
 import { createAiRunner } from "./ai/createAiRunner.ts";
@@ -13,6 +15,8 @@ import config from "./config.ts";
 import { createDocumentStore } from "./storage/index.ts";
 
 const KEY_REFRESH_MS = 60 * 60 * 1000;
+const AI_SWEEP_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 const adminDb = await openAdminDb(config.DATABASE_URL).catch(exitOnStartupFailure);
 
@@ -40,7 +44,7 @@ setInterval(() => {
   );
 }, KEY_REFRESH_MS).unref();
 
-const { app, directory } = createApp({
+const { app, directory, aiJobs } = createApp({
   config,
   stores: {
     books: createDocumentStore(),
@@ -53,6 +57,16 @@ const { app, directory } = createApp({
   adminDb,
 });
 
+// Every hour: finish AI jobs the app left running, and clear prompts and answers past
+// AI_JOB_RETENTION_DAYS (what they used is kept)
+setInterval(() => {
+  const now = Date.now();
+  sweepAiJobs(adminDb, now, {
+    idleBefore: now - AI_JOB_IDLE_MS,
+    resultsBefore: now - config.AI_JOB_RETENTION_DAYS * DAY_MS,
+  }).catch((e: unknown) => console.error("Could not sweep AI jobs", e));
+}, AI_SWEEP_MS).unref();
+
 app.listen(config.PORT, () => {
   console.log(`Recipe Book sync server listening on port ${config.PORT}`);
 });
@@ -64,6 +78,7 @@ if (consoleOpen) {
     publicUrl: config.ADMIN_PUBLIC_URL,
     trustProxy: config.ADMIN_TRUST_PROXY,
     directory,
+    jobControl: aiJobs,
   }).listen(config.ADMIN_PORT, () => {
     console.log(`Recipe Book admin console listening on port ${config.ADMIN_PORT}`);
   });

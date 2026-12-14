@@ -1,4 +1,5 @@
 import type { Express } from "express";
+import type { AiJobControl } from "../jobs/aiJobControl.ts";
 import type { BookUserDirectory } from "../bookUsers/bookUserDirectory.ts";
 import request from "supertest";
 import { hashPassword } from "../crypto/password.ts";
@@ -61,6 +62,7 @@ export function csrfOf(page: string): string {
 export async function consoleKit(
   options: {
     directory?: BookUserDirectory;
+    jobControl?: AiJobControl;
     /** Opens the database, migrated: PGlite in memory unless a test picks the `pg` adapter. */
     open?: () => Promise<TestDb>;
   } = {},
