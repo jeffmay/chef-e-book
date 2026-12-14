@@ -92,7 +92,7 @@ function AuthenticatedShell({
   // One history for the whole book; it lives here so it survives page navigation.
   const bookUndo = useBookUndoManager(bookDoc.doc);
   const navigate = useNavigate();
-  const { user, account, switchUser } = useCurrentUser();
+  const { user, account, switchUser, servers } = useCurrentUser();
   const bookServers = useBookServerSync(
     bookDoc.doc,
     bookDoc.whenSynced,
@@ -137,6 +137,7 @@ function AuthenticatedShell({
                 </button>
                 <UserMenu
                   userName={user.name}
+                  licensed={servers.licensed ?? user.licensed === true}
                   onProfile={() => void navigate("/profile")}
                   onSwitchUser={switchUser}
                 />
@@ -202,6 +203,11 @@ function UserSession({ user, deviceUsers }: UserSessionProps) {
     userAccount.account,
     userAccount.deviceOnAccount,
   );
+  // The user picker shows who has Server AI, so remember it once the servers have said
+  const { licensed } = servers;
+  useEffect(() => {
+    if (licensed !== undefined) updateUserCache(userId, { licensed });
+  }, [licensed, updateUserCache, userId]);
   const { books, activeBook, createBook, addBook, openBook, closeBook, renameBook, deleteBook } =
     useBookRegistry();
   const navigate = useNavigate();

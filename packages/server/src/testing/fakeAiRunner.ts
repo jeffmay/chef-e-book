@@ -40,3 +40,17 @@ export function fakeRunner(reply: (prompt: string) => unknown | Promise<unknown>
   };
   return { runner, prompts };
 }
+
+/**
+ * A fake model's answer to an organize prompt: every numbered item under its first candidate. The
+ * end-to-end server answers with it.
+ */
+export function organizeEveryItem(prompt: string): unknown {
+  return {
+    answers: [...prompt.matchAll(/^Item (\d+):/gm)].map((match) => ({
+      item: Number(match[1]),
+      decision: "existing",
+      candidate: 1,
+    })),
+  };
+}

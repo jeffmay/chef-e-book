@@ -146,7 +146,7 @@ Datetimes are `bigint` epoch milliseconds, matching the `number.epoch` rule.
 
 ## Pull requests
 
-Status: 7 of 8 done (the Postgres foundation; server users, grants and the bootstrap admin; the console shell; the directory and groups; licenses; AI jobs; web AI through linked servers). Each is on its own branch, stacked on the one
+Status: 8 of 8 done (the Postgres foundation; server users, grants and the bootstrap admin; the console shell; the directory and groups; licenses; AI jobs; web AI through linked servers; web licenses and the badge). Each is on its own branch, stacked on the one
 before.
 
 Every PR runs typecheck, test, format, lint and `graphify update .`. It updates `AGENTS.md`
@@ -394,6 +394,21 @@ status), and adds `.env.example` entries along with their template tests.
   3. The admin approves.
   4. The badge appears, and an AI import runs and shows up in `/jobs`, where pause and resume
      work.
+- **Done.** As built, with these changes to the plan:
+  - `BookServers` had no member rows, so Sharing now lists a member's fellow members (name,
+    role, badge) from `GET /books/:id/access`.
+  - The user picker caches `licensed` in `chefe_users`, since nobody is signed in there to ask a
+    server.
+  - "Book user" replaces "user" on the user picker and in the new license section; elsewhere
+    "your account" still reads naturally and stays.
+  - The end-to-end test runs its own server (`testing/e2eServer.ts`, ports 3011/3012) through a
+    new `startServer` shared with `index.ts`, with a fake model and a bootstrap admin seeded from
+    test credentials. The import finishes its job before the admin looks, so it checks the job
+    and its traced step rather than pausing it; pause and resume are covered by the console's
+    and the dialog's tests.
+  - Running it under the dev server's StrictMode found that a job could be started twice (and
+    one left running) and that three components dropped results after StrictMode's remount;
+    both are fixed, with tests.
 
 **Later (separate, not in this stack):** the mechanical code rename `User*` → `BookUser*`, and
 real SMTP, SMS and webhook `ContactDelivery` implementations.

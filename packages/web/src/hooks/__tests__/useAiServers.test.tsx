@@ -16,6 +16,8 @@ const TWO = ServerUrl.type.assert("https://two.example.com");
 function userWith(servers: LinkedServer[], apiFor: (server: ServerUrl) => UserServerApi) {
   const store: LinkedServersStore = {
     servers,
+    licensed: undefined,
+    refreshServerUser: async () => {},
     apiFor,
     syncNow: () => {},
     linkServer: async () => null,

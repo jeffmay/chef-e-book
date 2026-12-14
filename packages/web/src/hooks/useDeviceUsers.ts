@@ -18,6 +18,7 @@ import {
   readUserRegistry,
   sortUsersByRecent,
   updateUserEntryCache,
+  type UserEntryCache,
   USER_REGISTRY_KEY,
   type UserRegistry,
   type UserRegistryEntry,
@@ -42,11 +43,8 @@ export interface DeviceUsersStore {
   unlockUser: (id: UserId, password?: string, signal?: AbortSignal) => Promise<UnlockResult>;
   /** Leaves the active user for the picker. */
   signOut: () => void;
-  /** Refreshes a user's cached name and password flag from their account. */
-  updateUserCache: (
-    id: UserId,
-    cache: ReadonlyDeep<{ name?: string; has_short_password?: boolean }>,
-  ) => void;
+  /** Refreshes what the device caches about a user (see `updateUserEntryCache`). */
+  updateUserCache: (id: UserId, cache: ReadonlyDeep<UserEntryCache>) => void;
 }
 
 /**
@@ -119,7 +117,7 @@ export function useDeviceUsers(joinDeps?: JoinDeps): DeviceUsersStore {
   const signOut = useCallback(() => update(deactivateUser), [update]);
 
   const updateUserCache = useCallback(
-    (id: UserId, cache: ReadonlyDeep<{ name?: string; has_short_password?: boolean }>) =>
+    (id: UserId, cache: ReadonlyDeep<UserEntryCache>) =>
       update((prev) => updateUserEntryCache(prev, id, cache)),
     [update],
   );

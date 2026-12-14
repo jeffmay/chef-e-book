@@ -55,7 +55,7 @@ test("a second user on the device asks for a role on a shared book, and the owne
   // Ada makes a book and puts it on her server, becoming its owner there.
   await page.goto("/", { waitUntil: "networkidle" });
   await page.fill("#select-user-name", "Ada");
-  await page.click('button:has-text("Add user")');
+  await page.click('button:has-text("Add book user")');
   await page.fill("#select-book-name", "Family");
   await page.click('button:has-text("Create book")');
   await linkServer(page, `ada-${stamp}`);
@@ -67,7 +67,7 @@ test("a second user on the device asks for a role on a shared book, and the owne
   await page.click('[aria-label="User menu for Ada"]');
   await page.click('button:has-text("Switch user")');
   await page.fill("#select-user-name", "Bob");
-  await page.click('button:has-text("Add user")');
+  await page.click('button:has-text("Add book user")');
   await page.click('[aria-label="Open book Family"]');
   await linkServer(page, `bob-${stamp}`);
   await page.goto("/settings");

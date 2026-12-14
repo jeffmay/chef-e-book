@@ -339,7 +339,7 @@ target)` is the highest role among the grants that reach a `PermissionTarget` (a
 
 Being built as a stack of PRs (`docs/auth-plan.md`). The server side is in place: post-quantum access
 tokens, users, passkeys, the OAuth 2 token endpoint, and book roles with access requests. `createApp(deps)` (`app.ts`) builds the whole server
-from injected stores, key ring and clock; `index.ts` only wires the real ones. Server tests drive it
+from injected stores, key ring and clock; `startServer(options)` (`startServer.ts`) opens and migrates the admin database, runs the bootstrap wizard, loads the keys and listens, and `index.ts` only calls it with the real runner (`testing/e2eServer.ts` calls it with a fake model and a bootstrap admin made from `E2E_ADMIN_*` test credentials, for `e2e/ServerAdmin.spec.ts`). Server tests drive it
 through `testing/testServer.ts` (`createTestServer`, `testClient`, `join`, `login`, `redeem`) and
 `testing/softAuthenticator.ts`, a software passkey (ES256, "none" attestation) the WebAuthn library
 verifies like a real one.
@@ -452,9 +452,11 @@ it) with the book flow below. Books are shared by everyone on the device (a devi
 boundary), so the book picker and the open book are the same for every user. No server is involved.
 
 - **The list** is `localStorage` `chefe_users`: `{ users: [{ id, name, device_id,
-has_short_password, created_at, last_used_at }], active_user_id? }` (`storage/userRegistry.ts`,
+has_short_password, created_at, last_used_at, licensed? }], active_user_id? }` (`storage/userRegistry.ts`,
   validated per entry like the book list). `name` and `has_short_password` are caches of the
-  account; `useUserAccount` refreshes them whenever the account changes.
+  account; `useUserAccount` refreshes them whenever the account changes. `licensed` caches
+  `useLinkedServers().licensed` (written by `UserSession` once the servers have said), so the user
+  picker can show the badge before anyone is signed in.
 - **The account** is the user's own Yjs document in IndexedDB (`user-<id>`, `storage/userDatabases.ts`),
   holding the signed account log from `packages/shared/src/account/`. It leads; the list only caches.
 - **Device keys:** every user on a device gets **their own** device id and ML-DSA-87 key, so one user
@@ -517,6 +519,23 @@ unavailable`). A refusal is recorded on the account as a `SyncFailure` (written 
   so. While the account is still loading the profile passes `LinkedServers` `deviceOnAccount`
   `undefined`, which shows neither the waiting note nor linking and unlinking.
 - The profile page's "Servers" section is `LinkedServers` (`components/linked_servers/`).
+- **Server AI licenses.** After each sync that works, `useLinkedServers` asks the server for the
+  user's server user (`GET /server-user`; a 404 means the server has none) and keeps it on the
+  `LinkedServer` as `server_user` (`undefined` until known, forgotten on logging out).
+  `licensed` is `true` once any server says so, `false` once all have said not (`licensedOn`);
+  `refreshServerUser(server)` asks again. Under each logged-in server `LinkedServers` (given
+  `apiFor` and `onRefreshServerUser`) shows `ServerAiLicense` (`components/server_ai_license/`,
+  which takes only the license methods, `ServerLicenseApi`): the running licenses, or asking for
+  one (a kind, an email address or phone number checked with the code the server sends, then
+  pending with "Check again" and Withdraw; a declined request is noted), plus "Make a link code"
+  for a linked user or a link code field for one with no server user yet. Its tests pass
+  `fakeServerUsers(...).methods` straight in.
+- **`LicensedBadge`** (`components/licensed_badge/`) is a solid black "AI" `<abbr>` whose title says
+  whose license it is. It appears in the header's `UserMenu` (`licensed`), on the user picker
+  (from the `chefe_users` cache) and in the Sharing member list.
+- A component that ignores results after unmounting sets its `mounted` ref in an effect on every
+  mount, not only in the `useRef` initial value: StrictMode mounts, unmounts and mounts again, and a
+  ref left `false` drops every later result (and leaves buttons disabled).
 
 ### Book Sync (`useBookServerSync`)
 
@@ -545,7 +564,9 @@ refused | unavailable`), the mirrored `access`, the user's `role`, and `my_reque
   owner on the same device syncs. A reload forgets it; asking again replaces it on the server.
 - **Book Settings → Sharing** is `BookServers` (`components/book_servers/`): per server, the
   user's role and last sync, owners' requests with a role to grant, Approve and Decline; for no
-  role, the owners' names and "Ask for a role"; and "Put this book on …".
+  role, the owners' names and "Ask for a role"; and "Put this book on …". A member also sees the
+  book's members there (`loadMembers`, from `GET /books/:id/access`) with their roles and the
+  licensed badge.
 - **Books on a server, not on this device** are listed on the book picker under "On your servers"
   (`useServerBookList`, from `GET /books` on every linked server). "Get <book>" fetches it,
   stores it in IndexedDB (`storeServerBook`, before the book is opened, so opening never seeds an
@@ -559,6 +580,11 @@ refused | unavailable`), the mirrored `access`, the user's `role`, and `my_reque
   the real one, keeps device requests by the same shared rules (pass `{ now }` to control their
   expiry), and skips the WebAuthn cryptography. `e2e/LinkServer.spec.ts` runs two browsers
   against the real server (Playwright starts it in memory) with Chrome's virtual authenticator.
+  `e2e/ServerAdmin.spec.ts` runs against a second server (`testing/e2eServer.ts` on ports 3011 and
+  3012, settings in `e2e/serverAdminSettings.ts`, which also computes TOTP codes): a book user
+  asks for a license with a code read from the server's outbox file, the bootstrap admin logs in
+  and approves it, the badge appears, and an organized ingredients import shows up as a done job
+  with its steps on `/jobs`.
 - Tests that render `Root` put an active user in `chefe_users` first; tests that create users use
   `fake-indexeddb` (`globalThis.indexedDB = new IDBFactory()`) and cheap argon2 `params`.
 

@@ -9,6 +9,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { DeviceRequestView, LinkedServer } from "../../../hooks/useLinkedServers.ts";
+import { fakeServerUsers } from "../../../server/__tests__/fakeServerUsers.ts";
 import { describeServerStatus, LinkedServers } from "../LinkedServers.tsx";
 
 const SERVER = ServerUrl.type.assert("https://sync.example.com");
@@ -167,5 +168,51 @@ describe("describeServerStatus", () => {
     expect(describeServerStatus({ state: "unavailable", message: "gone" })).toBe("gone");
     expect(describeServerStatus({ state: "invalid", message: "m" })).toMatch(/does not trust/);
     expect(describeServerStatus({ state: "synced", at: 0 })).toMatch(/^Synced at /);
+  });
+});
+
+describe("LinkedServers Server AI", () => {
+  const licenseApi = () => {
+    const fake = fakeServerUsers({
+      authed: async (run) => run(ADA.user_id),
+      usernameOf: () => "ada",
+      now: () => 1,
+    });
+    fake.grantLicense(ADA.user_id, "ada");
+    return fake.methods;
+  };
+
+  it("shows each logged-in server's license", async () => {
+    const api = licenseApi();
+    const onRefreshServerUser = vi.fn().mockResolvedValue(undefined);
+    const summary = await api.serverUser();
+    if (!summary.ok) throw new Error(summary.error);
+    const apiFor = vi.fn().mockReturnValue(api);
+    renderSection({
+      servers: [
+        {
+          server: SERVER,
+          status: { state: "synced", at: 1 },
+          device_requests: [],
+          server_user: summary.value.server_user,
+        },
+      ],
+      apiFor,
+      onRefreshServerUser,
+    });
+
+    const section = screen.getByRole("region", { name: `Server AI on ${SERVER}` });
+    expect(within(section).getByText("You can use Server AI here.")).toBeInTheDocument();
+    expect(apiFor).toHaveBeenCalledWith(SERVER);
+  });
+
+  it("leaves it out for a server it is logged out of", () => {
+    renderSection({
+      servers: [{ server: SERVER, status: { state: "logged_out" }, device_requests: [] }],
+      apiFor: vi.fn().mockReturnValue(licenseApi()),
+      onRefreshServerUser: vi.fn(),
+    });
+
+    expect(screen.queryByRole("region", { name: /Server AI/ })).not.toBeInTheDocument();
   });
 });

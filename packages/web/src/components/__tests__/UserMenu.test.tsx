@@ -61,3 +61,20 @@ describe("UserMenu", () => {
     expect(details.hasAttribute("open")).toBe(false);
   });
 });
+
+describe("UserMenu's licensed badge", () => {
+  it("shows the AI badge for a licensed user, and says so", () => {
+    render(<UserMenu userName="Alice" licensed onProfile={vi.fn()} />);
+
+    expect(screen.getByTitle("Alice has a Server AI license")).toHaveTextContent("AI");
+    expect(
+      screen.getByLabelText("User menu for Alice, who has a Server AI license"),
+    ).toBeInTheDocument();
+  });
+
+  it("shows no badge otherwise", () => {
+    render(<UserMenu userName="Alice" onProfile={vi.fn()} />);
+
+    expect(screen.queryByTitle(/Server AI license/)).not.toBeInTheDocument();
+  });
+});

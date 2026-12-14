@@ -196,6 +196,7 @@ afterEach(() => {
 async function renderModal(
   scope: "recipes" | "ingredients" = "ingredients",
   onClose: () => void = () => {},
+  options: { strict?: boolean } = {},
 ) {
   const undo: BookUndo = {
     undo: () => undoManager.undo(),
@@ -210,7 +211,10 @@ async function renderModal(
       <BookUndoContext.Provider value={undo}>{children}</BookUndoContext.Provider>
     </BookDocContext.Provider>
   );
-  render(<ImportModal scope={scope} onClose={onClose} />, { wrapper });
+  render(<ImportModal scope={scope} onClose={onClose} />, {
+    wrapper,
+    reactStrictMode: options.strict === true,
+  });
   await flushAsyncEffects();
   return userEvent.setup();
 }
@@ -913,14 +917,11 @@ describe("server jobs", () => {
     await organize(user);
 
     await screen.findByRole("group", { name: "AI suggestions" });
-    expect(client.startJob).toHaveBeenCalledExactlyOnceWith(
-      {
-        kind: "organize_ingredients",
-        book_id: fixedId(RecipeBookId, "active-book"),
-        book_name: "Active",
-      },
-      expect.any(AbortSignal),
-    );
+    expect(client.startJob).toHaveBeenCalledExactlyOnceWith({
+      kind: "organize_ingredients",
+      book_id: fixedId(RecipeBookId, "active-book"),
+      book_name: "Active",
+    });
     expect(client.organizeIngredients).toHaveBeenCalledWith(
       expect.objectContaining({ job_id: "-------job-1" }),
       expect.any(AbortSignal),
@@ -938,7 +939,6 @@ describe("server jobs", () => {
     await screen.findByRole("button", { name: "Import" });
     expect(client.startJob).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ kind: "interpret_instructions" }),
-      expect.any(AbortSignal),
     );
     expect(client.interpretInstructions).toHaveBeenCalledWith(
       expect.objectContaining({ job_id: "-------job-1" }),
@@ -1028,6 +1028,28 @@ describe("server jobs", () => {
     await screen.findByRole("group", { name: "AI suggestions" });
     expect(client.startJob).toHaveBeenCalledOnce();
     expect(client.finishJob).toHaveBeenCalledExactlyOnceWith("-------job-1", false);
+  });
+
+  it("starts one job when StrictMode runs the step twice, and finishes it", async () => {
+    const user = await renderModal("ingredients", () => {}, { strict: true });
+    await organize(user);
+
+    await screen.findByRole("group", { name: "AI suggestions" });
+    expect(client.startJob).toHaveBeenCalledOnce();
+    expect(client.finishJob).toHaveBeenCalledExactlyOnceWith("-------job-1", false);
+  });
+
+  it("finishes a job that starts after the person left", async () => {
+    let started: (value: typeof STARTED) => void = () => {};
+    client.startJob.mockReturnValue(new Promise((resolve) => (started = resolve)));
+    const user = await renderModal();
+    await organize(user);
+
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    await act(async () => started(STARTED));
+
+    expect(client.finishJob).toHaveBeenCalledExactlyOnceWith("-------job-1", false);
+    expect(client.organizeIngredients).not.toHaveBeenCalled();
   });
 
   it("finishes the job when the person leaves before it is done", async () => {

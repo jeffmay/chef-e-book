@@ -1,4 +1,4 @@
-import type { ServerUrl, SyncFailure } from "@recipe-book/shared";
+import type { ServerUrl, SyncFailure, UserServerApi } from "@recipe-book/shared";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { ReadonlyDeep } from "type-fest";
 import type {
@@ -9,6 +9,7 @@ import type {
 } from "../../hooks/useLinkedServers.ts";
 import { Modal } from "../modal/Modal.tsx";
 import { RemoveButton } from "../row_actions/RemoveButton.tsx";
+import { ServerAiLicense } from "../server_ai_license/ServerAiLicense.tsx";
 import "./LinkedServers.css";
 
 export type LinkedServersProps = ReadonlyDeep<{
@@ -32,6 +33,13 @@ export type LinkedServersProps = ReadonlyDeep<{
   onApprove: (request: DeviceRequestView) => Promise<ServerActionError | null>;
   onDecline: (server: ServerUrl, request: DeviceRequestView) => Promise<ServerActionError | null>;
   onDismissFailure: (failureId: string) => void;
+  /**
+   * Each server's API, for its Server AI section (licenses, link codes). Without it the section is
+   * left out.
+   */
+  apiFor?: (server: ServerUrl) => UserServerApi;
+  /** Asks a server again for the user's server user. */
+  onRefreshServerUser?: (server: ServerUrl) => Promise<void>;
 }>;
 
 /** What a server's status says to the user. */
@@ -72,6 +80,8 @@ export function LinkedServers({
   onApprove,
   onDecline,
   onDismissFailure,
+  apiFor,
+  onRefreshServerUser,
 }: LinkedServersProps) {
   const [address, setAddress] = useState(defaultAddress);
   const [name, setName] = useState(username ?? "");
@@ -80,12 +90,13 @@ export function LinkedServers({
   const [unlinking, setUnlinking] = useState<ServerUrl | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const mounted = useRef(true);
-  useEffect(
-    () => () => {
+  // Set on every mount: StrictMode mounts, unmounts and mounts again
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
       mounted.current = false;
-    },
-    [],
-  );
+    };
+  }, []);
 
   /** Runs an action, showing its error (if any) above the server list. */
   async function act(key: string, action: () => Promise<ServerActionError | null | void>) {
@@ -124,7 +135,7 @@ export function LinkedServers({
         </p>
       ) : (
         <ul className="linked-servers__list">
-          {servers.map(({ server, status, device_requests }) => (
+          {servers.map(({ server, status, device_requests, server_user }) => (
             <li key={server} className="linked-servers__server">
               <span className="linked-servers__address">{server}</span>
               <span className="linked-servers__status">{describeServerStatus(status)}</span>
@@ -150,6 +161,16 @@ export function LinkedServers({
               {deviceOnAccount === true && (
                 <RemoveButton label={`Unlink ${server}`} onClick={() => setUnlinking(server)} />
               )}
+              {apiFor !== undefined &&
+                onRefreshServerUser !== undefined &&
+                status.state !== "logged_out" && (
+                  <ServerAiLicense
+                    server={server}
+                    serverUser={server_user}
+                    api={apiFor(server)}
+                    onChanged={() => onRefreshServerUser(server)}
+                  />
+                )}
               {device_requests.length > 0 && (
                 <ul className="linked-servers__requests" aria-label={"Devices asking to join"}>
                   {device_requests.map((request) => (

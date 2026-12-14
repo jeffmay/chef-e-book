@@ -29,7 +29,9 @@ what is missing.
 ## Use it from the web app
 
 The web app runs AI on a server the book user has linked on their **profile** (Servers), logged in.
-With a license required (the default), they also need a license there (see Licenses and jobs). The
+With a license required (the default), they also need a license there (see Licenses and jobs),
+which they ask for under that server on their profile ("Server AI": an email address or phone
+number checked with a code, then an admin approves it on the console's License requests page). The
 web app's [env template](../packages/web/.env.example) points the link form at a local server:
 
 ```bash

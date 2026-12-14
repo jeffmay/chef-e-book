@@ -1,0 +1,109 @@
+import {
+  AI_JOB_IDLE_MS,
+  adminIssuer,
+  createAdminApp,
+  type Db,
+  ensureBootstrapAdmin,
+  loadSecretBox,
+  type SecretBox,
+  sweepAiJobs,
+  terminalPrompter,
+} from "@recipe-book/admin";
+import { exitOnStartupFailure, openAdminDb } from "./admin/openAdminDb.ts";
+import type { AiRunner } from "./ai/aiRunner.ts";
+import { createApp } from "./app.ts";
+import { loadSigningKeys, signingKeyOptions } from "./auth/signingKeys.ts";
+import type { ServerConfig } from "./config.ts";
+import { createDocumentStore } from "./storage/index.ts";
+
+const KEY_REFRESH_MS = 60 * 60 * 1000;
+const AI_SWEEP_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+export type StartServerOptions = {
+  config: ServerConfig;
+  aiRunner: AiRunner;
+  /** Whether a first start may ask at the terminal for the bootstrap admin. */
+  interactive: boolean;
+  /**
+   * Runs once the admin database is migrated and before the console decides whether to open: how
+   * the end-to-end tests make their bootstrap admin.
+   */
+  seed?: (db: Db, box: SecretBox) => Promise<void>;
+};
+
+/**
+ * Opens and migrates the admin database (or exits, saying why, when it cannot), makes the bootstrap admin on a first start at a terminal,
+ * loads the signing keys (and reloads them hourly), and listens on `PORT`, and on `ADMIN_PORT`
+ * once there is a bootstrap admin. Every hour it finishes AI jobs left running and clears prompts
+ * and answers past `AI_JOB_RETENTION_DAYS`.
+ */
+export async function startServer(options: StartServerOptions): Promise<void> {
+  const { config, aiRunner } = options;
+  const adminDb = await openAdminDb(config.DATABASE_URL).catch(exitOnStartupFailure);
+
+  const keyStore = createDocumentStore(undefined, "server_keys");
+  const secretBox = await loadSecretBox(keyStore);
+  await options.seed?.(adminDb, secretBox);
+  // On a first start at a terminal this runs the wizard that creates the bootstrap admin
+  const consoleOpen = await ensureBootstrapAdmin({
+    db: adminDb,
+    box: secretBox,
+    issuer: adminIssuer(config.ADMIN_PUBLIC_URL),
+    interactive: options.interactive,
+    prompter: () => terminalPrompter(),
+  });
+  const keyOptions = signingKeyOptions(
+    config.TOKEN_KEY_ROTATION_DAYS,
+    config.ACCESS_TOKEN_TTL_SECONDS,
+  );
+  let signingKeys = await loadSigningKeys(keyStore, keyOptions);
+  // Re-read the keys every hour, so a long-running server rotates on schedule and every instance
+  // sharing the store picks up a key another one made.
+  setInterval(() => {
+    loadSigningKeys(keyStore, keyOptions).then(
+      (ring) => (signingKeys = ring),
+      (e: unknown) => console.error("Could not refresh the token signing keys", e),
+    );
+  }, KEY_REFRESH_MS).unref();
+
+  const { app, directory, aiJobs } = createApp({
+    config,
+    stores: {
+      books: createDocumentStore(),
+      users: createDocumentStore(undefined, "users"),
+      auth_state: createDocumentStore(undefined, "auth_state"),
+      book_access: createDocumentStore(undefined, "book_access"),
+    },
+    ring: () => signingKeys,
+    aiRunner,
+    adminDb,
+  });
+
+  // Every hour: finish AI jobs the app left running, and clear prompts and answers past
+  // AI_JOB_RETENTION_DAYS (what they used is kept)
+  setInterval(() => {
+    const now = Date.now();
+    sweepAiJobs(adminDb, now, {
+      idleBefore: now - AI_JOB_IDLE_MS,
+      resultsBefore: now - config.AI_JOB_RETENTION_DAYS * DAY_MS,
+    }).catch((e: unknown) => console.error("Could not sweep AI jobs", e));
+  }, AI_SWEEP_MS).unref();
+
+  app.listen(config.PORT, () => {
+    console.log(`Recipe Book sync server listening on port ${config.PORT}`);
+  });
+
+  if (consoleOpen) {
+    createAdminApp({
+      db: adminDb,
+      box: secretBox,
+      publicUrl: config.ADMIN_PUBLIC_URL,
+      trustProxy: config.ADMIN_TRUST_PROXY,
+      directory,
+      jobControl: aiJobs,
+    }).listen(config.ADMIN_PORT, () => {
+      console.log(`Recipe Book admin console listening on port ${config.ADMIN_PORT}`);
+    });
+  }
+}

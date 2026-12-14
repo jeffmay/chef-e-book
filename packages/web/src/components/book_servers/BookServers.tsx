@@ -7,6 +7,7 @@ import {
 import { useEffect, useId, useRef, useState } from "react";
 import type { ReadonlyDeep } from "type-fest";
 import type { BookActionResult, BookServer } from "../../hooks/useBookServerSync.ts";
+import { LicensedBadge } from "../licensed_badge/LicensedBadge.tsx";
 import "./BookServers.css";
 
 export type BookServersProps = ReadonlyDeep<{
@@ -24,7 +25,15 @@ export type BookServersProps = ReadonlyDeep<{
   onDecline: (server: ServerUrl, requestId: AccessRequestId) => Promise<BookActionResult>;
   /** The book's owners on a server, or why they could not be read. */
   loadOwners: (server: ServerUrl) => Promise<{ name: string }[] | string>;
+  /**
+   * The book's members on a server (for a member), or why they could not be read. `licensed` says
+   * who has Server AI there. Without it no members are listed.
+   */
+  loadMembers?: (server: ServerUrl) => Promise<BookMemberRow[] | string>;
 }>;
+
+/** A member of the book on a server, as the member list shows them. */
+export type BookMemberRow = { user_id: string; name: string; role: BookRole; licensed?: boolean };
 
 const ROLE_WORDS: Record<BookRole, string> = {
   owner: "an owner",
@@ -139,6 +148,46 @@ function Owners({
   return owners === null ? null : <p className="book-servers__note">{owners}</p>;
 }
 
+/** The book's members on a server, read when shown and again when their number changes. */
+function Members({
+  server,
+  count,
+  loadMembers,
+}: ReadonlyDeep<{
+  server: ServerUrl;
+  count: number;
+  loadMembers: (server: ServerUrl) => Promise<BookMemberRow[] | string>;
+}>) {
+  const [members, setMembers] = useState<readonly BookMemberRow[] | string | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    void loadMembers(server).then((result) => {
+      if (!cancelled) setMembers(result);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [server, count, loadMembers]);
+  if (members === null) return null;
+  if (typeof members === "string") return <p className="book-servers__note">{members}</p>;
+  return (
+    <ul className="book-servers__members" aria-label={`Members on ${server}`}>
+      {members.map((member) => (
+        <li key={member.user_id} className="book-servers__member">
+          {member.name}
+          {member.licensed === true && (
+            <>
+              {" "}
+              <LicensedBadge who={member.name} />
+            </>
+          )}{" "}
+          <span className="book-servers__member-role">({member.role})</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /**
  * Where the open book is shared: for each of the user's servers, whether the book is there and the
  * user's role, with ways to put it there, ask for a role, and (for owners) approve requests.
@@ -152,18 +201,20 @@ export function BookServers({
   onApprove,
   onDecline,
   loadOwners,
+  loadMembers,
 }: BookServersProps) {
   const uid = useId();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [asking, setAsking] = useState<Readonly<Record<string, BookRole>>>({});
   const mounted = useRef(true);
-  useEffect(
-    () => () => {
+  // Set on every mount: StrictMode mounts, unmounts and mounts again
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
       mounted.current = false;
-    },
-    [],
-  );
+    };
+  }, []);
 
   async function act(action: () => Promise<BookActionResult>) {
     setBusy(true);
@@ -265,6 +316,9 @@ export function BookServers({
                       {memberCount > 0 &&
                         ` ${memberCount} ${memberCount === 1 ? "member" : "members"}.`}
                     </p>
+                    {loadMembers !== undefined && role !== undefined && (
+                      <Members server={server} count={memberCount} loadMembers={loadMembers} />
+                    )}
                     {role === "owner" && requests.length > 0 && (
                       <ul className="book-servers__requests" aria-label="Requests for a role">
                         {requests.map((request) => (

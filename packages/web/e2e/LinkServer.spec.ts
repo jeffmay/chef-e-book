@@ -23,7 +23,7 @@ async function virtualAuthenticator(page: Page): Promise<{ cdp: CDPSession; id: 
 async function addUserAndBook(page: Page, name: string) {
   await page.goto("/", { waitUntil: "networkidle" });
   await page.fill("#select-user-name", name);
-  await page.click('button:has-text("Add user")');
+  await page.click('button:has-text("Add book user")');
   await page.fill("#select-book-name", "Family");
   await page.click('button:has-text("Create book")');
   await expect(page.getByRole("button", { name: /Undo/ })).toBeVisible();
