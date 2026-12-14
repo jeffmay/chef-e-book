@@ -1,3 +1,4 @@
+import { BootstrapError } from "./bootstrapAdmin.ts";
 import { getBootstrapAdmin } from "../serverUsers/serverUserRepository.ts";
 import type { Prompter } from "./prompter.ts";
 import { runBootstrapWizard, type WizardDeps } from "./wizard.ts";
@@ -28,6 +29,11 @@ export async function ensureBootstrapAdmin(options: EnsureBootstrapOptions): Pro
   const prompter = options.prompter();
   try {
     await runBootstrapWizard({ ...options, prompter });
+    return true;
+  } catch (error) {
+    // Another instance sharing the database finished its wizard first
+    if (!(error instanceof BootstrapError) || error.reason !== "exists") throw error;
+    log("Another server made the bootstrap admin first. The admin console is open.");
     return true;
   } finally {
     prompter.close();

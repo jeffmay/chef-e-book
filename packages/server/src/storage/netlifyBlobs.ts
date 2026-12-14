@@ -33,14 +33,23 @@ export class NetlifyBlobStore implements DocumentStore {
   }
 
   async save(bookId: string, data: Uint8Array): Promise<void> {
-    const safelySlicedBuffer = new Uint8Array(data).buffer.slice(
-      data.byteOffset,
-      data.byteOffset + data.byteLength,
-    );
-    await this.store().set(this.keyFor(bookId), new Blob([safelySlicedBuffer]));
+    await this.store().set(this.keyFor(bookId), toBlob(data));
+  }
+
+  async saveIfAbsent(key: string, data: Uint8Array): Promise<boolean> {
+    const result = await this.store().set(this.keyFor(key), toBlob(data), { onlyIfNew: true });
+    return result.modified;
   }
 
   async delete(bookId: string): Promise<void> {
     await this.store().delete(this.keyFor(bookId));
   }
+}
+
+function toBlob(data: Uint8Array): Blob {
+  const safelySlicedBuffer = new Uint8Array(data).buffer.slice(
+    data.byteOffset,
+    data.byteOffset + data.byteLength,
+  );
+  return new Blob([safelySlicedBuffer]);
 }

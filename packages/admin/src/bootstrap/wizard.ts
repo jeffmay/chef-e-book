@@ -93,6 +93,7 @@ export async function runBootstrapWizard(deps: ReadonlyDeep<WizardDeps>): Promis
   if ((await getBootstrapAdmin(db)) !== undefined) {
     throw new BootstrapError(
       "This server already has a bootstrap admin. Use admin:reset-bootstrap.",
+      "exists",
     );
   }
   prompter.say("Create the server's bootstrap admin.");

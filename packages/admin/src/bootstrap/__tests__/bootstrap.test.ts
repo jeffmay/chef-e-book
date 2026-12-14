@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { verifyPassword } from "../../crypto/password.ts";
 import { SecretBox } from "../../crypto/secretBox.ts";
 import { totpCode } from "../../crypto/totp.ts";
+import type { Db, Queryable } from "../../db/db.ts";
 import { readRows } from "../../db/rows.ts";
 import {
   getBootstrapAdmin,
@@ -16,6 +17,7 @@ import { scriptedPrompter } from "../../testing/scriptedPrompter.ts";
 import { migratedTestDb, type TestDb } from "../../testing/testDb.ts";
 import { createAdminApp } from "../../web/createAdminApp.ts";
 import {
+  BootstrapError,
   createBootstrapAdmin,
   resetBootstrapAdmin,
   type BootstrapDeps,
@@ -33,6 +35,28 @@ const PASSWORD = "correct horse battery";
 const CHEAP = { m: 64, t: 1, p: 1 };
 
 const AuditRow = Companion("AuditRow", type({ action: "string", target_id: "string" }));
+
+/**
+ * The database as a server that started at the same moment as another sees it: queries matching
+ * `hide` find nothing, as if they ran before the other server's commit. `sql` records every
+ * statement, in order.
+ */
+function staleView(db: Db, hide: RegExp): Db & { sql: string[] } {
+  const sql: string[] = [];
+  const stale = (q: Queryable): Queryable => ({
+    query: async (text, params) => {
+      sql.push(text);
+      return hide.test(text) ? { rows: [], affected: 0 } : q.query(text, params);
+    },
+    exec: (text) => q.exec(text),
+  });
+  return {
+    ...stale(db),
+    sql,
+    transaction: (work) => db.transaction((tx) => work(stale(tx))),
+    close: () => db.close(),
+  };
+}
 
 describe("the bootstrap admin", () => {
   let test: TestDb;
@@ -91,6 +115,41 @@ describe("the bootstrap admin", () => {
       await expect(
         createBootstrapAdmin(deps, { ...credentials, username: "other" }),
       ).rejects.toThrow("already has a bootstrap admin");
+    });
+
+    it("waits for any other server creating one, under a lock taken before its checks", async () => {
+      const db = staleView(test.db, /^$/);
+      const credentials = { password: PASSWORD, totp_secret: SECRET, totp_code: CODE };
+
+      await createBootstrapAdmin({ ...deps, db }, { ...credentials, username: "root" });
+
+      expect(db.sql[0]).toMatch(/pg_advisory_xact_lock/);
+    });
+
+    it("refuses, rather than failing, when another server made one after its check", async () => {
+      const credentials = { password: PASSWORD, totp_secret: SECRET, totp_code: CODE };
+      await createBootstrapAdmin(deps, { ...credentials, username: "first" });
+      const db = staleView(test.db, /WHERE is_bootstrap/);
+
+      const refusal = createBootstrapAdmin({ ...deps, db }, { ...credentials, username: "second" });
+
+      await expect(refusal).rejects.toThrow(BootstrapError);
+      await expect(refusal).rejects.toMatchObject({
+        reason: "exists",
+        message: "This server already has a bootstrap admin.",
+      });
+      expect((await getBootstrapAdmin(test.db))?.username).toBe("first");
+    });
+
+    it("refuses, rather than failing, when the username was taken after its check", async () => {
+      await insertServerUser(test.db, { username: "alice" }, NOW);
+      const db = staleView(test.db, /WHERE username/);
+      const credentials = { password: PASSWORD, totp_secret: SECRET, totp_code: CODE };
+
+      await expect(
+        createBootstrapAdmin({ ...deps, db }, { ...credentials, username: "alice" }),
+      ).rejects.toMatchObject({ reason: "refused", message: "The username alice is taken." });
+      expect(await getBootstrapAdmin(test.db)).toBeUndefined();
     });
 
     it("refuses a taken username, a bad username and a short password", async () => {
@@ -258,6 +317,28 @@ describe("the bootstrap admin", () => {
       expect(open).toBe(true);
       expect(prompter.closed).toBe(true);
       expect((await getBootstrapAdmin(test.db))?.username).toBe("root");
+    });
+
+    it("opens the console when another server finished its wizard first", async () => {
+      await insertServerUser(test.db, { username: "first", is_bootstrap: true }, NOW);
+      const logged: string[] = [];
+      const prompter = scriptedPrompter(["root", PASSWORD, PASSWORD, CODE]);
+
+      const open = await ensureBootstrapAdmin({
+        ...deps,
+        db: staleView(test.db, /WHERE is_bootstrap/),
+        issuer: "test",
+        interactive: true,
+        prompter: () => prompter,
+        generateSecret: () => SECRET,
+        renderQr: async () => "[QR]",
+        log: (message) => logged.push(message),
+      });
+
+      expect(open).toBe(true);
+      expect(prompter.closed).toBe(true);
+      expect(logged.join()).toContain("Another server made the bootstrap admin first");
+      expect((await getBootstrapAdmin(test.db))?.username).toBe("first");
     });
 
     it("opens the console straight away once there is a bootstrap admin", async () => {

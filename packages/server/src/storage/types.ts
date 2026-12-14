@@ -3,6 +3,11 @@ export interface DocumentStore {
   load(key: string): Promise<Uint8Array | null>;
   /** Save raw bytes by key. */
   save(key: string, data: Uint8Array): Promise<void>;
+  /**
+   * Save raw bytes only when the key holds nothing yet. Resolves `true` when it saved, `false`
+   * when the key was taken: of several writers racing to create one entry, exactly one wins.
+   */
+  saveIfAbsent(key: string, data: Uint8Array): Promise<boolean>;
   /** Delete an entry. */
   delete(key: string): Promise<void>;
 }

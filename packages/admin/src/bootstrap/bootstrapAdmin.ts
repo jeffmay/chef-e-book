@@ -6,6 +6,7 @@ import { hashPassword, passwordProblem } from "../crypto/password.ts";
 import type { SecretBox } from "../crypto/secretBox.ts";
 import { matchTotp } from "../crypto/totp.ts";
 import type { Db } from "../db/db.ts";
+import { isUniqueViolation } from "../db/errors.ts";
 import {
   addGrant,
   endAdminSessions,
@@ -20,10 +21,13 @@ import {
 
 /** A bootstrap step that cannot go ahead, with a message for the person at the terminal. */
 export class BootstrapError extends Error {
-  /** `wrong_code` when only the TOTP code was wrong, so the wizard can ask for another. */
-  readonly reason: "wrong_code" | "refused";
+  /**
+   * `wrong_code` when only the TOTP code was wrong, so the wizard can ask for another; `exists`
+   * when the server has a bootstrap admin already (another instance may have just made it).
+   */
+  readonly reason: "wrong_code" | "exists" | "refused";
 
-  constructor(message: string, reason: "wrong_code" | "refused" = "refused") {
+  constructor(message: string, reason: "wrong_code" | "exists" | "refused" = "refused") {
     super(message);
     this.name = "BootstrapError";
     this.reason = reason;
@@ -70,9 +74,28 @@ export function bootstrapUsernameProblem(username: string): string | undefined {
   return parsed instanceof type.errors ? `A username is ${parsed.summary}` : undefined;
 }
 
+/** Servers creating the bootstrap admin at the same time wait on this lock, one after another. */
+const BOOTSTRAP_LOCK = 0x63686567;
+const ALREADY_BOOTSTRAPPED = "This server already has a bootstrap admin.";
+
+/**
+ * The refusal an insert should have met at its checks, when another writer got there between the
+ * checks and the insert (a server user made from the console takes no lock).
+ */
+function lostRace(error: unknown, username: string): BootstrapError | undefined {
+  if (isUniqueViolation(error, "server_users_one_bootstrap")) {
+    return new BootstrapError(ALREADY_BOOTSTRAPPED, "exists");
+  }
+  if (isUniqueViolation(error, "server_users_username_key")) {
+    return new BootstrapError(`The username ${username} is taken.`);
+  }
+  return undefined;
+}
+
 /**
  * Creates the bootstrap admin: a server user with `owner/*` that the console can never delete,
- * demote or disable. Refuses when one exists already.
+ * demote or disable. Refuses when one exists already, also when another instance made it at the
+ * same moment (`reason: "exists"`).
  */
 export async function createBootstrapAdmin(
   deps: ReadonlyDeep<BootstrapDeps>,
@@ -85,8 +108,10 @@ export async function createBootstrapAdmin(
   }
   const { hash, step } = await checkCredentials(deps, credentials, now);
   return deps.db.transaction(async (tx) => {
+    // Each statement after the lock sees what the instance before it committed
+    await tx.query("SELECT pg_advisory_xact_lock($1)", [BOOTSTRAP_LOCK]);
     if ((await getBootstrapAdmin(tx)) !== undefined) {
-      throw new BootstrapError("This server already has a bootstrap admin.");
+      throw new BootstrapError(ALREADY_BOOTSTRAPPED, "exists");
     }
     if ((await findServerUserByUsername(tx, username)) !== undefined) {
       throw new BootstrapError(`The username ${username} is taken.`);
@@ -102,7 +127,9 @@ export async function createBootstrapAdmin(
         is_bootstrap: true,
       },
       now,
-    );
+    ).catch((error: unknown) => {
+      throw lostRace(error, username) ?? error;
+    });
     await addGrant(tx, admin.id, { role: "owner", scope: { kind: "global" } }, undefined, now);
     await recordAudit(
       tx,

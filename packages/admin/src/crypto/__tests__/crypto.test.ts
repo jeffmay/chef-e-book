@@ -80,8 +80,10 @@ function memoryStore(): KeyStore & { data: Map<string, Uint8Array> } {
   return {
     data,
     load: async (key) => data.get(key) ?? null,
-    save: async (key, value) => {
+    saveIfAbsent: async (key, value) => {
+      if (data.has(key)) return false;
       data.set(key, value);
+      return true;
     },
   };
 }
@@ -109,6 +111,21 @@ describe("SecretBox", () => {
     const second = await loadSecretBox(store);
 
     expect(second.open(first.seal("kept"))).toBe("kept");
+  });
+
+  it("makes one key when instances start together on a new server", async () => {
+    const store = memoryStore();
+
+    const [first, second, third] = await Promise.all([
+      loadSecretBox(store),
+      loadSecretBox(store),
+      loadSecretBox(store),
+    ]);
+
+    const sealed = first.seal("shared");
+    expect(second.open(sealed)).toBe("shared");
+    expect(third.open(sealed)).toBe("shared");
+    expect((await loadSecretBox(store)).open(sealed)).toBe("shared");
   });
 
   it("refuses to replace a key it cannot read", async () => {
