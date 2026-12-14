@@ -20,3 +20,8 @@ export function useCurrentUser(): UserContextValue {
   if (value === null) throw new Error("useCurrentUser must be used inside a UserContext provider.");
   return value;
 }
+
+/** The active user, or `null` outside a signed-in shell (tests that render a page on its own). */
+export function useOptionalCurrentUser(): UserContextValue | null {
+  return useContext(UserContext);
+}

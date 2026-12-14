@@ -1,80 +1,89 @@
-import {
-  AiErrorResponse,
-  type AiFailureReason,
+import type {
+  AiFailureReason,
   AiStatusResponse,
-  type AnyCompanion,
-  type InterpretInstructionsRequest,
+  ApiResult,
+  InterpretInstructionsRequest,
   InterpretInstructionsResponse,
-  type OrganizeIngredientsRequest,
+  OrganizeIngredientsRequest,
   OrganizeIngredientsResponse,
+  ServerUrl,
+  ServerUserResponse,
+  StartAiJobRequest,
+  StartAiJobResponse,
+  UserServerApi,
 } from "@recipe-book/shared";
-import { type } from "arktype";
 import type { ReadonlyDeep } from "type-fest";
-import { SERVER_URL } from "../config.ts";
+
+/** Why a server AI call failed: the server's reason, or that its session here has ended. */
+export type ServerAiFailure = AiFailureReason | "logged_out";
 
 export type ServerResult<T> =
   | { readonly ok: true; readonly value: T }
-  | { readonly ok: false; readonly reason: AiFailureReason; readonly message: string };
+  | { readonly ok: false; readonly reason: ServerAiFailure; readonly message: string };
 
-type FetchInit = NonNullable<Parameters<typeof fetch>[1]>;
+/** Server AI on one linked server, acting for the user. Its calls never reject. */
+export type ServerAi = {
+  readonly server: ServerUrl;
+  /** Whether the server can run AI now, and whether it runs jobs and needs a license. */
+  status(signal?: AbortSignal): Promise<AiStatusResponse>;
+  /** The user's server user there, with its running licenses. */
+  serverUser(): Promise<ServerResult<ServerUserResponse>>;
+  startJob(
+    request: ReadonlyDeep<StartAiJobRequest>,
+    signal?: AbortSignal,
+  ): Promise<ServerResult<StartAiJobResponse>>;
+  /** Tells the server the app is done with a job; a failure is only logged. */
+  finishJob(jobId: string, failed: boolean): Promise<void>;
+  organizeIngredients(
+    request: ReadonlyDeep<OrganizeIngredientsRequest>,
+    signal?: AbortSignal,
+  ): Promise<ServerResult<OrganizeIngredientsResponse>>;
+  interpretInstructions(
+    request: ReadonlyDeep<InterpretInstructionsRequest>,
+    signal?: AbortSignal,
+  ): Promise<ServerResult<InterpretInstructionsResponse>>;
+};
 
-const NO_SERVER = "No server is configured (VITE_SERVER_URL).";
-
-function failed(reason: AiFailureReason, message: string): ServerResult<never> {
-  return { ok: false, reason, message };
-}
-
-/** Calls the server and checks its answer. Never rejects: every failure is a result. */
-async function call<C extends AnyCompanion>(
-  response: C,
-  path: string,
-  init: FetchInit,
-): Promise<ServerResult<C["type"]["infer"]>> {
-  if (SERVER_URL === undefined) return failed("unavailable", NO_SERVER);
-  try {
-    const reply = await fetch(`${SERVER_URL}${path}`, init);
-    const body: unknown = await reply.json();
-    if (!reply.ok) {
-      const error = AiErrorResponse.type(body);
-      return error instanceof type.errors
-        ? failed("unavailable", `The server answered ${reply.status}.`)
-        : failed(error.reason ?? "unavailable", error.error);
-    }
-    const value = response.type(body);
-    return value instanceof type.errors
-      ? failed("invalid_output", "The server sent an answer this app does not understand.")
-      : { ok: true, value };
-  } catch {
-    return failed("unavailable", "The server could not be reached.");
+/**
+ * A server's answer as a `ServerResult`: the server's own reason when it gives one, `logged_out`
+ * for 401, `invalid_output` for an answer this app cannot read, and `unavailable` otherwise.
+ */
+export function toServerResult<T>(server: ServerUrl, result: ApiResult<T>): ServerResult<T> {
+  if (result.ok) return { ok: true, value: result.value };
+  if (result.reason !== undefined) {
+    return { ok: false, reason: result.reason, message: result.error };
   }
+  if (result.status === 401) {
+    return {
+      ok: false,
+      reason: "logged_out",
+      message: `Log in to ${server} again on your profile to use its AI.`,
+    };
+  }
+  // A 2xx the app could not read: the answer, not the server, is at fault
+  const reason = result.status >= 200 && result.status < 300 ? "invalid_output" : "unavailable";
+  return { ok: false, reason, message: result.error };
 }
 
-/** Whether the server can run AI requests. */
-export async function fetchAiStatus(signal?: AbortSignal): Promise<AiStatusResponse> {
-  const result = await call(AiStatusResponse, "/ai/status", { ...(signal && { signal }) });
-  return result.ok ? result.value : { available: false, engine: "none", reason: result.message };
-}
-
-export function organizeIngredients(
-  request: ReadonlyDeep<OrganizeIngredientsRequest>,
-  signal?: AbortSignal,
-): Promise<ServerResult<OrganizeIngredientsResponse>> {
-  return call(OrganizeIngredientsResponse, "/ai/organize-ingredients", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(request),
-    ...(signal && { signal }),
-  });
-}
-
-export function interpretInstructions(
-  request: ReadonlyDeep<InterpretInstructionsRequest>,
-  signal?: AbortSignal,
-): Promise<ServerResult<InterpretInstructionsResponse>> {
-  return call(InterpretInstructionsResponse, "/ai/interpret-instructions", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(request),
-    ...(signal && { signal }),
-  });
+/** Server AI through a linked server's API (its session cookies, one refresh on 401). */
+export function serverAi(api: UserServerApi): ServerAi {
+  const { server } = api;
+  return {
+    server,
+    async status(signal) {
+      const result = await api.aiStatus(signal);
+      return result.ok ? result.value : { available: false, engine: "none", reason: result.error };
+    },
+    serverUser: async () => toServerResult(server, await api.serverUser()),
+    startJob: async (request, signal) =>
+      toServerResult(server, await api.startAiJob(request, signal)),
+    async finishJob(jobId, failed) {
+      const result = await api.finishAiJob(jobId, failed ? { failed: true } : {});
+      if (!result.ok) console.warn(`Could not finish AI job ${jobId} on ${server}:`, result.error);
+    },
+    organizeIngredients: async (request, signal) =>
+      toServerResult(server, await api.organizeIngredients(request, signal)),
+    interpretInstructions: async (request, signal) =>
+      toServerResult(server, await api.interpretInstructions(request, signal)),
+  };
 }

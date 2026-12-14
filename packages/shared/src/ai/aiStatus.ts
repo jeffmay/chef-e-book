@@ -30,6 +30,10 @@ export const AiStatusResponse = Companion(
     "model?": "string",
     /** Why it is not available, in words a person can act on. */
     "reason?": "string",
+    /** Whether requests run as jobs (`POST /ai/jobs`), traced and controlled by the server's admins. */
+    "jobs?": "boolean",
+    /** Whether a job needs a license: a server user in a group holding one (`GET /server-user`). */
+    "license_required?": "boolean",
   }),
 );
 export type AiStatusResponse = typeof AiStatusResponse.type.infer;

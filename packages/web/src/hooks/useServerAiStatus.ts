@@ -1,44 +1,80 @@
-import type { AiStatusResponse } from "@recipe-book/shared";
-import { useCallback, useEffect, useState } from "react";
-import { SERVER_URL } from "../config.ts";
-import { fetchAiStatus } from "../server/serverAiClient.ts";
+import type { AiStatusResponse, ServerUrl } from "@recipe-book/shared";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import type { ReadonlyDeep } from "type-fest";
+import type { ServerAi } from "../server/serverAiClient.ts";
+import type { AiServers } from "./useAiServers.ts";
 
-const NOT_CONFIGURED: AiStatusResponse = {
-  available: false,
-  engine: "none",
-  reason: "No server is configured (VITE_SERVER_URL).",
-};
+/** Whether one linked server can run AI for the user now. */
+export type AiServerChoice =
+  | { server: ServerUrl; state: "checking" }
+  | {
+      server: ServerUrl;
+      state: "ready";
+      status: AiStatusResponse;
+      /** The licenses it runs under, in words; `null` where none is needed. */
+      license: string | null;
+    }
+  | { server: ServerUrl; state: "unusable"; reason: string };
 
 export type ServerAiStatus = {
-  /** `null` while the answer is on its way. */
-  status: AiStatusResponse | null;
-  /** Asks again. Absent when no server is configured, as there is nothing to ask. */
+  /** One per linked server, in the account's order. */
+  choices: AiServerChoice[];
+  /** Asks again. Absent when no server is linked, as there is nothing to ask. */
   recheck?: () => void;
 };
 
+/** Asks one server whether it can run AI, and when it needs a license, whether the user has one. */
+async function checkServer(ai: ServerAi, signal: AbortSignal): Promise<AiServerChoice> {
+  const { server } = ai;
+  const status = await ai.status(signal);
+  if (!status.available) {
+    return { server, state: "unusable", reason: status.reason ?? "Its AI is not available." };
+  }
+  if (status.license_required !== true) return { server, state: "ready", status, license: null };
+  const mine = await ai.serverUser();
+  if (!mine.ok) return { server, state: "unusable", reason: mine.message };
+  const user = mine.value.server_user;
+  if (user === null || !user.licensed) {
+    return {
+      server,
+      state: "unusable",
+      reason: "You have no Server AI license there. Ask for one on your profile.",
+    };
+  }
+  const license = user.licenses
+    .map((running) => `${running.kind_name} (${running.group_name})`)
+    .join(", ");
+  return { server, state: "ready", status, license };
+}
+
 /**
- * Whether the server can run AI requests, asked when mounted and again on `recheck`. With no server
- * configured the answer is known at once.
+ * Whether each linked server can run AI for the user, asked when mounted and again on `recheck`.
+ * Each server's answer shows as soon as it comes.
  */
-export function useServerAiStatus(serverUrl: string | undefined = SERVER_URL): ServerAiStatus {
-  const [status, setStatus] = useState<AiStatusResponse | null>(
-    serverUrl === undefined ? NOT_CONFIGURED : null,
-  );
+export function useServerAiStatus(aiServers: ReadonlyDeep<AiServers>): ServerAiStatus {
+  const { servers, aiFor } = aiServers;
+  const [answers, setAnswers] = useState<ReadonlyMap<ServerUrl, AiServerChoice>>(new Map());
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
-    if (serverUrl === undefined) return;
     const controller = new AbortController();
-    void fetchAiStatus(controller.signal).then((answer) => {
-      if (!controller.signal.aborted) setStatus(answer);
-    });
+    for (const server of servers) {
+      void checkServer(aiFor(server), controller.signal).then((choice) => {
+        if (!controller.signal.aborted) setAnswers((prev) => new Map(prev).set(server, choice));
+      });
+    }
     return () => controller.abort();
-  }, [serverUrl, attempt]);
+  }, [servers, aiFor, attempt]);
 
   const recheck = useCallback(() => {
-    setStatus(null);
+    setAnswers(new Map());
     setAttempt((previous) => previous + 1);
   }, []);
 
-  return { status, ...(serverUrl !== undefined && { recheck }) };
+  const choices = useMemo(
+    () =>
+      servers.map((server): AiServerChoice => answers.get(server) ?? { server, state: "checking" }),
+    [servers, answers],
+  );
+  return { choices, ...(servers.length > 0 && { recheck }) };
 }

@@ -29,16 +29,38 @@ import { BookUndoContext, type BookUndo } from "../../../contexts/undoContext.ts
 import type { ServerResult } from "../../../server/serverAiClient.ts";
 import { flushAsyncEffects } from "../../../testUtils.ts";
 
-const client = vi.hoisted(() => ({
-  fetchAiStatus: vi.fn<() => Promise<AiStatusResponse>>(),
-  organizeIngredients: vi.fn(),
-  interpretInstructions: vi.fn(),
-}));
-vi.mock("../../../server/serverAiClient.ts", () => client);
-vi.mock("../../../config.ts", () => ({ SERVER_URL: "http://server.test" }));
+/** Two linked servers' AI, as `useAiServers` gives it; only `main` is linked unless a test says. */
+const fakes = vi.hoisted(() => {
+  const make = (server: string) => ({
+    server,
+    status: vi.fn<() => Promise<AiStatusResponse>>(),
+    serverUser: vi.fn(),
+    startJob: vi.fn(),
+    finishJob: vi.fn(),
+    organizeIngredients: vi.fn(),
+    interpretInstructions: vi.fn(),
+  });
+  const main = make("https://main.example.com");
+  const other = make("https://other.example.com");
+  const byServer = new Map([
+    [main.server, main],
+    [other.server, other],
+  ]);
+  const aiFor = (server: string) => byServer.get(server);
+  return {
+    main,
+    other,
+    aiFor,
+    /** What `useAiServers` answers: the same object until a test replaces it, as the hook's is. */
+    current: { servers: [main.server], aiFor },
+  };
+});
+vi.mock("../../../hooks/useAiServers.ts", () => ({ useAiServers: () => fakes.current }));
+const client = fakes.main;
 vi.mock("../../../storage/bookSource.ts", () => ({ loadBookSource: vi.fn() }));
 
 const { ImportModal } = await import("../ImportModal.tsx");
+const { PAUSED_RETRY_MS } = await import("../ImportAiProgress.tsx");
 
 type OrganizeResult = ServerResult<OrganizeIngredientsResponse>;
 
@@ -75,6 +97,34 @@ const under = (child: IngredientId) => ({
 const BOTH: OrganizeResult = {
   ok: true,
   value: { suggestions: [under(CHEDDAR_ID), under(CREAM_ID)] },
+};
+
+const LICENSED = {
+  server_user: {
+    id: "--------su-1",
+    username: "ada",
+    licensed: true,
+    licenses: [
+      {
+        id: "---license-1",
+        kind_name: "unlimited",
+        group_name: "ada",
+        starts_at: 1,
+        ends_at: null,
+      },
+    ],
+  },
+};
+const STARTED = {
+  ok: true,
+  value: { job_id: "-------job-1", group_name: "ada", license_name: "unlimited" },
+};
+/** A server that runs licensed jobs. */
+const WITH_JOBS: AiStatusResponse = {
+  available: true,
+  engine: "ollama",
+  jobs: true,
+  license_required: true,
 };
 
 const BLOCK_ID = fixedId(SectionItemId, "block");
@@ -128,9 +178,15 @@ beforeEach(() => {
   ensureBookMeta(doc, { id: fixedId(RecipeBookId, "active-book"), name: "Active" });
   addIngredient(doc, ingredient(CHEESE_ID, "Cheese"));
   undoManager = createBookUndoManager(doc);
-  client.fetchAiStatus.mockReset().mockResolvedValue({ available: true, engine: "ollama" });
-  client.organizeIngredients.mockReset().mockResolvedValue(BOTH);
-  client.interpretInstructions.mockReset().mockResolvedValue(STEPS);
+  fakes.current = { servers: [fakes.main.server], aiFor: fakes.aiFor };
+  for (const fake of [fakes.main, fakes.other]) {
+    fake.status.mockReset().mockResolvedValue({ available: true, engine: "ollama" });
+    fake.serverUser.mockReset().mockResolvedValue({ ok: true, value: LICENSED });
+    fake.startJob.mockReset().mockResolvedValue(STARTED);
+    fake.finishJob.mockReset().mockResolvedValue(undefined);
+    fake.organizeIngredients.mockReset().mockResolvedValue(BOTH);
+    fake.interpretInstructions.mockReset().mockResolvedValue(STEPS);
+  }
 });
 
 afterEach(() => {
@@ -184,7 +240,7 @@ const suggestion = (name: string) =>
 
 describe("server AI options", () => {
   it("are disabled with the reason when the server cannot run them", async () => {
-    client.fetchAiStatus.mockResolvedValue({
+    client.status.mockResolvedValue({
       available: false,
       engine: "ollama",
       reason: "Ollama is not reachable from the server.",
@@ -193,7 +249,9 @@ describe("server AI options", () => {
     await toOptions(user);
 
     expect(screen.getByRole("checkbox", { name: "Use server AI" })).toBeDisabled();
-    expect(screen.getByText("Ollama is not reachable from the server.")).toBeInTheDocument();
+    expect(
+      screen.getByText("https://main.example.com: Ollama is not reachable from the server."),
+    ).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Next" }));
 
     expect(screen.getByRole("button", { name: "Import" })).toBeInTheDocument();
@@ -201,7 +259,7 @@ describe("server AI options", () => {
   });
 
   it("can ask the server again once it has started", async () => {
-    client.fetchAiStatus.mockResolvedValueOnce({
+    client.status.mockResolvedValueOnce({
       available: false,
       engine: "ollama",
       reason: "Ollama is not reachable from the server.",
@@ -219,7 +277,7 @@ describe("server AI options", () => {
   });
 
   it("keep the button, and its focus, while the server is asked again", async () => {
-    client.fetchAiStatus
+    client.status
       .mockResolvedValueOnce({ available: false, engine: "ollama", reason: "Not yet." })
       .mockReturnValue(new Promise<AiStatusResponse>(() => {}));
     const user = await renderModal();
@@ -227,7 +285,7 @@ describe("server AI options", () => {
 
     await user.click(screen.getByRole("button", { name: "Check again" }));
 
-    expect(screen.getByRole("status")).toHaveTextContent("Checking the server…");
+    expect(screen.getByRole("status")).toHaveTextContent("Checking your servers…");
     expect(screen.getByRole("button", { name: "Check again" })).toHaveFocus();
   });
 
@@ -789,5 +847,198 @@ describe("interpreting instructions", () => {
     expect(
       screen.queryByRole("checkbox", { name: "Interpret instructions" }),
     ).not.toBeInTheDocument();
+  });
+});
+
+describe("choosing a server", () => {
+  it("offers a choice of the servers that can run AI, and asks the one chosen", async () => {
+    fakes.current = { servers: [fakes.main.server, fakes.other.server], aiFor: fakes.aiFor };
+    fakes.main.status.mockResolvedValue(WITH_JOBS);
+    const user = await renderModal();
+    await toOptions(user);
+
+    const select = screen.getByRole("combobox", { name: "Server" });
+    expect(select).toHaveValue("https://main.example.com");
+    expect(
+      screen.getByRole("option", { name: "https://main.example.com (unlimited (ada))" }),
+    ).toBeInTheDocument();
+    await user.selectOptions(select, "https://other.example.com");
+    await user.click(screen.getByRole("checkbox", { name: "Use server AI" }));
+    await user.click(screen.getByRole("checkbox", { name: "Organize ingredients" }));
+    await user.click(screen.getByRole("button", { name: "Next" }));
+
+    await screen.findByRole("group", { name: "AI suggestions" });
+    expect(fakes.other.organizeIngredients).toHaveBeenCalledOnce();
+    expect(fakes.main.organizeIngredients).not.toHaveBeenCalled();
+    // That server runs no jobs
+    expect(fakes.other.startJob).not.toHaveBeenCalled();
+  });
+
+  it("says why a server without a license cannot be used", async () => {
+    client.status.mockResolvedValue(WITH_JOBS);
+    client.serverUser.mockResolvedValue({ ok: true, value: { server_user: null } });
+    const user = await renderModal();
+    await toOptions(user);
+
+    expect(screen.getByRole("checkbox", { name: "Use server AI" })).toBeDisabled();
+    expect(
+      screen.getByText(
+        "https://main.example.com: You have no Server AI license there. Ask for one on your profile.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("says to link a server when there is none", async () => {
+    fakes.current = { servers: [], aiFor: fakes.aiFor };
+    const user = await renderModal("recipes");
+    await toOptions(user, recipeFile());
+
+    expect(screen.getByText("Link a server on your profile to use its AI.")).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "Use server AI" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Check again" })).not.toBeInTheDocument();
+  });
+});
+
+describe("server jobs", () => {
+  beforeEach(() => {
+    client.status.mockResolvedValue(WITH_JOBS);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("runs the work as a job for the book, naming it on each step, then finishes it", async () => {
+    const user = await renderModal();
+    await organize(user);
+
+    await screen.findByRole("group", { name: "AI suggestions" });
+    expect(client.startJob).toHaveBeenCalledExactlyOnceWith(
+      {
+        kind: "organize_ingredients",
+        book_id: fixedId(RecipeBookId, "active-book"),
+        book_name: "Active",
+      },
+      expect.any(AbortSignal),
+    );
+    expect(client.organizeIngredients).toHaveBeenCalledWith(
+      expect.objectContaining({ job_id: "-------job-1" }),
+      expect.any(AbortSignal),
+    );
+    expect(client.finishJob).toHaveBeenCalledExactlyOnceWith("-------job-1", false);
+  });
+
+  it("runs interpreting instructions as a job of its own kind", async () => {
+    const user = await renderModal("recipes");
+    await toOptions(user, recipeFile());
+    await user.click(screen.getByRole("checkbox", { name: "Use server AI" }));
+    await user.click(screen.getByRole("checkbox", { name: "Interpret instructions" }));
+    await user.click(screen.getByRole("button", { name: "Next" }));
+
+    await screen.findByRole("button", { name: "Import" });
+    expect(client.startJob).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ kind: "interpret_instructions" }),
+      expect.any(AbortSignal),
+    );
+    expect(client.interpretInstructions).toHaveBeenCalledWith(
+      expect.objectContaining({ job_id: "-------job-1" }),
+      expect.any(AbortSignal),
+    );
+    expect(client.finishJob).toHaveBeenCalledExactlyOnceWith("-------job-1", false);
+  });
+
+  it("waits while an admin has paused the job, asking again until it is resumed", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    client.organizeIngredients
+      .mockResolvedValueOnce({
+        ok: false,
+        reason: "paused",
+        message: "An admin paused this AI job.",
+      })
+      .mockResolvedValueOnce({
+        ok: false,
+        reason: "paused",
+        message: "An admin paused this AI job.",
+      })
+      .mockResolvedValueOnce(BOTH);
+    const user = await renderModal();
+    await organize(user);
+
+    expect(
+      await screen.findByText(
+        "Paused on https://main.example.com by its admin. Asking again every 15 seconds.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
+
+    await act(() => vi.advanceTimersByTimeAsync(PAUSED_RETRY_MS));
+    expect(client.organizeIngredients).toHaveBeenCalledTimes(2);
+    await act(() => vi.advanceTimersByTimeAsync(PAUSED_RETRY_MS));
+
+    await screen.findByRole("group", { name: "AI suggestions" });
+    expect(client.startJob).toHaveBeenCalledOnce();
+    expect(client.organizeIngredients).toHaveBeenCalledTimes(3);
+  });
+
+  it("ends the run when an admin stops the job, leaving the import without AI", async () => {
+    client.organizeIngredients.mockResolvedValue({
+      ok: false,
+      reason: "stopped",
+      message: "An admin stopped this AI job.",
+    });
+    const user = await renderModal();
+    await organize(user);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("An admin stopped this AI job.");
+    expect(screen.getByRole("button", { name: "Retry" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Continue without AI" }));
+
+    expect(screen.getByRole("button", { name: "Import" })).toBeInTheDocument();
+    // A stopped job is over; there is nothing to finish
+    expect(client.finishJob).not.toHaveBeenCalled();
+  });
+
+  it("says why a job could not start, and asks nothing", async () => {
+    client.startJob.mockResolvedValue({
+      ok: false,
+      reason: "over_limit",
+      message: "This month's 10 AI jobs are used up.",
+    });
+    const user = await renderModal();
+    await organize(user);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "This month's 10 AI jobs are used up.",
+    );
+    expect(screen.getByRole("button", { name: "Retry" })).toBeDisabled();
+    expect(client.organizeIngredients).not.toHaveBeenCalled();
+  });
+
+  it("carries on in the same job after a failure that can be retried", async () => {
+    client.organizeIngredients
+      .mockResolvedValueOnce({ ok: false, reason: "unavailable", message: "Ollama is down." })
+      .mockResolvedValueOnce(BOTH);
+    const user = await renderModal();
+    await organize(user);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Ollama is down.");
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+
+    await screen.findByRole("group", { name: "AI suggestions" });
+    expect(client.startJob).toHaveBeenCalledOnce();
+    expect(client.finishJob).toHaveBeenCalledExactlyOnceWith("-------job-1", false);
+  });
+
+  it("finishes the job when the person leaves before it is done", async () => {
+    client.organizeIngredients.mockReturnValue(new Promise(() => {}));
+    const user = await renderModal();
+    await organize(user);
+    await flushAsyncEffects();
+    expect(client.startJob).toHaveBeenCalledOnce();
+
+    await user.click(screen.getByRole("button", { name: "Back" }));
+
+    expect(client.finishJob).toHaveBeenCalledExactlyOnceWith("-------job-1", false);
   });
 });

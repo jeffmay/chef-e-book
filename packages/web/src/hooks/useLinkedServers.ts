@@ -58,6 +58,8 @@ export type ServerActionError = { step: FlowStep | "address"; message: string };
 
 export interface LinkedServersStore {
   servers: LinkedServer[];
+  /** The API of a server, acting for this user (one per server, so its session is shared). */
+  apiFor: (server: ServerUrl) => UserServerApi;
   /** Syncs the account with every linked server now (it also syncs on every change and on focus). */
   syncNow: () => void;
   /** Joins the server at `address` with a username and a new passkey, and links it. */
@@ -362,6 +364,7 @@ export function useLinkedServers(
 
   return {
     servers,
+    apiFor,
     syncNow: () => void syncAll(),
     linkServer,
     logIn,

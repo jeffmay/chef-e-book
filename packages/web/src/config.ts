@@ -20,8 +20,8 @@ export const BUILD_SECONDS_PER_INGREDIENT = parseSecondsPerIngredient(
 );
 
 /**
- * Where the sync server is, such as `http://localhost:3001`. Unset means there is none, and the
- * features that need it (server AI) are unavailable.
+ * The address the server link form starts with, such as `http://localhost:3001`. Server AI runs on
+ * the servers the user links, not here.
  */
 export const SERVER_URL: string | undefined =
   import.meta.env.VITE_SERVER_URL?.replace(/\/+$/, "") || undefined;

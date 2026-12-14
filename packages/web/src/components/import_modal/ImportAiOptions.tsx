@@ -1,11 +1,15 @@
-import type { AiStatusResponse } from "@recipe-book/shared";
+import type { ServerUrl } from "@recipe-book/shared";
 import { useEffect, useRef, useState } from "react";
 import type { ReadonlyDeep } from "type-fest";
+import type { AiServerChoice } from "../../hooks/useServerAiStatus.ts";
 import "./ImportAiOptions.css";
 
 export type ImportAiOptionsProps = ReadonlyDeep<{
-  /** `null` while the server is being asked. */
-  status: AiStatusResponse | null;
+  /** Each linked server, and whether it can run AI for the user. */
+  choices: AiServerChoice[];
+  /** The server the AI would run on: one of the ready `choices`, or `null` when none is. */
+  server: ServerUrl | null;
+  onServerChange: (server: ServerUrl) => void;
   useAi: boolean;
   organize: boolean;
   interpret: boolean;
@@ -18,9 +22,14 @@ export type ImportAiOptionsProps = ReadonlyDeep<{
   onInterpretChange: (interpret: boolean) => void;
 }>;
 
-/** Whether to have the server's model tidy up what is imported, and which jobs to give it. */
+/**
+ * Whether to have a server's model tidy up what is imported, which of the user's linked servers to
+ * ask (when more than one can), and which jobs to give it.
+ */
 export function ImportAiOptions({
-  status,
+  choices,
+  server,
+  onServerChange,
   useAi,
   organize,
   interpret,
@@ -30,10 +39,12 @@ export function ImportAiOptions({
   onRecheck,
   onInterpretChange,
 }: ImportAiOptionsProps) {
-  const available = status?.available === true;
+  const available = server !== null;
+  const ready = choices.filter((choice) => choice.state === "ready");
+  const checking = choices.some((choice) => choice.state === "checking");
   const useAiRef = useRef<HTMLInputElement>(null);
   const [askedAgain, setAskedAgain] = useState(false);
-  // "Check again" goes away once the server answers; focus must not fall out of the dialog with it
+  // "Check again" goes away once a server answers; focus must not fall out of the dialog with it
   useEffect(() => {
     if (askedAgain && available) useAiRef.current?.focus();
   }, [askedAgain, available]);
@@ -51,10 +62,43 @@ export function ImportAiOptions({
         />
         Use server AI
       </label>
-      {status === null && <small role="status">Checking the server…</small>}
-      {status !== null && !status.available && <small>{status.reason}</small>}
+      {choices.length === 0 && <small>Link a server on your profile to use its AI.</small>}
+      {ready.length === 0 && checking && <small role="status">Checking your servers…</small>}
+      {ready.length === 0 &&
+        choices.map((choice) =>
+          choice.state === "unusable" ? (
+            <small key={choice.server} className="import-ai-options-problem">
+              {choice.server}: {choice.reason}
+            </small>
+          ) : null,
+        )}
+      {ready.length === 1 && ready[0] !== undefined && (
+        <small>
+          On {ready[0].server}
+          {ready[0].license === null ? "" : `, licensed: ${ready[0].license}`}
+        </small>
+      )}
+      {ready.length > 1 && (
+        <div className="import-ai-options-server">
+          <label htmlFor="import-ai-server">Server</label>
+          <select
+            id="import-ai-server"
+            value={server ?? ""}
+            onChange={(e) => {
+              const picked = ready.find((choice) => choice.server === e.target.value);
+              if (picked !== undefined) onServerChange(picked.server);
+            }}
+          >
+            {ready.map((choice) => (
+              <option key={choice.server} value={choice.server}>
+                {choice.license === null ? choice.server : `${choice.server} (${choice.license})`}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
       {/* Stays while it is asking, so the button that was pressed keeps the focus */}
-      {onRecheck !== undefined && !available && (status !== null || askedAgain) && (
+      {onRecheck !== undefined && !available && (!checking || askedAgain) && (
         <button
           type="button"
           className="import-ai-options-recheck"

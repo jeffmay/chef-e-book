@@ -26,10 +26,11 @@ curl http://localhost:3001/ai/status
 `{"available":true,"engine":"ollama","model":"gemma4"}` means it is. Otherwise `reason` says
 what is missing.
 
-## Point the web app at the server
+## Use it from the web app
 
-The web app only offers server AI when it was started knowing where the server is. Copy the web
-app's [env template](../packages/web/.env.example), which points at a local server, then restart it:
+The web app runs AI on a server the book user has linked on their **profile** (Servers), logged in.
+With a license required (the default), they also need a license there (see Licenses and jobs). The
+web app's [env template](../packages/web/.env.example) points the link form at a local server:
 
 ```bash
 cp packages/web/.env.example packages/web/.env
@@ -39,7 +40,8 @@ cp packages/web/.env.example packages/web/.env
 npm run web
 ```
 
-Then, on the import dialog, tick **Use server AI** and choose the jobs to give it.
+Then, on the import dialog, tick **Use server AI**, pick the server if several can run it, and
+choose the jobs to give it. A server that cannot run it for this user says why.
 
 ## Settings
 
@@ -146,8 +148,10 @@ pause, resume or stop the job, or delete what it recorded, on the admin console'
 Prompts and answers are cleared after `AI_JOB_RETENTION_DAYS`; what a job used is kept, for the
 license's monthly limits.
 
-Until the web app starts jobs itself, its AI import needs `AI_REQUIRE_LICENSE=false`, under which
-requests without a job run as before, untraced.
+The web app's import starts one job for each kind of work (organizing ingredients, interpreting
+instructions). While an admin has paused it, the import says so and asks again every 15 seconds; a
+stopped job, a missing license or a used-up limit ends the AI part of the import, which can still
+go on without it.
 
 ## Security
 

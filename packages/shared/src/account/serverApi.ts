@@ -14,6 +14,20 @@ import { LinkCodeResponse, ServerUserResponse } from "./serverUser.ts";
 import { AccessRequest, BookMember, BookRole, type AccessRequestId } from "../types/bookAccess.ts";
 import { UserId, type RecipeBookId } from "../types/recipeBook.ts";
 import { DeviceRequest } from "./deviceRequest.ts";
+import { AiFailureReason, AiStatusResponse } from "../ai/aiStatus.ts";
+import {
+  type FinishAiJobRequest,
+  type StartAiJobRequest,
+  StartAiJobResponse,
+} from "../ai/aiJobs.ts";
+import {
+  type InterpretInstructionsRequest,
+  InterpretInstructionsResponse,
+} from "../ai/instructions/interpretWire.ts";
+import {
+  type OrganizeIngredientsRequest,
+  OrganizeIngredientsResponse,
+} from "../ai/organize/organizeWire.ts";
 
 /**
  * One HTTP exchange with a sync server, as JSON. The web app sends it with `fetch` (credentials
@@ -26,6 +40,8 @@ export type ServerTransport = (
     path: string;
     body?: unknown;
     headers?: Readonly<Record<string, string>>;
+    /** Gives up on the request (a transport that cannot just ignores it). */
+    signal?: AbortSignal;
   }>,
 ) => Promise<{ status: number; body: unknown }>;
 
@@ -36,10 +52,14 @@ export type ServerTransport = (
  */
 export const SESSION_USER_HEADER = "X-Chefe-User";
 
-/** A server's answer: the checked value, or the status and the server's reason (status 0: unreachable). */
-export type ApiResult<T> = { ok: true; value: T } | { ok: false; status: number; error: string };
+/**
+ * A server's answer: the checked value, or the status and the server's words (status 0:
+ * unreachable). A failed AI request also says why, as `reason`.
+ */
+export type ApiResult<T> =
+  { ok: true; value: T } | { ok: false; status: number; error: string; reason?: AiFailureReason };
 
-const ErrorBody = type({ error: "string" });
+const ErrorBody = type({ error: "string", "reason?": "string" });
 const Base64 = type("string.base64");
 /** WebAuthn options as the server sends them; the authenticator library checks them itself. */
 const Options = type("Record<string, unknown>");
@@ -176,6 +196,25 @@ export type UserServerApi = {
   ): Promise<ApiResult<LicenseRequestResponse>>;
   licenseRequests(): Promise<ApiResult<LicenseRequestsResponse>>;
   withdrawLicenseRequest(requestId: string): Promise<ApiResult<null>>;
+  /** Whether the server can run AI requests now, and how (no session needed). */
+  aiStatus(signal?: AbortSignal): Promise<ApiResult<AiStatusResponse>>;
+  /** Starts an AI job for a book, under a license when the server needs one. */
+  startAiJob(
+    request: ReadonlyDeep<StartAiJobRequest>,
+    signal?: AbortSignal,
+  ): Promise<ApiResult<StartAiJobResponse>>;
+  /** Tells the server the app is done with a job. */
+  finishAiJob(jobId: string, request?: ReadonlyDeep<FinishAiJobRequest>): Promise<ApiResult<null>>;
+  /** One step: suggestions for up to `ORGANIZE_BATCH_SIZE` ingredients. */
+  organizeIngredients(
+    request: ReadonlyDeep<OrganizeIngredientsRequest>,
+    signal?: AbortSignal,
+  ): Promise<ApiResult<OrganizeIngredientsResponse>>;
+  /** One step: some of one recipe's text, as steps. */
+  interpretInstructions(
+    request: ReadonlyDeep<InterpretInstructionsRequest>,
+    signal?: AbortSignal,
+  ): Promise<ApiResult<InterpretInstructionsResponse>>;
 };
 
 /**
@@ -198,6 +237,7 @@ export function createUserServerApi(options: {
     method: "GET" | "POST" | "PUT" | "DELETE",
     path: string,
     body?: unknown,
+    signal?: AbortSignal,
   ): Promise<ApiResult<C["type"]["infer"]>> {
     let reply: { status: number; body: unknown };
     try {
@@ -206,6 +246,7 @@ export function createUserServerApi(options: {
         path,
         ...(body !== undefined && { body }),
         ...(headers !== undefined && { headers }),
+        ...(signal !== undefined && { signal }),
       });
     } catch (e) {
       return {
@@ -216,10 +257,15 @@ export function createUserServerApi(options: {
     }
     if (reply.status < 200 || reply.status >= 300) {
       const error = ErrorBody(reply.body);
+      if (error instanceof type.errors) {
+        return { ok: false, status: reply.status, error: `${server} answered ${reply.status}.` };
+      }
+      const reason = AiFailureReason.type(error.reason);
       return {
         ok: false,
         status: reply.status,
-        error: error instanceof type.errors ? `${server} answered ${reply.status}.` : error.error,
+        error: error.error,
+        ...(!(reason instanceof type.errors) && { reason }),
       };
     }
     const value = response.type(reply.body);
@@ -248,10 +294,11 @@ export function createUserServerApi(options: {
     method: "GET" | "POST" | "PUT" | "DELETE",
     path: string,
     body?: unknown,
+    signal?: AbortSignal,
   ): Promise<ApiResult<C["type"]["infer"]>> {
-    const first = await send(response, method, path, body);
-    if (first.ok || first.status !== 401) return first;
-    return (await refresh()) ? send(response, method, path, body) : first;
+    const first = await send(response, method, path, body, signal);
+    if (first.ok || first.status !== 401 || signal?.aborted === true) return first;
+    return (await refresh()) ? send(response, method, path, body, signal) : first;
   }
 
   const none = <T>(result: ApiResult<T>): ApiResult<null> =>
@@ -342,5 +389,15 @@ export function createUserServerApi(options: {
           `/server-user/license-requests/${encodeURIComponent(requestId)}`,
         ),
       ),
+    aiStatus: (signal) => send(AiStatusResponse, "GET", "/ai/status", undefined, signal),
+    startAiJob: (request, signal) =>
+      authed(StartAiJobResponse, "POST", "/ai/jobs", request, signal),
+    finishAiJob: async (jobId, request = {}) =>
+      none(await authed(Anything, "POST", `/ai/jobs/${encodeURIComponent(jobId)}/finish`, request)),
+    // A step names its job, so its session matters: an expired one is refreshed like any other
+    organizeIngredients: (request, signal) =>
+      authed(OrganizeIngredientsResponse, "POST", "/ai/organize-ingredients", request, signal),
+    interpretInstructions: (request, signal) =>
+      authed(InterpretInstructionsResponse, "POST", "/ai/interpret-instructions", request, signal),
   };
 }
