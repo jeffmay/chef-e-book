@@ -164,7 +164,10 @@ status), and adds `.env.example` entries along with their template tests.
   it on start.
 - Tests: migrations are idempotent and safe under concurrent runs; every adapter test runs on both
   PGlite and `pg` (through `@electric-sql/pglite-socket`, so no Postgres install is needed).
-- **Done.**
+- **Done.** After review: the server and admin packages declare the workspace packages they import;
+  a database that cannot be migrated ends the server with one line saying why, not a stack trace;
+  and the one-transaction limit on migrations is written down (`CREATE INDEX CONCURRENTLY` and
+  the like need `migrate` changed first).
 
 **2. `server-admin-02-server-users-and-grants`: accounts, grants, bootstrap**
 

@@ -190,7 +190,10 @@ names.
 - **Migrations:** `migrate(db)` runs every `migrations/NNNN_name.sql` not yet in `schema_migrations`,
   in one transaction under an advisory lock (so several instances can start at once), and refuses a
   database with a migration this build does not know. A change to the schema is a new file, never an
-  edit to one that has shipped. The sync server opens and migrates the database on start.
+  edit to one that has shipped. Because of the one transaction, a migration cannot use what Postgres
+  refuses inside one (`CREATE INDEX CONCURRENTLY`, `VACUUM`); the first that needs it must change
+  `migrate` first. The sync server opens and migrates the database on start (`openAdminDb` in
+  `server/src/admin/`), and exits with one line saying why when it cannot.
 - **Tests:** `testing/testDb.ts` gives `pgliteTestDb()` (memory), `pgTestDb()` (the `pg` adapter
   against PGlite served over the Postgres wire protocol by `@electric-sql/pglite-socket`) and
   `migratedTestDb()`. Adapter tests run on both with `describe.each`.

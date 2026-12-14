@@ -1,5 +1,9 @@
 import { spawn } from "node:child_process";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { migrate, openDb } from "@recipe-book/admin";
 import { describe, expect, it } from "vitest";
 
 const SERVER_ROOT = fileURLToPath(new URL("../..", import.meta.url));
@@ -8,10 +12,10 @@ const SERVER_ROOT = fileURLToPath(new URL("../..", import.meta.url));
  * Boots the server the way `npm run server` does, with plain `node`. Vitest transpiles TypeScript
  * itself, so only a real `node` process notices syntax or imports that type stripping can't handle.
  */
-function startServer(): Promise<string> {
+function startServer(databaseUrl = "memory://"): Promise<string> {
   const child = spawn(process.execPath, ["src/index.ts"], {
     cwd: SERVER_ROOT,
-    env: { ...process.env, PORT: "0", STORAGE_ENGINE: "local-memory", DATABASE_URL: "memory://" },
+    env: { ...process.env, PORT: "0", STORAGE_ENGINE: "local-memory", DATABASE_URL: databaseUrl },
   });
   let stdout = "";
   let stderr = "";
@@ -32,5 +36,31 @@ function startServer(): Promise<string> {
 describe("server startup", () => {
   it("starts under plain node", async () => {
     await expect(startServer()).resolves.toContain("Recipe Book sync server listening");
+  }, 20_000);
+
+  it("exits with the reason when the admin database is newer than this build", async () => {
+    const folder = await mkdtemp(join(tmpdir(), "chefe-admin-db-"));
+    try {
+      const db = openDb(`pglite://${folder}`);
+      await migrate(db);
+      await db.query("INSERT INTO schema_migrations (version, applied_at) VALUES ($1, $2)", [
+        "9999_from_the_future",
+        0,
+      ]);
+      await db.close();
+
+      const failure = startServer(`pglite://${folder}`).then(
+        () => "started",
+        (error: unknown) => (error instanceof Error ? error.message : String(error)),
+      );
+
+      const message = await failure;
+      expect(message).toMatch(
+        /^Server exited with code 1:\nCould not bring the admin database up to date: .*Run a newer build/,
+      );
+      expect(message).not.toMatch(/^\s+at /m);
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
   }, 20_000);
 });

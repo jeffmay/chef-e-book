@@ -17,6 +17,7 @@
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.6.3",
+    "@recipe-book/shared": "^0.0.1",
     "arktype": "^3.0.6",
     "pg": "^8.23.1",
     "type-fest": "^6.0.3"
