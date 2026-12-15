@@ -9,7 +9,7 @@ import {
   getAiJob,
   insertServerUser,
   linkBookUser,
-  setAiJobState,
+  applyAiJobEvent,
   type ContactMessage,
   type LicenseKindId,
   UNLIMITED_LICENSE_KIND,
@@ -148,14 +148,14 @@ describe("server AI jobs", () => {
     await license(server, setup.ada, "Ada");
     const jobId = await startedJob(server, setup.ada);
 
-    await setAiJobState(server.adminDb, jobId, "paused", server.clock.now);
+    await applyAiJobEvent(server.adminDb, jobId, "pause", server.clock.now);
     const paused = await organize(server, setup.ada, jobId).expect(409);
     expect(paused.body).toMatchObject({ reason: "paused" });
 
-    await setAiJobState(server.adminDb, jobId, "running", server.clock.now);
+    await applyAiJobEvent(server.adminDb, jobId, "resume", server.clock.now);
     await organize(server, setup.ada, jobId).expect(200);
 
-    await setAiJobState(server.adminDb, jobId, "stopped", server.clock.now);
+    await applyAiJobEvent(server.adminDb, jobId, "stop", server.clock.now);
     const stopped = await organize(server, setup.ada, jobId).expect(409);
     expect(stopped.body).toMatchObject({ reason: "stopped" });
     expect(setup.prompts).toHaveLength(1);
@@ -179,7 +179,7 @@ describe("server AI jobs", () => {
     const answer = organize(server, setup.ada, jobId).then((response) => response);
     await inFlight;
     expect(server.aiJobs.runningSteps).toBe(1);
-    await setAiJobState(server.adminDb, jobId, "stopped", server.clock.now);
+    await applyAiJobEvent(server.adminDb, jobId, "stop", server.clock.now);
     server.aiJobs.stop(jobId);
     release();
 

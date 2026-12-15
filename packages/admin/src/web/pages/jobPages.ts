@@ -10,7 +10,9 @@ import {
   deleteAiJobResults,
   getAiJob,
   listAiJobs,
-  setAiJobState,
+  applyAiJobEvent,
+  type AiJobEvent,
+  nextAiJobState,
 } from "../../jobs/aiJobs.ts";
 import { type AdminAction, can, type PermissionTarget } from "../../permissions/permissions.ts";
 import { listGroups } from "../../serverUsers/groups.ts";
@@ -260,12 +262,15 @@ export function createJobPagesRouter(deps: AdminAppDependencies): Router {
     const steps = await aiJobSteps(deps.db, job.id);
     const showText = canOnJob(context, "view_details", job);
     const control = canOnJob(context, "control_job", job);
-    const live = job.state === "running" || job.state === "paused";
-    const action = (path: string, label: string, danger = false) =>
-      html`<form class="admin-inline-form" method="post" action="/jobs/${job.id}/${path}">
-        ${csrfField(context)}
-        <button type="submit" ${danger ? html`class="admin-button--danger"` : ""}>${label}</button>
-      </form>`;
+    const action = (event: AiJobEvent, label: string, danger = false) =>
+      nextAiJobState(job.state, event) === undefined
+        ? ""
+        : html`<form class="admin-inline-form" method="post" action="/jobs/${job.id}/${event}">
+            ${csrfField(context)}
+            <button type="submit" ${danger ? html`class="admin-button--danger"` : ""}>
+              ${label}
+            </button>
+          </form>`;
     res.send(
       page(
         { title: `${KIND_LABELS[job.kind]} job`, session: sessionOf(context), current: "jobs" },
@@ -318,14 +323,14 @@ export function createJobPagesRouter(deps: AdminAppDependencies): Router {
             </tbody>
           </table>
           ${
-            control && live
+            control && nextAiJobState(job.state, "stop") !== undefined
               ? html`<section class="admin-section">
                   <h2>Control</h2>
                   <p>
                     Pausing lets the step in flight finish and holds the rest until resumed.
                     Stopping ends the step in flight and the job.
                   </p>
-                  ${job.state === "running" ? action("pause", "Pause") : action("resume", "Resume")}
+                  ${action("pause", "Pause")} ${action("resume", "Resume")}
                   ${action("stop", "✕ Stop", true)}
                 </section>`
               : ""
@@ -380,12 +385,12 @@ export function createJobPagesRouter(deps: AdminAppDependencies): Router {
     );
   });
 
-  for (const [path, state, auditAction] of [
-    ["pause", "paused", "ai_job_paused"],
-    ["resume", "running", "ai_job_resumed"],
-    ["stop", "stopped", "ai_job_stopped"],
+  for (const [event, auditAction] of [
+    ["pause", "ai_job_paused"],
+    ["resume", "ai_job_resumed"],
+    ["stop", "ai_job_stopped"],
   ] as const) {
-    router.post(`/jobs/:id/${path}`, async (req: Request<{ id: string }>, res: Response) => {
+    router.post(`/jobs/:id/${event}`, async (req: Request<{ id: string }>, res: Response) => {
       const context = adminOf(req);
       if (!allowChange(req, res, deps, context)) return;
       const job = await loadJob(req, res, context);
@@ -395,14 +400,14 @@ export function createJobPagesRouter(deps: AdminAppDependencies): Router {
       }
       const at = now();
       await deps.db.transaction(async (tx) => {
-        if (!(await setAiJobState(tx, job.id, state, at))) return;
+        if (!(await applyAiJobEvent(tx, job.id, event, at))) return;
         await recordAudit(
           tx,
           { actor: context.user.id, action: auditAction, target_kind: "ai_job", target_id: job.id },
           at,
         );
       });
-      if (state === "stopped") deps.jobControl?.stop(job.id);
+      if (event === "stop") deps.jobControl?.stop(job.id);
       res.redirect(303, `/jobs/${job.id}`);
     });
   }

@@ -344,6 +344,14 @@ status), and adds `.env.example` entries along with their template tests.
     may start without a license (it is still traced and can be paused). Without an admin
     database the router is open, as before this stack.
   - The server user page links to that server user's jobs (`/jobs?server_user=<id>`).
+  - After review: the job lifecycle is one table of events (`AI_JOB_TRANSITIONS`: `pause`,
+    `resume`, `stop`, `finish`, `fail`), which the console, the finish route and the sweep all
+    use. An FSM library (XState, Machina) was considered and not taken: the state lives in a
+    Postgres row that several instances change, so each transition must be a conditional
+    `UPDATE` either way, and five states with five events need no interpreter. A job is admitted
+    and created in one transaction under an advisory lock on its group, so jobs started at once
+    cannot overrun the job and "at once" limits. The token limit stays soft (checked before a
+    step, counted after), and a failed step counts the tokens the model reported using.
 
 **7. `server-admin-07-web-ai-through-servers`: web AI via linked servers**
 

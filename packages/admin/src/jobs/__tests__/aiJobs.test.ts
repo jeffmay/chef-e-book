@@ -1,10 +1,11 @@
-import { BookUserId, fixedId } from "@recipe-book/shared";
+import { AiJobState, BookUserId, fixedId } from "@recipe-book/shared";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { linkBookUser, recordBookUserSeen } from "../../bookUsers/bookUserRepository.ts";
 import { assignLicense, endLicense } from "../../licenses/groupLicenses.ts";
 import { createLicenseKind, UNLIMITED_LICENSE_KIND } from "../../licenses/licenseKinds.ts";
 import { addGroupMember, createGroup } from "../../serverUsers/groups.ts";
 import { insertServerUser, type ServerUser } from "../../serverUsers/serverUserRepository.ts";
+import { staleView } from "../../testing/staleView.ts";
 import { migratedTestDb, type TestDb } from "../../testing/testDb.ts";
 import type { GroupId, GroupLicenseId, LicenseKindId } from "../../types/ids.ts";
 import { admitAiJob, AI_JOB_IDLE_MS, stepRefusal } from "../admitAiJob.ts";
@@ -17,7 +18,9 @@ import {
   groupAiUsage,
   listAiJobs,
   monthStart,
-  setAiJobState,
+  AiJobEvent,
+  applyAiJobEvent,
+  nextAiJobState,
   startAiJobStep,
   sweepAiJobs,
 } from "../aiJobs.ts";
@@ -117,7 +120,7 @@ describe("AI jobs", () => {
   it("lists jobs newest first, filtered", async () => {
     const first = await newJob(NOW);
     const second = await newJob(NOW + 1, BOB);
-    await setAiJobState(test.db, first, "done", NOW + 2);
+    await applyAiJobEvent(test.db, first, "finish", NOW + 2);
 
     expect((await listAiJobs(test.db)).map((job) => job.id)).toEqual([second, first]);
     expect((await listAiJobs(test.db, { state: "done" })).map((job) => job.id)).toEqual([first]);
@@ -131,12 +134,58 @@ describe("AI jobs", () => {
   it("pauses, resumes and stops, and never moves a finished job", async () => {
     const jobId = await newJob();
 
-    expect(await setAiJobState(test.db, jobId, "paused", NOW)).toBe(true);
-    expect(await setAiJobState(test.db, jobId, "running", NOW)).toBe(true);
-    expect(await setAiJobState(test.db, jobId, "stopped", NOW)).toBe(true);
-    expect(await setAiJobState(test.db, jobId, "running", NOW)).toBe(false);
-    expect(await setAiJobState(test.db, jobId, "done", NOW)).toBe(false);
+    expect(await applyAiJobEvent(test.db, jobId, "resume", NOW)).toBe(false);
+    expect(await applyAiJobEvent(test.db, jobId, "pause", NOW)).toBe(true);
+    expect(await applyAiJobEvent(test.db, jobId, "pause", NOW)).toBe(false);
+    expect(await applyAiJobEvent(test.db, jobId, "resume", NOW)).toBe(true);
+    expect(await applyAiJobEvent(test.db, jobId, "stop", NOW)).toBe(true);
+    expect(await applyAiJobEvent(test.db, jobId, "resume", NOW)).toBe(false);
+    expect(await applyAiJobEvent(test.db, jobId, "finish", NOW)).toBe(false);
     expect((await getAiJob(test.db, jobId))?.state).toBe("stopped");
+  });
+
+  it("moves between states only as its transition table says", () => {
+    const moves = AiJobState.values.map((state) => [
+      state,
+      Object.fromEntries(AiJobEvent.values.map((event) => [event, nextAiJobState(state, event)])),
+    ]);
+    expect(Object.fromEntries(moves)).toEqual({
+      running: {
+        pause: "paused",
+        resume: undefined,
+        stop: "stopped",
+        finish: "done",
+        fail: "failed",
+      },
+      paused: {
+        pause: undefined,
+        resume: "running",
+        stop: "stopped",
+        finish: "done",
+        fail: "failed",
+      },
+      stopped: {
+        pause: undefined,
+        resume: undefined,
+        stop: undefined,
+        finish: undefined,
+        fail: undefined,
+      },
+      done: {
+        pause: undefined,
+        resume: undefined,
+        stop: undefined,
+        finish: undefined,
+        fail: undefined,
+      },
+      failed: {
+        pause: undefined,
+        resume: undefined,
+        stop: undefined,
+        finish: undefined,
+        fail: undefined,
+      },
+    });
   });
 
   it("deletes prompts and answers but keeps what was used, even for a step still running", async () => {
@@ -171,7 +220,7 @@ describe("AI jobs", () => {
   it("counts a group's jobs and tokens this month, and its active jobs", async () => {
     const lastMonth = await newJob(Date.UTC(2026, 11, 31));
     await step(lastMonth, Date.UTC(2026, 11, 31), 1000);
-    await setAiJobState(test.db, lastMonth, "done", Date.UTC(2026, 11, 31));
+    await applyAiJobEvent(test.db, lastMonth, "finish", Date.UTC(2026, 11, 31));
     const active = await newJob(NOW - 60_000);
     await step(active, NOW - 60_000, 50);
     const abandoned = await newJob(NOW - AI_JOB_IDLE_MS - 1);
@@ -191,6 +240,8 @@ describe("AI jobs", () => {
     const idle = await newJob(NOW - 2 * AI_JOB_IDLE_MS);
     const fresh = await newJob(NOW);
     await step(fresh, NOW);
+    const stopped = await newJob(NOW - 2 * AI_JOB_IDLE_MS);
+    await applyAiJobEvent(test.db, stopped, "stop", NOW - 2 * AI_JOB_IDLE_MS);
 
     expect(
       await sweepAiJobs(test.db, NOW, {
@@ -201,6 +252,7 @@ describe("AI jobs", () => {
 
     expect((await getAiJob(test.db, idle))?.state).toBe("done");
     expect((await getAiJob(test.db, fresh))?.state).toBe("running");
+    expect((await getAiJob(test.db, stopped))?.state).toBe("stopped");
     expect((await aiJobSteps(test.db, old))[0]?.prompt).toBeNull();
     expect((await aiJobSteps(test.db, fresh))[0]?.prompt).toBe("Organize these.");
   });
@@ -273,7 +325,7 @@ describe("AI jobs", () => {
       expect(await stepRefusal(test.db, { license_id: license }, NOW)).toBeUndefined();
 
       await step(running, NOW - 500, 98);
-      await setAiJobState(test.db, running, "done", NOW);
+      await applyAiJobEvent(test.db, running, "finish", NOW);
       expect(await admitAiJob(test.db, ADA, undefined, NOW)).toMatchObject({
         reason: "over_limit",
         message: expect.stringContaining("tokens"),
@@ -281,6 +333,40 @@ describe("AI jobs", () => {
       expect(await stepRefusal(test.db, { license_id: license }, NOW)).toMatchObject({
         reason: "over_limit",
       });
+    });
+
+    it("locks the group before counting, so jobs started at once take its last slot once", async () => {
+      await limitedKind({ max_concurrent_jobs: 1 });
+      const watched = staleView(test.db, /^$/);
+      const admitted = await Promise.all(
+        [0, 1, 2].map(() =>
+          watched.transaction(async (tx) => {
+            const admission = await admitAiJob(tx, ADA, undefined, NOW);
+            if (!admission.ok) return false;
+            await createAiJob(
+              tx,
+              {
+                kind: "organize_ingredients",
+                book_user_id: ADA,
+                server_user_id: admission.server_user_id,
+                group_id: admission.license.group_id,
+                license_id: admission.license.id,
+                book_id: "book-1",
+                model: "gemma4",
+              },
+              NOW,
+            );
+            return true;
+          }),
+        ),
+      );
+
+      // Each holds the group's lock before it counts, so the later ones see the first's job
+      const lock = watched.sql.findIndex((sql) => /pg_advisory_xact_lock/.test(sql));
+      const count = watched.sql.findIndex((sql) => /FROM ai_jobs WHERE group_id/.test(sql));
+      expect(lock).toBeGreaterThanOrEqual(0);
+      expect(lock).toBeLessThan(count);
+      expect(admitted.filter(Boolean)).toHaveLength(1);
     });
 
     it("refuses a step once the job's license has ended", async () => {
