@@ -1,14 +1,4 @@
-import {
-  activeLicensesOf,
-  findServerUserByUsername,
-  getBookUser,
-  insertServerUser,
-  linkBookUser,
-  type Queryable,
-  recordAudit,
-  recordBookUserSeen,
-  type ServerUserId,
-} from "@recipe-book/admin";
+import { activeLicensesOf, getBookUser, type Queryable } from "@recipe-book/admin";
 import type { ServerUserResponse, UserId } from "@recipe-book/shared";
 
 /** The server user a book user is linked to, with the licenses running for it at `now`. */
@@ -37,40 +27,4 @@ export async function serverUserSummary(
       })),
     },
   };
-}
-
-/**
- * The server user a book user is linked to. A book user with none gets a new one named after
- * their username (with a number after it when that is taken), linked `via: license`: the first
- * step of asking for a license is adding a contact, and contacts belong to server users.
- * Run it inside a transaction.
- */
-export async function ensureServerUser(
-  q: Queryable,
-  userId: UserId,
-  username: string,
-  now: number,
-): Promise<ServerUserId> {
-  await recordBookUserSeen(q, { id: userId, username }, now);
-  const row = await getBookUser(q, userId);
-  if (row?.server_user_id !== null && row?.server_user_id !== undefined) {
-    return row.server_user_id;
-  }
-  let name = username;
-  for (let n = 2; (await findServerUserByUsername(q, name)) !== undefined; n++) {
-    name = `${username}-${n}`;
-  }
-  const made = await insertServerUser(q, { username: name }, now);
-  await linkBookUser(q, userId, made.id, "license", now);
-  await recordAudit(
-    q,
-    {
-      action: "server_user_created",
-      target_kind: "server_user",
-      target_id: made.id,
-      detail: { for_book_user_id: userId, via: "license" },
-    },
-    now,
-  );
-  return made.id;
 }

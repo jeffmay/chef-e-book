@@ -285,7 +285,11 @@ status), and adds `.env.example` entries along with their template tests.
     licenses come back on `GET /server-user` (`licensed`, `licenses`), not on `/users/me`.
   - The server user is made for a book user's **first contact**, not their first request:
     contacts belong to server users, and a request needs a verified contact. It is named after
-    the username, with `-2`, `-3` … when that is taken.
+    the username, with `-2`, `-3` … when that is taken. `ensureServerUser` (in the admin
+    package) holds an advisory lock on the book user for its transaction, so first contacts sent
+    at once make one server user. It tries each name with `insertServerUserIfFree`, so a name
+    someone takes meanwhile moves on to the next number instead of failing. If an admin links the
+    book user from the console in between, that link wins and the new server user is deleted.
   - At most five codes are sent per book user in 15 minutes (`AttemptLimiter`, per instance). A
     second request withdraws the server user's earlier pending one.
   - Approving into a new personal group needs `create_groups` (manager on `*`), since nobody else

@@ -7,6 +7,7 @@ import {
   type Db,
   decideLicenseRequest,
   deleteContact,
+  ensureServerUser,
   getBookUser,
   getContact,
   getLicenseKind,
@@ -37,7 +38,6 @@ import {
 } from "@recipe-book/shared";
 import { type } from "arktype";
 import type { Request, Response, Router } from "express";
-import { ensureServerUser } from "../admin/serverUsers.ts";
 import type { AuthServices } from "../auth/services.ts";
 import { authOf } from "../middleware/requireUser.ts";
 
