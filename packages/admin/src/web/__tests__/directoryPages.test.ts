@@ -1,4 +1,5 @@
-import { BookUserId, fixedId, testDevice, type UserAccount } from "@recipe-book/shared";
+import { BookUserId, Companion, fixedId, testDevice, type UserAccount } from "@recipe-book/shared";
+import { type } from "arktype";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   getBookUser,
@@ -13,6 +14,10 @@ import {
 } from "../../serverUsers/serverUserRepository.ts";
 import { consoleKit, type ConsoleKit } from "../../testing/consoleKit.ts";
 import { FakeDirectory } from "../../testing/fakeDirectory.ts";
+import { readRow } from "../../db/rows.ts";
+import { staleView } from "../../testing/staleView.ts";
+import { MIGRATED_ADAPTERS } from "../../testing/testDb.ts";
+import { createAdminApp } from "../createAdminApp.ts";
 import type { GroupId, ServerUserId } from "../../types/ids.ts";
 
 const ADA = fixedId(BookUserId, "ada");
@@ -33,7 +38,7 @@ function account(id: BookUserId, name: string): UserAccount {
   };
 }
 
-describe("the directory pages", () => {
+describe.each(MIGRATED_ADAPTERS)("the directory pages ($adapter)", ({ open }) => {
   let kit: ConsoleKit;
   let directory: FakeDirectory;
   let family: GroupId;
@@ -41,7 +46,7 @@ describe("the directory pages", () => {
 
   beforeEach(async () => {
     directory = new FakeDirectory();
-    kit = await consoleKit({ directory });
+    kit = await consoleKit({ directory, open });
     const group = await createGroup(kit.db, "Family", undefined, 1);
     if (group === undefined) throw new Error("No group");
     family = group.id;
@@ -60,6 +65,18 @@ describe("the directory pages", () => {
   });
 
   afterEach(() => kit.dispose());
+
+  const RemovalDetail = Companion(
+    "RemovalDetail",
+    type({ detail: { username: "string", deleted_books: "string[]" } }),
+  );
+
+  async function removalAudit() {
+    const result = await kit.db.query(
+      "SELECT detail FROM audit_log WHERE action = 'book_user_removed'",
+    );
+    return readRow(RemovalDetail, result.rows)?.detail;
+  }
 
   describe("book users", () => {
     it("lists the book users an admin's grants reach", async () => {
@@ -125,6 +142,22 @@ describe("the directory pages", () => {
       expect((await getBookUser(kit.db, BOB))?.server_user_id).toBe(adaServerUser);
     });
 
+    it("answers that a username is taken when someone made it after the page looked", async () => {
+      const root = await kit.login("root");
+      await insertServerUser(kit.db, { username: "bob" }, 1);
+      const stale = createAdminApp({
+        ...kit.deps,
+        db: staleView(kit.db, /FROM server_users WHERE username/),
+      });
+
+      const answer = await root
+        .postTo(stale, `/book-users/${BOB}/link`, { username: "bob", create: "yes" })
+        .expect(409);
+
+      expect(answer.text).toContain("That username was just taken.");
+      expect((await getBookUser(kit.db, BOB))?.server_user_id).toBeNull();
+    });
+
     it("removes a book user only once it is confirmed, naming the books that go with them", async () => {
       const carol = await kit.login("carol");
 
@@ -136,6 +169,17 @@ describe("the directory pages", () => {
       await carol.post(`/book-users/${ADA}/remove`, { confirm: "yes" }).expect(303);
       expect(directory.removed).toEqual([ADA]);
       expect(await getBookUser(kit.db, ADA)).toBeUndefined();
+      expect(await removalAudit()).toEqual({ username: "ada", deleted_books: ["book-------1"] });
+    });
+
+    it("records the books removing deleted, not the ones the page expected", async () => {
+      const carol = await kit.login("carol");
+      // Someone else became an owner of the book between the confirm page and the removal
+      directory.deletesOnRemove.set(ADA, []);
+
+      await carol.post(`/book-users/${ADA}/remove`, { confirm: "yes" }).expect(303);
+
+      expect(await removalAudit()).toEqual({ username: "ada", deleted_books: [] });
     });
   });
 

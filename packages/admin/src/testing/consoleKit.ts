@@ -28,6 +28,8 @@ export type ConsoleSession = {
   get(path: string): request.Test;
   /** Posts a form, adding the session's CSRF token unless the form names `_csrf` itself. */
   post(path: string, form?: Record<string, string>): request.Test;
+  /** Posts a form to another console app on the same database, such as one over a stale view. */
+  postTo(app: Express, path: string, form?: Record<string, string>): request.Test;
   cookie: string;
 };
 
@@ -57,9 +59,13 @@ export function csrfOf(page: string): string {
 }
 
 export async function consoleKit(
-  options: { directory?: BookUserDirectory } = {},
+  options: {
+    directory?: BookUserDirectory;
+    /** Opens the database, migrated: PGlite in memory unless a test picks the `pg` adapter. */
+    open?: () => Promise<TestDb>;
+  } = {},
 ): Promise<ConsoleKit> {
-  const test = await migratedTestDb();
+  const test = await (options.open ?? migratedTestDb)();
   const box = SecretBox.generate();
   let clock = 1_765_000_000_000;
   const deps: AdminAppDependencies = {
@@ -122,16 +128,18 @@ export async function consoleKit(
         ?.split(";")[0];
       if (cookie === undefined) throw new Error("Logging in set no session cookie");
       const csrf = csrfOf((await request(app).get("/").set("Cookie", cookie)).text);
+      const postTo = (to: Express, path: string, form: Record<string, string> = {}) =>
+        request(to)
+          .post(path)
+          .set("Cookie", cookie)
+          .set("Origin", CONSOLE_URL)
+          .type("form")
+          .send({ _csrf: csrf, ...form });
       return {
         cookie,
         get: (path) => request(app).get(path).set("Cookie", cookie),
-        post: (path, form = {}) =>
-          request(app)
-            .post(path)
-            .set("Cookie", cookie)
-            .set("Origin", CONSOLE_URL)
-            .type("form")
-            .send({ _csrf: csrf, ...form }),
+        post: (path, form = {}) => postTo(app, path, form),
+        postTo,
       };
     },
   };

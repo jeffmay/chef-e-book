@@ -247,6 +247,17 @@ status), and adds `.env.example` entries along with their template tests.
     they are a newcomer (no group, no role): joining a group hands its admins power over them.
     Making groups needs manager on `*` (`create_groups`). Adding by verified contact and the
     "licensed" filter wait for PR 5, and "contacts" on the server user page too.
+  - After review:
+    - `directory.remove` answers with the books it deleted, and the audit records those, not what
+      the confirm page expected (an owner added in between keeps the book).
+    - Removing a book user also takes back their waiting requests for a role. The per-user index
+      now names requesters as well as members; a request already waiting before that is not in
+      it, and stays until an owner answers it.
+    - A username another admin makes between a page's lookup and its insert answers 409 rather
+      than 500 (`isUsernameTaken`), when linking to a new server user and when giving a role.
+    - An expired link code says so, and does not count towards the five-wrong-codes wait.
+    - The book user and link repository tests and the directory page tests run on both
+      adapters; `loadGrantee` replaces the grantees pages built inline.
 
 **5. `server-admin-05-licenses`: kinds, contacts, requests**
 

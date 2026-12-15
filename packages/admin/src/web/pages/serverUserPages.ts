@@ -35,6 +35,7 @@ import {
   confirmBox,
   formatTime,
   granteeOf,
+  loadGrantee,
   notFound,
   queryText,
   refused,
@@ -311,7 +312,7 @@ export function createServerUserPagesRouter(deps: AdminAppDependencies): Router 
       const user = await loadUser(req, res);
       if (user === undefined) return;
       const group = await getGroup(deps.db, form.group_id);
-      const grantee = granteeOf(context, user, await listGrants(deps.db, user.id));
+      const grantee = await loadGrantee(deps.db, context, user);
       if (group === undefined || !canAddGroupMember(context.grants, group.id, grantee)) {
         return refused(res, "Add to group", "You cannot add this server user to that group.");
       }
@@ -370,7 +371,7 @@ export function createServerUserPagesRouter(deps: AdminAppDependencies): Router 
     if (readForm(req, res, ConfirmForm) === undefined) return;
     const user = await loadUser(req, res);
     if (user === undefined) return;
-    const grantee = granteeOf(context, user, await listGrants(deps.db, user.id));
+    const grantee = await loadGrantee(deps.db, context, user);
     if (!canRemoveServerUser(context.grants, grantee, context.groupsOf)) {
       return refused(res, "Remove", "You cannot remove this server user.");
     }

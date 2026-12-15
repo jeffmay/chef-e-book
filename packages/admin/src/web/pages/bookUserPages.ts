@@ -16,6 +16,7 @@ import { listGroups } from "../../serverUsers/groups.ts";
 import {
   findServerUserByUsername,
   insertServerUser,
+  isUsernameTaken,
 } from "../../serverUsers/serverUserRepository.ts";
 import { GroupId } from "../../types/ids.ts";
 import {
@@ -390,23 +391,37 @@ export function createBookUserPagesRouter(deps: AdminAppDependencies): Router {
     ) {
       return refused(res, "Link", "You cannot link book users to that server user.");
     }
-    const linked = await deps.db.transaction(async (tx) => {
-      const serverUser =
-        existing ?? (await insertServerUser(tx, { username, created_by: context.user.id }, at));
-      if (!(await linkBookUser(tx, row.id, serverUser.id, "admin", at))) return false;
-      await recordAudit(
-        tx,
-        {
-          actor: context.user.id,
-          action: "book_user_linked",
-          target_kind: "book_user",
-          target_id: row.id,
-          detail: { server_user_id: serverUser.id, created: existing === undefined },
-        },
-        at,
-      );
-      return true;
-    });
+    const linked = await deps.db
+      .transaction(async (tx) => {
+        const serverUser =
+          existing ?? (await insertServerUser(tx, { username, created_by: context.user.id }, at));
+        if (!(await linkBookUser(tx, row.id, serverUser.id, "admin", at))) return false;
+        await recordAudit(
+          tx,
+          {
+            actor: context.user.id,
+            action: "book_user_linked",
+            target_kind: "book_user",
+            target_id: row.id,
+            detail: { server_user_id: serverUser.id, created: existing === undefined },
+          },
+          at,
+        );
+        return true;
+      })
+      // Someone made a server user with this name after the lookup above
+      .catch((error: unknown) => {
+        if (isUsernameTaken(error)) return "taken" as const;
+        throw error;
+      });
+    if (linked === "taken") {
+      res
+        .status(409)
+        .send(
+          errorPage("Link", "That username was just taken. Link to it instead, or choose another."),
+        );
+      return;
+    }
     if (!linked) {
       res.status(409).send(errorPage("Link", "This book user is already linked."));
       return;
@@ -483,8 +498,8 @@ export function createBookUserPagesRouter(deps: AdminAppDependencies): Router {
     ) {
       return refused(res, "Remove", "You cannot remove this book user.");
     }
-    const orphaned = await directory.orphanedBooks(row.id);
-    await directory.remove(row.id);
+    // What remove deleted, not what orphanedBooks said: an owner added meanwhile keeps a book
+    const deleted = await directory.remove(row.id);
     await deps.db.transaction(async (tx) => {
       await deleteBookUser(tx, row.id);
       await recordAudit(
@@ -496,7 +511,7 @@ export function createBookUserPagesRouter(deps: AdminAppDependencies): Router {
           target_id: row.id,
           detail: {
             username: row.username,
-            deleted_books: orphaned.map((book) => book.book_id),
+            deleted_books: deleted,
           },
         },
         now(),

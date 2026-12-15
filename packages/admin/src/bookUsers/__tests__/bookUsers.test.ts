@@ -13,7 +13,7 @@ import {
   insertServerUser,
   listServerUsers,
 } from "../../serverUsers/serverUserRepository.ts";
-import { migratedTestDb, type TestDb } from "../../testing/testDb.ts";
+import { MIGRATED_ADAPTERS, type TestDb } from "../../testing/testDb.ts";
 import {
   deleteBookUser,
   getBookUser,
@@ -34,11 +34,11 @@ const ADA = fixedId(BookUserId, "ada");
 const BOB = fixedId(BookUserId, "bob");
 const PERCENT = fixedId(BookUserId, "100pct");
 
-describe("book users, links, codes and groups", () => {
+describe.each(MIGRATED_ADAPTERS)("book users, links, codes and groups ($adapter)", ({ open }) => {
   let test: TestDb;
 
   beforeEach(async () => {
-    test = await migratedTestDb();
+    test = await open();
   });
 
   afterEach(() => test.dispose());
@@ -121,11 +121,17 @@ describe("book users, links, codes and groups", () => {
 
       expect(code).toMatch(/^[0-9A-HJKMNP-TV-Z]{10}$/);
       expect(await redeemLinkCode(test.db, formatLinkCode(code).toLowerCase(), 2_000)).toEqual({
+        status: "redeemed",
         server_user_id: family.id,
         created_by: ADA,
       });
-      expect(await redeemLinkCode(test.db, code, 2_000)).toBeUndefined();
-      expect(await redeemLinkCode(test.db, late, 1_000 + LINK_CODE_TTL_MS)).toBeUndefined();
+      expect(await redeemLinkCode(test.db, code, 2_000)).toEqual({ status: "unknown" });
+      expect(await redeemLinkCode(test.db, late, 1_000 + LINK_CODE_TTL_MS)).toEqual({
+        status: "expired",
+      });
+      expect(await redeemLinkCode(test.db, late, 1_000 + LINK_CODE_TTL_MS)).toEqual({
+        status: "unknown",
+      });
     });
   });
 

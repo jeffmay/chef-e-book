@@ -120,11 +120,13 @@ export function createServerUserRouter(services: AuthServices, db: Db): Router {
         return "linked" as const;
       }
       const redeemed = await redeemLinkCode(tx, body.code, now);
+      if (redeemed.status === "unknown") return "wrong" as const;
+      // A real code that no longer works is not a guess, so it does not count towards the wait
       if (
-        redeemed === undefined ||
+        redeemed.status === "expired" ||
         (await getServerUser(tx, redeemed.server_user_id)) === undefined
       ) {
-        return "wrong" as const;
+        return "stale" as const;
       }
       await linkBookUser(tx, user_id, redeemed.server_user_id, "code", now);
       await recordAudit(
@@ -146,6 +148,10 @@ export function createServerUserRouter(services: AuthServices, db: Db): Router {
     if (outcome === "wrong") {
       attempts.fail(user_id);
       res.status(400).json({ error: "That code is wrong, used or expired." });
+      return;
+    }
+    if (outcome === "stale") {
+      res.status(400).json({ error: "That code no longer works. Ask for a new one." });
       return;
     }
     attempts.reset(user_id);

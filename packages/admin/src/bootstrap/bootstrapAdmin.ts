@@ -14,6 +14,7 @@ import {
   getBootstrapAdmin,
   getServerUser,
   insertServerUser,
+  isUsernameTaken,
   type ServerUser,
   setPasswordHash,
   setTotp,
@@ -86,7 +87,7 @@ function lostRace(error: unknown, username: string): BootstrapError | undefined 
   if (isUniqueViolation(error, "server_users_one_bootstrap")) {
     return new BootstrapError(ALREADY_BOOTSTRAPPED, "exists");
   }
-  if (isUniqueViolation(error, "server_users_username_key")) {
+  if (isUsernameTaken(error)) {
     return new BootstrapError(`The username ${username} is taken.`);
   }
   return undefined;

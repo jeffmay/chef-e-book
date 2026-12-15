@@ -7,6 +7,7 @@ import { readRows } from "../../db/rows.ts";
 import {
   findServerUserByUsername,
   groupIdsOf,
+  insertServerUser,
   listGrants,
 } from "../../serverUsers/serverUserRepository.ts";
 import {
@@ -16,6 +17,7 @@ import {
   TEST_PASSWORD,
   type ConsoleKit,
 } from "../../testing/consoleKit.ts";
+import { staleView } from "../../testing/staleView.ts";
 import { GroupId, type ServerUserId } from "../../types/ids.ts";
 import { createAdminApp } from "../createAdminApp.ts";
 
@@ -311,6 +313,23 @@ describe("the admin console", () => {
           }).expect(400)
         ).text,
       ).toContain("That code is not right.");
+    });
+
+    it("answers that a username is taken when someone made it after the page looked", async () => {
+      await kit.makeAdmin("root", ["owner/*"]);
+      const session = await kit.login("root");
+      await insertServerUser(kit.db, { username: "bob" }, kit.now());
+      const stale = createAdminApp({
+        ...kit.deps,
+        db: staleView(kit.db, /FROM server_users WHERE username/),
+      });
+
+      const answer = await session
+        .postTo(stale, "/admins/grants", { username: "bob", grant: "monitor/*" })
+        .expect(409);
+
+      expect(answer.text).toContain("Someone else just made a server user named bob.");
+      expect(await actions()).toEqual(["console_login"]);
     });
 
     it("lets an owner of a group make admins only within it", async () => {

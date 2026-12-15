@@ -198,7 +198,9 @@ names.
   `types/ids.ts`): functions over a `Queryable`, so they compose inside one transaction —
   `insertServerUser`, `getServerUser`, `findServerUserByUsername`, `getBootstrapAdmin`, `listGrants`,
   `addGrant` (giving a held grant changes nothing), `removeGrant`, `groupIdsOf`, `useTotpStep`,
-  `endAdminSessions`. Rows keep the database's `null`s.
+  `endAdminSessions`. Rows keep the database's `null`s. `insertServerUser` rejects a taken
+  username; a page that looked the name up first turns that rejection (`isUsernameTaken`) into the
+  answer its lookup would have given, since another admin can make the name in between.
 - **Grants and permissions** (`permissions/`): `AdminRole` (`monitor < maintainer < manager <
 owner`), `GrantScope` (`global | group | server_user`) and `Grant`, written `role/*`,
   `role/group:<id>`, `role/server_user:<id>` (`parseGrant` / `formatGrant`). `roleOn(grants,
@@ -266,10 +268,13 @@ target)` is the highest role among the grants that reach a `PermissionTarget` (a
   (`recordBookUserSeen`, `getBookUser`, `listBookUsers` with text/group/server user filters,
   `deleteBookUser`). `linkBookUser` / `unlinkBookUser` keep `server_user_links` (at most one server
   user per book user). Link codes (`linkCodes.ts`): 10 characters of Crockford base 32, hashed,
-  one use, 15 minutes (`createLinkCode`, `redeemLinkCode`, `normalizeLinkCode` reads O/I/L as
-  digits). `BookUserDirectory` is how the console reads what only the sync server holds (account,
-  books, waiting devices, the books a removal would delete) and removes a book user; the server
-  implements it (`server/src/admin/bookUserDirectory.ts`), and tests use `testing/fakeDirectory.ts`.
+  one use, 15 minutes (`createLinkCode`, `normalizeLinkCode` reads O/I/L as digits;
+  `redeemLinkCode` answers `redeemed`, `expired` (a real code past its time, which is not counted as
+  a wrong guess) or `unknown`). `BookUserDirectory` is how the console reads what only the sync
+  server holds (account, books, waiting devices, the books a removal would delete) and removes a
+  book user, answering with the books it actually deleted (an owner added after the confirm page
+  keeps a book), which is what the audit records; the server implements it
+  (`server/src/admin/bookUserDirectory.ts`), and tests use `testing/fakeDirectory.ts`.
 - **Groups** (`serverUsers/groups.ts`): `createGroup` (unique name, `GroupName` up to 64),
   `listGroups` with member counts, `groupMembers`, `addGroupMember`, `removeGroupMember`.
   `canAddGroupMember` needs manager on the group and on the member, unless the member is a newcomer
@@ -280,14 +285,17 @@ target)` is the highest role among the grants that reach a `PermissionTarget` (a
   book users, groups with add and "✕", roles for managers, "Make a link code", removal); `/groups`
   and `/groups/:id` (members, add by username, "✕", new group). Every list shows only what the
   admin's grants reach (`view_identity`), and a page out of reach answers 404. Shared helpers are in
-  `web/pages/common.ts`.
-- **Console tests** use `testing/consoleKit.ts`: `consoleKit({ directory? })` gives the app on a migrated memory
+  `web/pages/common.ts` (`granteeOf`, and `loadGrantee`, which reads the grants too).
+- **Console tests** use `testing/consoleKit.ts`: `consoleKit({ directory?, open? })` gives the app on a migrated memory
   database with a movable clock, `makeAdmin(username, grants, { bootstrap?, groups? })`, `code()`
   (the test secret's TOTP now) and `login(username)`, a session whose `post` adds the origin and CSRF
-  token.
+  token (`postTo(app, …)` posts to another app on the same database).
 - **Tests:** `testing/testDb.ts` gives `pgliteTestDb()` (memory), `pgTestDb()` (the `pg` adapter
   against PGlite served over the Postgres wire protocol by `@electric-sql/pglite-socket`) and
-  `migratedTestDb()`. Adapter tests run on both with `describe.each`.
+  `migratedTestDb()` (and `migratedPgTestDb()`). Adapter tests, and repository and page tests whose
+  SQL production runs through `pg`, run on both with `describe.each(MIGRATED_ADAPTERS)`.
+  `testing/staleView.ts` wraps a database so chosen lookups find nothing, as if another writer
+  committed just after them: how the tests reach the races that unique constraints catch.
 
 ### Server Authentication (`packages/server/src/auth/`)
 
@@ -340,8 +348,9 @@ Bearer` or the cookies, checks the token against the server's clock, and stores 
   book user enters), `POST /link { code }` (five wrong codes, then 15 minutes' wait), `DELETE /link`.
   With `adminDb`, `createApp` also records book users (`auth.admin_hooks`) and returns the
   `directory` the console reads them through. Removing a book user (`directory.remove`) takes them
-  off every book (`BookService.removeUser`; a book they alone own is deleted from this server, see
-  `orphanedBooks`), clears their device requests, and forgets their document, username and passkey
+  off every book and takes back their waiting requests for a role (`BookService.removeUser`, each
+  book under its lock; a book they alone own is deleted from this server, see `orphanedBooks`, and
+  the ids deleted are returned), clears their device requests, and forgets their document, username and passkey
   counters (`UserRepository.remove`); `/sync` and the refresh grant then refuse their tokens. Tests
   use `createAdminTestServer()` (a migrated memory admin database).
 - **Server flow tests** (`routes/__tests__/serverFlows.test.ts`) run the shared client flows
@@ -349,7 +358,8 @@ Bearer` or the cookies, checks the token against the server's clock, and stores 
   real app through `testing/testTransport.ts`, which keeps cookies like a browser.
 - **Books** (`books/`, `routes/sync.ts`, `routes/books.ts`): the authoritative `BookAccess` per book
   lives in the `book_access` store (`BookAccessRepository`: `book-<id>`, plus a per-user index
-  `user-<id>` under its own per-user lock, so `GET /books` never scans). `BookService` runs every sync
+  `user-<id>` of the books naming the user as a member or requester, under its own per-user lock,
+  so `GET /books` never scans; `booksOf` keeps the ones with a role, `booksNaming` all). `BookService` runs every sync
   and every access change under the book's lock and mirrors the list into the book document
   (`writeBookAccessMirror`, keyed by `PUBLIC_URL`, `SERVER_ORIGIN`). `POST /sync` requires a token and
   returns `{ update, role }`: the first user to sync a book here becomes its owner (books stored before
