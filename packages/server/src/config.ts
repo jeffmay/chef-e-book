@@ -1,4 +1,4 @@
-import { DatabaseUrl } from "@recipe-book/admin";
+import { DatabaseUrl, DEFAULT_TRUST_PROXY, TrustProxy } from "@recipe-book/admin";
 import { AiEngine, EnumCompanion, ServerUrl } from "@recipe-book/shared";
 import { type } from "arktype";
 
@@ -60,6 +60,13 @@ export const ServerConfig = type({
    * links the console makes, and is the only origin the console accepts changes from.
    */
   ADMIN_PUBLIC_URL: ServerUrl.type.default("http://localhost:3002"),
+  /**
+   * The proxies in front of the console whose `X-Forwarded-For` names the visitor: comma-separated
+   * `loopback`, `linklocal`, `uniquelocal`, addresses and subnets (`10.0.0.0/8`). Logins are locked
+   * after too many failures from one address, so behind a proxy not listed here every admin shares
+   * the proxy's address, and one person guessing can lock out everyone.
+   */
+  ADMIN_TRUST_PROXY: TrustProxy.type.default(DEFAULT_TRUST_PROXY),
 });
 export type ServerConfig = typeof ServerConfig.infer;
 

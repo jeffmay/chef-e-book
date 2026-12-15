@@ -67,11 +67,20 @@ export async function purgeExpiredSessions(q: Queryable, now: number): Promise<v
   await q.query("DELETE FROM admin_sessions WHERE expires_at <= $1", [now]);
 }
 
-/** One cookie from the request's `Cookie` header. */
+/**
+ * One cookie from the request's `Cookie` header. A value that is not valid percent-encoding
+ * (`%ZZ`) is treated as absent, so a mangled cookie sends its holder to the login page rather than
+ * failing every request until it is cleared.
+ */
 export function readCookie(req: Request, name: string): string | undefined {
   for (const part of (req.headers.cookie ?? "").split(";")) {
     const [key, ...value] = part.trim().split("=");
-    if (key === name) return decodeURIComponent(value.join("="));
+    if (key !== name) continue;
+    try {
+      return decodeURIComponent(value.join("="));
+    } catch {
+      continue;
+    }
   }
   return undefined;
 }
