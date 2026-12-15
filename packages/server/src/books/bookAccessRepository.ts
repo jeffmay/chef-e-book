@@ -7,10 +7,19 @@ import type { DocumentStore } from "../storage/types.ts";
 
 const UserBooks = Companion("UserBooks", type({ book_ids: "string[]" }));
 
+/** Everyone a list names: its members, and whoever has a request waiting on it. */
+function participants(access: ReadonlyDeep<BookAccess> | undefined): Set<string> {
+  if (access === undefined) return new Set();
+  return new Set([
+    ...Object.keys(access.members),
+    ...Object.values(access.requests).map((request) => request.user_id),
+  ]);
+}
+
 /**
  * The authoritative access lists (`book_access` store): `book-<id>` holds a book's `BookAccess`, and
- * `user-<id>` the books a user is a member of, so listing them never scans every book. Callers hold
- * the book's lock while they read, change and save.
+ * `user-<id>` the books a user is a member of or has a request waiting on, so finding them never
+ * scans every book. Callers hold the book's lock while they read, change and save.
  */
 export class BookAccessRepository {
   private readonly store: DocumentStore;
@@ -39,8 +48,8 @@ export class BookAccessRepository {
     previous: ReadonlyDeep<BookAccess> | undefined,
   ): Promise<void> {
     await saveJson(this.store, `book-${bookId}`, access);
-    const before = new Set(Object.keys(previous?.members ?? {}));
-    const after = new Set(Object.keys(access.members));
+    const before = participants(previous);
+    const after = participants(access);
     for (const userId of after) {
       if (!before.has(userId)) await this.updateIndex(userId, (ids) => [...ids, bookId]);
     }
@@ -50,9 +59,9 @@ export class BookAccessRepository {
     }
   }
 
-  /** Forgets a book's list, taking the book out of every member's index. */
+  /** Forgets a book's list, taking the book out of the index of everyone it named. */
   async remove(bookId: string, previous: ReadonlyDeep<BookAccess>): Promise<void> {
-    for (const userId of Object.keys(previous.members)) {
+    for (const userId of participants(previous)) {
       await this.updateIndex(userId, (ids) => ids.filter((id) => id !== bookId));
     }
     await this.store.delete(`book-${bookId}`);
@@ -67,12 +76,20 @@ export class BookAccessRepository {
     });
   }
 
+  /**
+   * The books whose lists name `userId`: as a member, or with a request waiting. A request already
+   * waiting when requests began to be indexed is not here: only people added to or dropped from a
+   * list move in an index.
+   */
+  async booksNaming(userId: UserId): Promise<string[]> {
+    const index = UserBooks.type(await loadJson(this.store, `user-${userId}`));
+    return index instanceof type.errors ? [] : index.book_ids;
+  }
+
   /** The books `userId` has a role on, with that role. */
   async booksOf(userId: UserId): Promise<{ book_id: string; role: BookRole }[]> {
-    const index = UserBooks.type(await loadJson(this.store, `user-${userId}`));
-    if (index instanceof type.errors) return [];
     const books: { book_id: string; role: BookRole }[] = [];
-    for (const bookId of index.book_ids) {
+    for (const bookId of await this.booksNaming(userId)) {
       const role = (await this.get(bookId))?.members[userId]?.role;
       if (role !== undefined) books.push({ book_id: bookId, role });
     }

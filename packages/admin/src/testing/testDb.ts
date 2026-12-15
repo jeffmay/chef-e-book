@@ -40,3 +40,19 @@ export async function migratedTestDb(): Promise<TestDb> {
   await migrate(test.db);
   return test;
 }
+
+/** {@link pgTestDb} with every migration applied. */
+export async function migratedPgTestDb(): Promise<TestDb> {
+  const test = await pgTestDb();
+  await migrate(test.db);
+  return test;
+}
+
+/**
+ * Both adapters, each opening a migrated database, for `describe.each`: what tests of SQL that
+ * production runs through `pg` use, so a difference between the adapters shows up there.
+ */
+export const MIGRATED_ADAPTERS = [
+  { adapter: "pglite", open: migratedTestDb },
+  { adapter: "pg", open: migratedPgTestDb },
+] as const;

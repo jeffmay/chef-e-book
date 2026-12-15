@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { verifyPassword } from "../../crypto/password.ts";
 import { SecretBox } from "../../crypto/secretBox.ts";
 import { totpCode } from "../../crypto/totp.ts";
-import type { Db, Queryable } from "../../db/db.ts";
 import { readRows } from "../../db/rows.ts";
 import {
   getBootstrapAdmin,
@@ -13,6 +12,7 @@ import {
   listGrants,
 } from "../../serverUsers/serverUserRepository.ts";
 import { scriptedPrompter } from "../../testing/scriptedPrompter.ts";
+import { staleView } from "../../testing/staleView.ts";
 import { migratedTestDb, type TestDb } from "../../testing/testDb.ts";
 import {
   BootstrapError,
@@ -33,28 +33,6 @@ const PASSWORD = "correct horse battery";
 const CHEAP = { m: 64, t: 1, p: 1 };
 
 const AuditRow = Companion("AuditRow", type({ action: "string", target_id: "string" }));
-
-/**
- * The database as a server that started at the same moment as another sees it: queries matching
- * `hide` find nothing, as if they ran before the other server's commit. `sql` records every
- * statement, in order.
- */
-function staleView(db: Db, hide: RegExp): Db & { sql: string[] } {
-  const sql: string[] = [];
-  const stale = (q: Queryable): Queryable => ({
-    query: async (text, params) => {
-      sql.push(text);
-      return hide.test(text) ? { rows: [], affected: 0 } : q.query(text, params);
-    },
-    exec: (text) => q.exec(text),
-  });
-  return {
-    ...stale(db),
-    sql,
-    transaction: (work) => db.transaction((tx) => work(stale(tx))),
-    close: () => db.close(),
-  };
-}
 
 describe("the bootstrap admin", () => {
   let test: TestDb;

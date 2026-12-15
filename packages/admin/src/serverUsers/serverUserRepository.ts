@@ -2,6 +2,7 @@ import { Companion, randomId } from "@recipe-book/shared";
 import { type } from "arktype";
 import type { ReadonlyDeep } from "type-fest";
 import type { Queryable } from "../db/db.ts";
+import { isUniqueViolation } from "../db/errors.ts";
 import { containsPattern } from "../db/like.ts";
 import { readRow, readRows } from "../db/rows.ts";
 import { AdminRole, type Grant, GrantScope } from "../permissions/grant.ts";
@@ -79,6 +80,15 @@ export type NewServerUser = {
   created_by?: ServerUserId;
 };
 
+/**
+ * Whether `error` is an insert refused because another server user holds the username: what an
+ * insert meets when someone else made it between a caller's lookup and its insert.
+ */
+export function isUsernameTaken(error: unknown): boolean {
+  return isUniqueViolation(error, "server_users_username_key");
+}
+
+/** Adds a server user. Rejects when the username is taken (see {@link isUsernameTaken}). */
 export async function insertServerUser(
   q: Queryable,
   user: ReadonlyDeep<NewServerUser>,

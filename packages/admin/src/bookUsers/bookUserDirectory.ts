@@ -26,10 +26,11 @@ export interface BookUserDirectory {
   orphanedBooks(id: BookUserId): Promise<OrphanedBook[]>;
   /**
    * Removes the book user from this server: their account, username, passkey counters, waiting
-   * device requests and book roles, and every book they are the only owner of. Their devices keep
-   * their own copies.
+   * device requests, book roles and requests for one, and every book they are the only owner of.
+   * Their devices keep their own copies. Returns the ids of the books it deleted, which can differ
+   * from what {@link orphanedBooks} said a moment before (an owner added meanwhile keeps a book).
    */
-  remove(id: BookUserId): Promise<void>;
+  remove(id: BookUserId): Promise<string[]>;
 }
 
 /** What the sync server tells the admin database as book users come and go. */

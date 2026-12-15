@@ -21,9 +21,10 @@ export function createBookUserDirectory(auth: AuthServices, books: BookService):
     orphanedBooks: (id) => books.orphanedBooks(id),
     async remove(id) {
       // Books first: a user whose account is gone can no longer be named a member of anything
-      await books.removeUser(id);
+      const deleted = await books.removeUser(id);
       await auth.device_requests.clear(id);
       await auth.users.remove(id);
+      return deleted;
     },
   };
 }

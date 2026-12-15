@@ -53,20 +53,30 @@ const LinkCodeRow = Companion(
   type({ server_user_id: ServerUserId.type, created_by: "string", expires_at: "number.epoch" }),
 );
 
-/** Spends a code: the server user it links to, or `undefined` when it is wrong, used or expired. */
+/**
+ * What spending a code found: the server user it links to; `expired`, a real code past its time
+ * (not a guess, so callers need not count it against the person); or `unknown`, a code that is
+ * wrong, already used, or expired and since purged.
+ */
+export type LinkCodeRedemption =
+  | { status: "redeemed"; server_user_id: ServerUserId; created_by: string }
+  | { status: "expired" }
+  | { status: "unknown" };
+
+/** Spends a code. An expired code is spent too, so it is reported once. */
 export async function redeemLinkCode(
   q: Queryable,
   code: string,
   now: number,
-): Promise<{ server_user_id: ServerUserId; created_by: string } | undefined> {
+): Promise<LinkCodeRedemption> {
   const result = await q.query(
     "DELETE FROM link_codes WHERE code_hash = $1 RETURNING server_user_id, created_by, expires_at",
     [hashToken(normalizeLinkCode(code))],
   );
   const row = readRow(LinkCodeRow, result.rows);
-  return row === undefined || row.expires_at <= now
-    ? undefined
-    : { server_user_id: row.server_user_id, created_by: row.created_by };
+  if (row === undefined) return { status: "unknown" };
+  if (row.expires_at <= now) return { status: "expired" };
+  return { status: "redeemed", server_user_id: row.server_user_id, created_by: row.created_by };
 }
 
 /** Forgets expired codes. */

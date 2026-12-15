@@ -25,6 +25,7 @@ import {
   getGrant,
   getServerUser,
   insertServerUser,
+  isUsernameTaken,
   listGrants,
   removeGrant,
   type ServerUser,
@@ -41,7 +42,7 @@ import {
 } from "../adminRequest.ts";
 import { html, type SafeHtml } from "../html.ts";
 import { errorPage, page } from "../layout.ts";
-import { formatTime, granteeOf, sessionOf } from "./common.ts";
+import { formatTime, granteeOf, loadGrantee, sessionOf } from "./common.ts";
 import { readRows } from "../../db/rows.ts";
 
 const GiveRoleForm = Companion("GiveRoleForm", type({ username: "string", grant: "string" }));
@@ -245,7 +246,7 @@ export function createAdminPagesRouter(deps: AdminAppDependencies): Router {
     const existing = await findServerUserByUsername(deps.db, username);
 
     if (existing !== undefined) {
-      const grantee = granteeOf(context, existing, await listGrants(deps.db, existing.id));
+      const grantee = await loadGrantee(deps.db, context, existing);
       if (!canGrant(context.grants, grantee, grant, context.groupsOf)) return refused();
       const token = await deps.db.transaction(async (tx) => {
         await addGrant(tx, existing.id, grant, context.user.id, at);
@@ -298,23 +299,45 @@ export function createAdminPagesRouter(deps: AdminAppDependencies): Router {
     if (!canCreateAdmins(context.grants) || !canGrant(context.grants, newcomer, grant, groupsOf)) {
       return refused();
     }
-    const { user, token } = await deps.db.transaction(async (tx) => {
-      const created = await insertServerUser(tx, { id, username, created_by: context.user.id }, at);
-      if (groupId !== undefined) await addGroupMember(tx, groupId, id, context.user.id, at);
-      await addGrant(tx, id, grant, context.user.id, at);
-      await recordAudit(
-        tx,
-        {
-          actor: context.user.id,
-          action: "admin_created",
-          target_kind: "server_user",
-          target_id: id,
-          detail: { username, grant: formatGrant(grant) },
-        },
-        at,
-      );
-      return { user: created, token: await createSetupToken(tx, id, context.user.id, at) };
-    });
+    const made = await deps.db
+      .transaction(async (tx) => {
+        const created = await insertServerUser(
+          tx,
+          { id, username, created_by: context.user.id },
+          at,
+        );
+        if (groupId !== undefined) await addGroupMember(tx, groupId, id, context.user.id, at);
+        await addGrant(tx, id, grant, context.user.id, at);
+        await recordAudit(
+          tx,
+          {
+            actor: context.user.id,
+            action: "admin_created",
+            target_kind: "server_user",
+            target_id: id,
+            detail: { username, grant: formatGrant(grant) },
+          },
+          at,
+        );
+        return { user: created, token: await createSetupToken(tx, id, context.user.id, at) };
+      })
+      // Someone made a server user with this name after the lookup above
+      .catch((error: unknown) => {
+        if (isUsernameTaken(error)) return undefined;
+        throw error;
+      });
+    if (made === undefined) {
+      res
+        .status(409)
+        .send(
+          errorPage(
+            "Give a role",
+            `Someone else just made a server user named ${username}. Try again to give them the role, or choose another username.`,
+          ),
+        );
+      return;
+    }
+    const { user, token } = made;
     res.send(
       setupLinkPage(deps, context, user, token, `Created ${username} with ${formatGrant(grant)}.`),
     );
@@ -333,7 +356,7 @@ export function createAdminPagesRouter(deps: AdminAppDependencies): Router {
         res.status(404).send(errorPage("Take a role", "That grant no longer exists."));
         return;
       }
-      const grantee = granteeOf(context, holder, await listGrants(deps.db, holder.id));
+      const grantee = await loadGrantee(deps.db, context, holder);
       if (!canGrant(context.grants, grantee, grant, context.groupsOf)) {
         res.status(403).send(errorPage("Take a role", "You cannot take that grant."));
         return;
@@ -370,7 +393,7 @@ export function createAdminPagesRouter(deps: AdminAppDependencies): Router {
         res.status(404).send(errorPage("Setup link", "There is no such server user."));
         return;
       }
-      const grantee = granteeOf(context, user, await listGrants(deps.db, user.id));
+      const grantee = await loadGrantee(deps.db, context, user);
       if (!canManageAdmin(context.grants, grantee, context.groupsOf)) {
         res.status(403).send(errorPage("Setup link", "You cannot make a setup link for them."));
         return;

@@ -29,6 +29,7 @@ import {
 
 const SHARED = fixedId(RecipeBookId, "shared");
 const BOBS = fixedId(RecipeBookId, "bobs");
+const BOBS_NOTES = fixedId(RecipeBookId, "bobs-notes");
 
 describe("book users and the admin database", () => {
   let server: TestServer & { adminDb: Db };
@@ -104,9 +105,28 @@ describe("book users and the admin database", () => {
         .expect(409);
       const carol = await signUp(server, testUser("carol", "Carol"), "carol");
       server.clock.now += 16 * 60_000;
-      await asUser(server, carol, "post", "/server-user/link")
+      const answer = await asUser(server, carol, "post", "/server-user/link")
         .send({ code: made.body.code })
         .expect(400);
+      expect(answer.body).toEqual({ error: "That code no longer works. Ask for a new one." });
+    });
+
+    it("does not count an expired code towards the wait for wrong ones", async () => {
+      await serverUserFor(ada, "family");
+      const codes: string[] = [];
+      for (let i = 0; i < 5; i++) {
+        const made = await asUser(server, ada, "post", "/server-user/link-codes").expect(200);
+        codes.push(made.body.code);
+      }
+      server.clock.now += 16 * 60_000;
+      for (const code of codes) {
+        await asUser(server, bob, "post", "/server-user/link").send({ code }).expect(400);
+      }
+
+      const fresh = await asUser(server, ada, "post", "/server-user/link-codes").expect(200);
+      await asUser(server, bob, "post", "/server-user/link")
+        .send({ code: fresh.body.code })
+        .expect(200);
     });
 
     it("waits 15 minutes after five wrong codes", async () => {
@@ -188,7 +208,7 @@ describe("book users and the admin database", () => {
     it("removes a book user: their account, username, roles and the books only they own", async () => {
       await shareBooks();
 
-      await server.directory.remove(ada.user.user_id);
+      expect(await server.directory.remove(ada.user.user_id)).toEqual([SHARED]);
 
       expect(await server.directory.account(ada.user.user_id)).toBeUndefined();
       expect(await server.books.accessOf(SHARED)).toBeUndefined();
@@ -206,6 +226,39 @@ describe("book users and the admin database", () => {
         .set("Cookie", ada.cookie)
         .send({ grant_type: "refresh_token", client_id: CLIENT_ID, delivery: "cookie" })
         .expect(400);
+    });
+
+    it("takes back the requests a removed book user left waiting", async () => {
+      await shareBooks();
+      const notes = new Y.Doc();
+      ensureBookMeta(notes, { id: BOBS_NOTES, name: "Bob's notes" });
+      await syncBook(server, bob, BOBS_NOTES, notes).expect(200);
+      await asUser(server, ada, "post", `/books/${BOBS_NOTES}/requests`)
+        .send({ role: "editor" })
+        .expect(201);
+
+      await server.directory.remove(ada.user.user_id);
+
+      expect((await server.books.accessOf(BOBS_NOTES))?.requests).toEqual({});
+      expect(Object.keys((await server.books.accessOf(BOBS_NOTES))?.members ?? {})).toEqual([
+        bob.user.user_id,
+      ]);
+    });
+
+    it("keeps a book that gained another owner after the console listed it", async () => {
+      await shareBooks();
+      expect(await server.directory.orphanedBooks(ada.user.user_id)).toEqual([
+        { book_id: SHARED, other_members: 1 },
+      ]);
+      await asUser(server, ada, "put", `/books/${SHARED}/members/${bob.user.user_id}`)
+        .send({ role: "owner" })
+        .expect(200);
+
+      expect(await server.directory.remove(ada.user.user_id)).toEqual([]);
+
+      expect(Object.keys((await server.books.accessOf(SHARED))?.members ?? {})).toEqual([
+        bob.user.user_id,
+      ]);
     });
   });
 });

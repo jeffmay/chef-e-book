@@ -13,7 +13,7 @@ import {
   listGroups,
   removeGroupMember,
 } from "../../serverUsers/groups.ts";
-import { findServerUserByUsername, listGrants } from "../../serverUsers/serverUserRepository.ts";
+import { findServerUserByUsername } from "../../serverUsers/serverUserRepository.ts";
 import { GroupId, ServerUserId } from "../../types/ids.ts";
 import {
   type AdminAppDependencies,
@@ -24,7 +24,14 @@ import {
 } from "../adminRequest.ts";
 import { html } from "../html.ts";
 import { errorPage, page } from "../layout.ts";
-import { formatTime, granteeOf, notFound, refused, serverUserTarget, sessionOf } from "./common.ts";
+import {
+  formatTime,
+  loadGrantee,
+  notFound,
+  refused,
+  serverUserTarget,
+  sessionOf,
+} from "./common.ts";
 
 const NewGroupForm = Companion("NewGroupForm", type({ name: "string", "join?": "string" }));
 const AddMemberForm = Companion("AddMemberForm", type({ username: "string" }));
@@ -254,11 +261,7 @@ export function createGroupPagesRouter(deps: AdminAppDependencies): Router {
     // One answer for "no such user" and "not yours to add", so the form never tells which exist
     if (
       member === undefined ||
-      !canAddGroupMember(
-        context.grants,
-        group.id,
-        granteeOf(context, member, await listGrants(deps.db, member.id)),
-      )
+      !canAddGroupMember(context.grants, group.id, await loadGrantee(deps.db, context, member))
     ) {
       return refused(res, "Add member", "You cannot add that server user to this group.");
     }

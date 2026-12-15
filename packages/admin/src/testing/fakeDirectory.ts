@@ -12,6 +12,8 @@ export class FakeDirectory implements BookUserDirectory {
   readonly pending = new Map<BookUserId, PendingDevice[]>();
   readonly orphans = new Map<BookUserId, OrphanedBook[]>();
   readonly removed: BookUserId[] = [];
+  /** What `remove` deletes, when it should differ from `orphans` (an owner added meanwhile). */
+  readonly deletesOnRemove = new Map<BookUserId, string[]>();
 
   async account(id: BookUserId) {
     return this.accounts.get(id);
@@ -37,9 +39,12 @@ export class FakeDirectory implements BookUserDirectory {
   }
 
   async remove(id: BookUserId) {
+    const deleted =
+      this.deletesOnRemove.get(id) ?? (this.orphans.get(id) ?? []).map((book) => book.book_id);
     this.removed.push(id);
     this.accounts.delete(id);
     this.bookRoles.delete(id);
     this.pending.delete(id);
+    return deleted;
   }
 }

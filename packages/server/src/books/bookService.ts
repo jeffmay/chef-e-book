@@ -261,24 +261,31 @@ export class BookService {
   }
 
   /**
-   * Takes `userId` off every book on this server. A book they are the only owner of is deleted
-   * from this server (its document and access list), since a book always keeps an owner; members'
-   * devices keep their copies. Returns the ids of the books deleted.
+   * Takes `userId` off every book on this server, with any request of theirs still waiting. A book
+   * they are the only owner of is deleted from this server (its document and access list), since a
+   * book always keeps an owner; members' devices keep their copies. Each book is decided under its
+   * lock, so an owner added since {@link orphanedBooks} was read keeps the book. Returns the ids of
+   * the books deleted.
    */
   async removeUser(userId: UserId): Promise<string[]> {
     const deleted: string[] = [];
-    for (const { book_id } of await this.access.booksOf(userId)) {
+    for (const book_id of await this.access.booksNaming(userId)) {
       const removed = await this.locks.run(book_id, async () => {
         const previous = await this.access.get(book_id);
-        const member = previous?.members[userId];
-        if (previous === undefined || member === undefined) return false;
-        if (member.role === "owner" && ownerCount(previous) === 1) {
+        if (previous === undefined) return false;
+        const member = previous.members[userId];
+        if (member?.role === "owner" && ownerCount(previous) === 1) {
           await this.access.remove(book_id, previous);
           await this.books.delete(book_id);
           return true;
         }
+        const theirs = Object.entries(previous.requests)
+          .filter(([, request]) => request.user_id === userId)
+          .map(([id]) => id);
+        if (member === undefined && theirs.length === 0) return false;
         const access = structuredClone(previous);
         delete access.members[userId];
+        for (const id of theirs) delete access.requests[id];
         await this.saveAccess(book_id, { ...access, updated_at: this.now() }, previous);
         return false;
       });
