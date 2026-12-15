@@ -30,6 +30,7 @@ export * from "./serverUsers/serverUserRepository.ts";
 export * from "./types/ids.ts";
 export * from "./bookUsers/bookUserDirectory.ts";
 export * from "./bookUsers/bookUserRepository.ts";
+export * from "./bookUsers/ensureServerUser.ts";
 export * from "./bookUsers/linkCodes.ts";
 export * from "./serverUsers/admins.ts";
 export { AttemptLimiter, type AttemptLimiterOptions } from "./web/attemptLimiter.ts";

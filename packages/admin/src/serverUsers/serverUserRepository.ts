@@ -94,9 +94,33 @@ export async function insertServerUser(
   user: ReadonlyDeep<NewServerUser>,
   now: number,
 ): Promise<ServerUser> {
+  const inserted = await insertServerUserRow(q, user, now, "");
+  if (inserted === undefined) throw new Error("Inserting a server user returned nothing");
+  return inserted;
+}
+
+/**
+ * Adds a server user, or answers `undefined` when the username is taken, even by a writer that
+ * committed a moment ago. Unlike a refused insert, this leaves a transaction usable, so a caller
+ * can try another name in the same one.
+ */
+export async function insertServerUserIfFree(
+  q: Queryable,
+  user: ReadonlyDeep<NewServerUser>,
+  now: number,
+): Promise<ServerUser | undefined> {
+  return insertServerUserRow(q, user, now, "ON CONFLICT (username) DO NOTHING");
+}
+
+async function insertServerUserRow(
+  q: Queryable,
+  user: ReadonlyDeep<NewServerUser>,
+  now: number,
+  onConflict: "" | "ON CONFLICT (username) DO NOTHING",
+): Promise<ServerUser | undefined> {
   const result = await q.query(
     `INSERT INTO server_users (id, username, password_hash, totp_secret_enc, totp_confirmed_at, totp_last_step, is_bootstrap, created_at, created_by)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING ${SERVER_USER_COLUMNS}`,
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ${onConflict} RETURNING ${SERVER_USER_COLUMNS}`,
     [
       user.id ?? randomId(ServerUserId),
       user.username,
@@ -109,9 +133,7 @@ export async function insertServerUser(
       user.created_by ?? null,
     ],
   );
-  const inserted = readRow(ServerUser, result.rows);
-  if (inserted === undefined) throw new Error("Inserting a server user returned nothing");
-  return inserted;
+  return readRow(ServerUser, result.rows);
 }
 
 export async function getServerUser(

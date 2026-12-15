@@ -201,6 +201,8 @@ names.
   `endAdminSessions`. Rows keep the database's `null`s. `insertServerUser` rejects a taken
   username; a page that looked the name up first turns that rejection (`isUsernameTaken`) into the
   answer its lookup would have given, since another admin can make the name in between.
+  `insertServerUserIfFree` answers `undefined` instead (`ON CONFLICT DO NOTHING`), which leaves a
+  transaction usable for another try.
 - **Grants and permissions** (`permissions/`): `AdminRole` (`monitor < maintainer < manager <
 owner`), `GrantScope` (`global | group | server_user`) and `Grant`, written `role/*`,
   `role/group:<id>`, `role/server_user:<id>` (`parseGrant` / `formatGrant`). `roleOn(grants,
@@ -312,8 +314,10 @@ target)` is the highest role among the grants that reach a `PermissionTarget` (a
   against PGlite served over the Postgres wire protocol by `@electric-sql/pglite-socket`) and
   `migratedTestDb()` (and `migratedPgTestDb()`). Adapter tests, and repository and page tests whose
   SQL production runs through `pg`, run on both with `describe.each(MIGRATED_ADAPTERS)`.
-  `testing/staleView.ts` wraps a database so chosen lookups find nothing, as if another writer
-  committed just after them: how the tests reach the races that unique constraints catch.
+  `testing/staleView.ts` wraps a database so chosen lookups (the first `times` of them) find
+  nothing, as if another writer committed just after them: how the tests reach races. The PGlite
+  socket server behind `pgTestDb` runs one connection at a time, so concurrent calls there never
+  interleave; a test of a lock checks that it is taken first.
 
 ### Server Authentication (`packages/server/src/auth/`)
 
@@ -367,7 +371,8 @@ Bearer` or the cookies, checks the token against the server's clock, and stores 
   `GET /` carries `licensed` and the running `licenses` (`admin/serverUsers.ts`,
   `serverUserSummary`). Asking for a license (`routes/licenseRoutes.ts`): `GET /license-kinds`,
   `GET|POST /contacts` (a book user's first contact makes their server user, named after the
-  username, `ensureServerUser`; at most five codes per 15 minutes), `POST /contacts/:id/verify`,
+  username, `ensureServerUser` in `admin/src/bookUsers/`, under an advisory lock on the book user
+  so contacts sent at once make one; at most five codes per 15 minutes), `POST /contacts/:id/verify`,
   `DELETE /contacts/:id`, `GET|POST /license-requests` (needs a verified contact) and
   `DELETE /license-requests/:id`. `GET /books/:id/access` members carry `licensed`. `UserServerApi`
   has a method for each, and the web tests' fake server follows the same rules
