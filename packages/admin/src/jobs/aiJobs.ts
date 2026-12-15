@@ -1,4 +1,11 @@
-import { AiJobKind, AiJobState, BookUserId, Companion, randomId } from "@recipe-book/shared";
+import {
+  AiJobKind,
+  AiJobState,
+  BookUserId,
+  Companion,
+  EnumCompanion,
+  randomId,
+} from "@recipe-book/shared";
 import { type } from "arktype";
 import type { Queryable } from "../db/db.ts";
 import { readRow, readRows } from "../db/rows.ts";
@@ -132,29 +139,49 @@ export async function listAiJobs(q: Queryable, filter: AiJobFilter = {}): Promis
   return readRows(AiJob, result.rows);
 }
 
-/** The states a job may move to from each state. `stopped`, `done` and `failed` are final. */
-const NEXT_STATES: Record<AiJobState, readonly AiJobState[]> = {
-  running: ["paused", "stopped", "done", "failed"],
-  paused: ["running", "stopped", "done", "failed"],
-  stopped: [],
-  done: [],
-  failed: [],
+/** What can happen to a job: an admin pauses, resumes or stops it; its book user finishes it. */
+export const AiJobEvent = EnumCompanion("AiJobEvent", [
+  "pause",
+  "resume",
+  "stop",
+  "finish",
+  "fail",
+]);
+export type AiJobEvent = typeof AiJobEvent.type.infer;
+
+/**
+ * A job's lifecycle as a state machine: for each event, the states it can happen in and the state
+ * it leads to. `stopped`, `done` and `failed` are final, since no event leads out of them. The
+ * machine's state is `ai_jobs.state`, which `applyAiJobEvent` moves with one conditional `UPDATE`,
+ * so instances that race to change a job agree on what happened.
+ */
+export const AI_JOB_TRANSITIONS: Readonly<
+  Record<AiJobEvent, { readonly from: readonly AiJobState[]; readonly to: AiJobState }>
+> = {
+  pause: { from: ["running"], to: "paused" },
+  resume: { from: ["paused"], to: "running" },
+  stop: { from: ["running", "paused"], to: "stopped" },
+  finish: { from: ["running", "paused"], to: "done" },
+  fail: { from: ["running", "paused"], to: "failed" },
 };
 
-/** Moves a job to `state`. False when there is no such job or it cannot move there. */
-export async function setAiJobState(
+/** The state `event` moves a job in `state` to, or `undefined` when it cannot happen there. */
+export function nextAiJobState(state: AiJobState, event: AiJobEvent): AiJobState | undefined {
+  const { from, to } = AI_JOB_TRANSITIONS[event];
+  return from.includes(state) ? to : undefined;
+}
+
+/** Applies `event` to a job. False when there is no such job or the event cannot happen in its state. */
+export async function applyAiJobEvent(
   q: Queryable,
   id: AiJobId,
-  state: AiJobState,
+  event: AiJobEvent,
   now: number,
 ): Promise<boolean> {
-  const from = Object.entries(NEXT_STATES)
-    .filter(([, next]) => next.includes(state))
-    .map(([name]) => name);
-  if (from.length === 0) return false;
+  const { from, to } = AI_JOB_TRANSITIONS[event];
   const result = await q.query(
     "UPDATE ai_jobs SET state = $2, updated_at = $3 WHERE id = $1 AND state = ANY($4::text[])",
-    [id, state, now, from],
+    [id, to, now, [...from]],
   );
   return result.affected === 1;
 }
@@ -185,7 +212,11 @@ export type AiStepOutcome = {
   answer_tokens: number;
 };
 
-/** Records how a step ended, and adds its tokens to the job's. */
+/**
+ * Records how a step ended, and adds its tokens to the job's, whether it answered or failed: they
+ * are what the model reports it used, so a malformed answer counts (the model did the work), while
+ * a step that never reached the model, or was stopped or timed out mid-answer, reports none.
+ */
 export async function finishAiJobStep(
   q: Queryable,
   jobId: AiJobId,
@@ -297,9 +328,10 @@ export async function sweepAiJobs(
   now: number,
   options: { idleBefore: number; resultsBefore: number },
 ): Promise<{ finished: number; cleared: number }> {
+  const { from, to } = AI_JOB_TRANSITIONS.finish;
   const finished = await q.query(
-    "UPDATE ai_jobs SET state = 'done', updated_at = $1 WHERE state IN ('running', 'paused') AND updated_at < $2",
-    [now, options.idleBefore],
+    "UPDATE ai_jobs SET state = $3, updated_at = $1 WHERE state = ANY($4::text[]) AND updated_at < $2",
+    [now, options.idleBefore, to, [...from]],
   );
   const cleared = await q.query(
     "UPDATE ai_jobs SET results_deleted_at = $1 WHERE results_deleted_at IS NULL AND created_at < $2",

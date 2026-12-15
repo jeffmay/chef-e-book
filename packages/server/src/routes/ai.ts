@@ -6,7 +6,7 @@ import {
   getAiJob,
   getBookUser,
   GroupId,
-  setAiJobState,
+  applyAiJobEvent,
 } from "@recipe-book/admin";
 import {
   type AiFailureReason,
@@ -119,35 +119,41 @@ export function createAiRouter(runner: AiRunner, jobs?: AiJobOptions): Router {
       }
       const { user_id } = authOf(req);
       const now = options.now();
-      const admission = await admitAiJob(options.db, user_id, groupId, now);
-      if (!admission.ok && options.requireLicense) {
+      // Admitted and created in one transaction, which holds the group's lock until the job is in
+      const started = await options.db.transaction(async (tx) => {
+        const admission = await admitAiJob(tx, user_id, groupId, now);
+        if (!admission.ok && options.requireLicense) return admission;
+        const serverUserId = admission.ok
+          ? admission.server_user_id
+          : ((await getBookUser(tx, user_id))?.server_user_id ?? undefined);
+        const jobId = await createAiJob(
+          tx,
+          {
+            kind: body.kind,
+            book_user_id: user_id,
+            server_user_id: serverUserId,
+            group_id: admission.ok ? admission.license.group_id : undefined,
+            license_id: admission.ok ? admission.license.id : undefined,
+            book_id: body.book_id,
+            book_name: body.book_name,
+            model: runner.model,
+          },
+          now,
+        );
+        const reply: StartAiJobResponse = {
+          job_id: jobId,
+          group_name: admission.ok ? admission.license.group_name : null,
+          license_name: admission.ok ? admission.kind.name : null,
+        };
+        return { ok: true as const, reply };
+      });
+      if (!started.ok) {
         res
-          .status(FAILURE_STATUS[admission.reason])
-          .json({ error: admission.message, reason: admission.reason });
+          .status(FAILURE_STATUS[started.reason])
+          .json({ error: started.message, reason: started.reason });
         return;
       }
-      const serverUserId = admission.ok
-        ? admission.server_user_id
-        : ((await getBookUser(options.db, user_id))?.server_user_id ?? undefined);
-      const jobId = await createAiJob(
-        options.db,
-        {
-          kind: body.kind,
-          book_user_id: user_id,
-          server_user_id: serverUserId,
-          group_id: admission.ok ? admission.license.group_id : undefined,
-          license_id: admission.ok ? admission.license.id : undefined,
-          book_id: body.book_id,
-          book_name: body.book_name,
-          model: runner.model,
-        },
-        now,
-      );
-      const reply: StartAiJobResponse = {
-        job_id: jobId,
-        group_name: admission.ok ? admission.license.group_name : null,
-        license_name: admission.ok ? admission.kind.name : null,
-      };
+      const { reply } = started;
       res.status(201).json(reply);
     });
 
@@ -170,10 +176,10 @@ export function createAiRouter(runner: AiRunner, jobs?: AiJobOptions): Router {
       }
       const job = await ownJob(authOf(req).user_id, req.params["id"], res);
       if (job === undefined) return;
-      await setAiJobState(
+      await applyAiJobEvent(
         options.db,
         job.id,
-        body.failed === true ? "failed" : "done",
+        body.failed === true ? "fail" : "finish",
         options.now(),
       );
       res.json({ state: (await getAiJob(options.db, job.id))?.state ?? job.state });
