@@ -210,6 +210,12 @@ status), and adds `.env.example` entries along with their template tests.
   group, so an owner of a group makes admins only inside it. An admin who still needs setup, or any
   admin the actor may manage, can be given a new setup link. Groups show on `/admins`; licenses join
   them in PR 5. An `/audit` page (any role over `*`) shows the latest 200 entries.
+- After review: a cookie that is not valid percent-encoding counts as none instead of failing
+  every page. `allowChange` now always needs the session, and login and setup links use
+  `allowChangeBeforeLogin` (the origin check alone), so a new form without a session has to
+  choose it by name. `ADMIN_TRUST_PROXY` (default `loopback`) names the proxies whose
+  `X-Forwarded-For` the address lockout believes, so admins behind one proxy are not one address.
+  The lockout stays in memory, per instance.
 
 **4. `server-admin-04-directory-and-groups`: book users, server users, links, groups**
 

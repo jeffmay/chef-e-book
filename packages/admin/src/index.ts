@@ -31,5 +31,10 @@ export * from "./types/ids.ts";
 export * from "./serverUsers/admins.ts";
 export * from "./serverUsers/groups.ts";
 export * from "./serverUsers/setupTokens.ts";
-export { type AdminAppDependencies, createAdminApp } from "./web/createAdminApp.ts";
+export {
+  type AdminAppDependencies,
+  createAdminApp,
+  DEFAULT_TRUST_PROXY,
+} from "./web/createAdminApp.ts";
 export { html, raw, SafeHtml } from "./web/html.ts";
+export { TrustProxy } from "./web/trustProxy.ts";

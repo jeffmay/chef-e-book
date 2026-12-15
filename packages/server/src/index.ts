@@ -57,10 +57,12 @@ app.listen(config.PORT, () => {
 });
 
 if (consoleOpen) {
-  createAdminApp({ db: adminDb, box: secretBox, publicUrl: config.ADMIN_PUBLIC_URL }).listen(
-    config.ADMIN_PORT,
-    () => {
-      console.log(`Recipe Book admin console listening on port ${config.ADMIN_PORT}`);
-    },
-  );
+  createAdminApp({
+    db: adminDb,
+    box: secretBox,
+    publicUrl: config.ADMIN_PUBLIC_URL,
+    trustProxy: config.ADMIN_TRUST_PROXY,
+  }).listen(config.ADMIN_PORT, () => {
+    console.log(`Recipe Book admin console listening on port ${config.ADMIN_PORT}`);
+  });
 }

@@ -9,6 +9,9 @@ export type { AdminAppDependencies } from "./adminRequest.ts";
 
 const STYLESHEET = new URL("./admin.css", import.meta.url);
 
+/** A proxy on the same machine, such as one that ends TLS in front of the console. */
+export const DEFAULT_TRUST_PROXY = "loopback";
+
 /**
  * The admin console, served on its own port (`ADMIN_PORT`) beside the sync server: server-rendered
  * pages and plain forms, no script. Every page but login and setup needs a console session.
@@ -16,7 +19,7 @@ const STYLESHEET = new URL("./admin.css", import.meta.url);
 export function createAdminApp(deps: AdminAppDependencies): Express {
   const app = express();
   app.disable("x-powered-by");
-  app.set("trust proxy", "loopback");
+  app.set("trust proxy", deps.trustProxy ?? DEFAULT_TRUST_PROXY);
   const stylesheet = readFile(STYLESHEET, "utf8");
 
   app.use((_req: Request, res: Response, next: NextFunction) => {

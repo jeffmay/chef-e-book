@@ -17,6 +17,7 @@ import {
   type ConsoleKit,
 } from "../../testing/consoleKit.ts";
 import { GroupId, type ServerUserId } from "../../types/ids.ts";
+import { createAdminApp } from "../createAdminApp.ts";
 
 const FAMILY = fixedId(GroupId, "family");
 const Action = Companion("Action", type({ action: "string" }));
@@ -120,6 +121,38 @@ describe("the admin console", () => {
       await postLogin({ username: "root", password: TEST_PASSWORD, code: kit.code() }).expect(303);
     });
 
+    it("locks an address out after twenty failures, telling admins apart behind a trusted proxy", async () => {
+      await kit.makeAdmin("root", ["owner/*"]);
+      const failFrom = (address: string, username: string) =>
+        request(kit.app)
+          .post("/login")
+          .set("Origin", CONSOLE_URL)
+          .set("X-Forwarded-For", address)
+          .type("form")
+          .send({ username, password: "wrong", code: "000000" });
+
+      // Supertest connects from 127.0.0.1, a proxy the console trusts by default
+      for (let i = 0; i < 20; i++) await failFrom("203.0.113.7", `guess${i}`).expect(401);
+
+      await failFrom("203.0.113.7", "root").expect(429);
+      await failFrom("198.51.100.2", "root").expect(401);
+    });
+
+    it("counts every visitor behind a proxy it does not trust as the proxy", async () => {
+      const app = createAdminApp({ ...kit.deps, trustProxy: "10.0.0.0/8" });
+      const failFrom = (address: string, username: string) =>
+        request(app)
+          .post("/login")
+          .set("Origin", CONSOLE_URL)
+          .set("X-Forwarded-For", address)
+          .type("form")
+          .send({ username, password: "wrong", code: "000000" });
+
+      for (let i = 0; i < 20; i++) await failFrom(`203.0.113.${i}`, `guess${i}`).expect(401);
+
+      await failFrom("198.51.100.2", "root").expect(429);
+    });
+
     it("refuses a login posted from another site", async () => {
       await kit.makeAdmin("root", ["owner/*"]);
       const form = { username: "root", password: TEST_PASSWORD, code: kit.code() };
@@ -131,6 +164,12 @@ describe("the admin console", () => {
     it("sends a visitor with no session to the login page", async () => {
       await request(kit.app).get("/admins").expect(303).expect("Location", "/login");
       await request(kit.app).get("/").set("Cookie", "chefe_admin=forged").expect(303);
+      await request(kit.app)
+        .get("/")
+        .set("Cookie", "chefe_admin=%ZZ")
+        .expect(303)
+        .expect("Location", "/login");
+      await request(kit.app).post("/logout").set("Cookie", "chefe_admin=%E0%A4%A").expect(403);
     });
 
     it("ends the session on logout", async () => {
@@ -206,6 +245,13 @@ describe("the admin console", () => {
         code: totpCode(secret, kit.now()),
         sealed_secret: sealed,
       };
+      await request(kit.app)
+        .post(`/setup/${token}`)
+        .set("Origin", "https://evil.example")
+        .type("form")
+        .send(form)
+        .expect(403);
+      await request(kit.app).post(`/setup/${token}`).type("form").send(form).expect(403);
       await request(kit.app)
         .post(`/setup/${token}`)
         .set("Origin", CONSOLE_URL)

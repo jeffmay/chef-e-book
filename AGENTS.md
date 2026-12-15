@@ -241,11 +241,17 @@ target)` is the highest role among the grants that reach a `PermissionTarget` (a
     `Secure`, `SameSite=Strict`, 12 hours), stored as its SHA-256 in `admin_sessions` with the
     session's CSRF token. `createRequireAdmin` lets a request through only for a live session of a
     server user who is not disabled, has a password and TOTP, and holds a grant; `adminOf(req)` gives
-    the `AdminContext` (user, grants, memberships, `groupsOf`, `csrf`). Every change goes through
-    `allowChange`: `Origin` must be `ADMIN_PUBLIC_URL`'s, and a logged-in form must carry `_csrf`.
+    the `AdminContext` (user, grants, memberships, `groupsOf`, `csrf`). A cookie that is not valid
+    percent-encoding counts as none. Every logged-in change goes through `allowChange`: `Origin`
+    must be `ADMIN_PUBLIC_URL`'s, and the form must carry `_csrf`. Login and setup links have no
+    session yet, so they use `allowChangeBeforeLogin`, the origin check alone (a form posted from
+    another site carries that site's `Origin`, and none is refused).
   - **Login** (`pages/loginPages.ts`): username, password and a TOTP code, each code once
     (`useTotpStep`); every failure gives the same answer, and `AttemptLimiter` locks a username after
-    5 failures and an address after 20, for 15 minutes (in memory, per instance). `/setup/:token`
+    5 failures and an address after 20, for 15 minutes (in memory, per instance). The address is
+    the one `X-Forwarded-For` gives through the proxies `ADMIN_TRUST_PROXY` lists (`loopback` by
+    default; `TrustProxy` in `web/trustProxy.ts` checks it), so behind a proxy it does not list
+    every admin shares one address. `/setup/:token`
     (`serverUsers/setupTokens.ts`: hashed, one use, 7 days) sets a password and enrolls TOTP; the
     secret travels in the form sealed by the `SecretBox`. Never for the bootstrap admin.
   - **Admins** (`pages/adminPages.ts`): `/` (your roles), `/admins` (server users holding a grant

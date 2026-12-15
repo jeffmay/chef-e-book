@@ -20,12 +20,19 @@ import type { GroupId, ServerUserId } from "../types/ids.ts";
 import { html, type SafeHtml } from "./html.ts";
 import { errorPage } from "./layout.ts";
 import { clearSessionCookie, findSession, readCookie, SESSION_COOKIE } from "./sessions.ts";
+import type { TrustProxy } from "./trustProxy.ts";
 
 export type AdminAppDependencies = {
   db: Db;
   box: SecretBox;
   /** `ADMIN_PUBLIC_URL`: the only origin changes are accepted from, and the base of links. */
   publicUrl: string;
+  /**
+   * `ADMIN_TRUST_PROXY`: the proxies whose `X-Forwarded-For` names the visitor (Express's
+   * `trust proxy`), comma-separated. Defaults to `loopback`. Logins are locked per address, so
+   * behind a proxy that is not trusted every admin shares the proxy's address.
+   */
+  trustProxy?: TrustProxy;
   now?: () => number;
   /** Cheaper argon2id settings for tests. */
   passwordParams?: Argon2idParams;
@@ -90,25 +97,42 @@ export function createRequireAdmin(deps: AdminAppDependencies): RequestHandler {
   };
 }
 
+function refuseChange(res: Response): false {
+  res.status(403).send(errorPage("Refused", "That form did not come from this console."));
+  return false;
+}
+
 /**
- * Whether a change may go ahead: it comes from the console's own origin (a page on another site
- * cannot post here, even with the cookie) and, for a logged-in form, carries the session's CSRF
- * token. Answers 403 itself when not.
+ * Whether a logged-in admin's change may go ahead: it comes from the console's own origin (a page
+ * on another site cannot post here, even with the cookie) and carries the session's CSRF token.
+ * Answers 403 itself when not.
  */
 export function allowChange(
   req: Request,
   res: Response,
   deps: AdminAppDependencies,
-  context?: AdminContext,
+  context: AdminContext,
 ): boolean {
-  const origin = new URL(deps.publicUrl).origin;
+  if (!allowChangeBeforeLogin(req, res, deps)) return false;
   const body: unknown = req.body;
   const csrf = typeof body === "object" && body !== null ? Reflect.get(body, "_csrf") : undefined;
-  if (req.headers.origin !== origin || (context !== undefined && csrf !== context.csrf)) {
-    res.status(403).send(errorPage("Refused", "That form did not come from this console."));
-    return false;
-  }
-  return true;
+  return csrf === context.csrf || refuseChange(res);
+}
+
+/**
+ * Whether a change posted without a session may go ahead: only logging in and the setup links,
+ * which have no session for a CSRF token to belong to. It must come from the console's own origin.
+ * A browser always sends `Origin` on a form post, and one from another site carries that site's,
+ * so a page elsewhere cannot log a visitor into an account of its choosing (login CSRF). A request
+ * with no `Origin` is refused. A setup link is also guarded by the secret token in its address.
+ * Answers 403 itself when not.
+ */
+export function allowChangeBeforeLogin(
+  req: Request,
+  res: Response,
+  deps: AdminAppDependencies,
+): boolean {
+  return req.headers.origin === new URL(deps.publicUrl).origin || refuseChange(res);
 }
 
 /** The hidden field that carries the CSRF token in a form. */

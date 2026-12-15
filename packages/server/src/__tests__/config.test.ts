@@ -23,6 +23,21 @@ describe("parseServerConfig", () => {
     expect(() => parseServerConfig({ PORT: port })).toThrow(/PORT/);
   });
 
+  it("trusts only a proxy on this machine with the admin console, unless told otherwise", () => {
+    expect(parseServerConfig({}).ADMIN_TRUST_PROXY).toBe("loopback");
+    expect(
+      parseServerConfig({ ADMIN_TRUST_PROXY: "loopback, 10.0.0.0/8,fd00::/8,192.168.1.4" })
+        .ADMIN_TRUST_PROXY,
+    ).toBe("loopback, 10.0.0.0/8,fd00::/8,192.168.1.4");
+  });
+
+  it.each(["", "everyone", "10.0.0.0/33", "fd00::/129", "10.0.0/8", "10.0.0.0/8/1", "true", "1"])(
+    "rejects the admin console proxy %j",
+    (value) => {
+      expect(() => parseServerConfig({ ADMIN_TRUST_PROXY: value })).toThrow(/ADMIN_TRUST_PROXY/);
+    },
+  );
+
   it("rejects an unknown storage engine", () => {
     expect(() => parseServerConfig({ STORAGE_ENGINE: "s3" })).toThrow(/STORAGE_ENGINE/);
   });

@@ -21,6 +21,7 @@ import {
   adminOf,
   type AdminAppDependencies,
   allowChange,
+  allowChangeBeforeLogin,
   createRequireAdmin,
   readForm,
 } from "../adminRequest.ts";
@@ -169,7 +170,7 @@ export function createLoginRouter(deps: AdminAppDependencies): Router {
   });
 
   router.post("/login", async (req: Request, res: Response) => {
-    if (!allowChange(req, res, deps)) return;
+    if (!allowChangeBeforeLogin(req, res, deps)) return;
     const form = readForm(req, res, LoginForm);
     if (form === undefined) return;
     const username = form.username.trim().toLowerCase();
@@ -238,7 +239,7 @@ export function createLoginRouter(deps: AdminAppDependencies): Router {
   });
 
   router.post("/setup/:token", async (req: Request<{ token: string }>, res: Response) => {
-    if (!allowChange(req, res, deps)) return;
+    if (!allowChangeBeforeLogin(req, res, deps)) return;
     const form = readForm(req, res, SetupForm);
     if (form === undefined) return;
     const token = req.params.token;
