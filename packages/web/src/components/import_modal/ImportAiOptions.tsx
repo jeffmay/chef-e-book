@@ -1,5 +1,5 @@
 import type { ServerUrl } from "@recipe-book/shared";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { ReadonlyDeep } from "type-fest";
 import type { AiServerChoice } from "../../hooks/useServerAiStatus.ts";
 import "./ImportAiOptions.css";
@@ -42,6 +42,7 @@ export function ImportAiOptions({
   const available = server !== null;
   const ready = choices.filter((choice) => choice.state === "ready");
   const checking = choices.some((choice) => choice.state === "checking");
+  const uid = useId();
   const useAiRef = useRef<HTMLInputElement>(null);
   const [askedAgain, setAskedAgain] = useState(false);
   // "Check again" goes away once a server answers; focus must not fall out of the dialog with it
@@ -55,7 +56,7 @@ export function ImportAiOptions({
         <input
           ref={useAiRef}
           type="checkbox"
-          id="import-use-server-ai"
+          id={`${uid}-use-ai`}
           checked={useAi && available}
           disabled={!available}
           onChange={(e) => onUseAiChange(e.target.checked)}
@@ -80,9 +81,9 @@ export function ImportAiOptions({
       )}
       {ready.length > 1 && (
         <div className="import-ai-options-server">
-          <label htmlFor="import-ai-server">Server</label>
+          <label htmlFor={`${uid}-server`}>Server</label>
           <select
-            id="import-ai-server"
+            id={`${uid}-server`}
             value={server ?? ""}
             onChange={(e) => {
               const picked = ready.find((choice) => choice.server === e.target.value);
@@ -115,7 +116,7 @@ export function ImportAiOptions({
           <label className="import-ai-options-choice">
             <input
               type="checkbox"
-              id="import-ai-organize"
+              id={`${uid}-organize`}
               checked={organize}
               onChange={(e) => onOrganizeChange(e.target.checked)}
             />
@@ -127,7 +128,7 @@ export function ImportAiOptions({
               <label className="import-ai-options-choice">
                 <input
                   type="checkbox"
-                  id="import-ai-interpret"
+                  id={`${uid}-interpret`}
                   checked={interpret}
                   onChange={(e) => onInterpretChange(e.target.checked)}
                 />
