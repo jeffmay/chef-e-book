@@ -104,7 +104,9 @@ export function ImportAiProgress({
     onDoneRef.current = onDone;
   });
 
-  // Jobs still open when the dialog moves on are finished, failed if the run ended in an error
+  // Jobs still open when the dialog moves on are finished: failed when the person leaves on an
+  // error they did not retry (even one Retry might have got past: the run ended on it, and the
+  // step's error reason on the server says which), done otherwise, including a run left midway
   useEffect(() => {
     const open = jobsRef;
     const failed = failedRef;
