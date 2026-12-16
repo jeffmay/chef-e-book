@@ -789,8 +789,8 @@ An "active session" is a started recipe run. Stored in the `"sessions"` Yjs map 
 - `rating?: number` (0–10, shown as 0–5 stars; the Dashboard sets whole stars with `rateSession`)
 - `session_notes?: string`
 - `review?: SessionReview` — how the completion page left the recipe: `sections`, `skipped_ids`,
-  `estimated_time_seconds`, `seconds_per_ingredient`. Written with `saveSessionReview` and read by
-  the Dashboard's saves. Skipped items stay in `sections` so the
+  `estimated_time_seconds`, `seconds_per_ingredient`. Written by its "Done" button
+  (`saveSessionReview`) and read by the Dashboard's saves. Skipped items stay in `sections` so the
   page can restore them; anything saved leaves them out. A review that cannot be read is dropped,
   not the session
 - `archived_at?: number` — hidden from the Dashboard's history until unarchived (`setSessionArchived`)
@@ -990,7 +990,7 @@ Planned: a search bar over recipes, kitchenware and folders.
 - Attach notes to any sections or section items
 - Auto-grouping ingredients (ex: group by label - solid or liquid)
 - Save as a new version (the "Create new version" checkbox clears the version description and focuses it)
-- With "Create new version" unchecked, "Save updates" replaces the contents of the version being edited (the one viewed at `/recipes/:recipe_id/v/:version_id`, else the latest) and keeps its `id`, `description` and `created_at` (sessions and version links point at the id); no other version changes. The editor keeps the version its sections were seeded from (`source_version`), so a version that arrives while editing is not overwritten, and "Create new version" carries that version's time fields. `saveRecipe` replaces the version with the same id; an id that is no longer stored (deleted while being edited) is put back in `created_at` order, so a caller replacing a version must pass its id. A new recipe's first save writes the form's sections into its first version (`createRecipe` takes `sections` and derives `ingredients` from them). The session summary's "Create a new recipe" uses the same call, passing the time fields too
+- With "Create new version" unchecked, "Save updates" replaces the contents of the version being edited (the one viewed at `/recipes/:recipe_id/v/:version_id`, else the latest) and keeps its `id`, `description` and `created_at` (sessions and version links point at the id); no other version changes. The editor keeps the version its sections were seeded from (`source_version`), so a version that arrives while editing is not overwritten, and "Create new version" carries that version's time fields. `saveRecipe` replaces the version with the same id; an id that is no longer stored (deleted while being edited) is put back in `created_at` order, so a caller replacing a version must pass its id. A new recipe's first save writes the form's sections into its first version (`createRecipe` takes `sections` and derives `ingredients` from them). The Dashboard's "Save as new recipe" uses the same call, passing the time fields too
 - View past versions (version history); each row has a `ButtonMenu` — "Edit" is the default button (opens that version) with "Start" in the chevron menu
 - The header shows the recipe title alone (no "Edit:" prefix; a new recipe shows "New Recipe" only until a title is typed), a compact "⬅︎" back button, and — when editing — a `ButtonMenu` whose default "▶ Start" button starts a session for the version being viewed (or the latest) with "Copy recipe" in the chevron menu
 - Clone and rename recipe (via the header "Copy recipe" action)
@@ -1012,12 +1012,14 @@ Planned: a search bar over recipes, kitchenware and folders.
 **Summary view** (`status: "completed"`, also shown when revisiting an old completed session):
 
 - Total (actual) time from `started_at` → `completed_at`
-- The full `RecipeVersionEditor`, so new ingredients/sections can be added before saving; skipped items render in place with the `--background-danger` diagonal stripes and a floating centered "skipped" tag, plus a "Restore" button (puts the item back into the version) and a "✕" button (removes the row from view) — still-skipped items are removed from any saved version by default
+- The full `RecipeVersionEditor`, so new ingredients/sections can be added; skipped items render in place with the `--background-danger` diagonal stripes and a floating centered "skipped" tag, plus a "Restore" button (puts the item back into the version) and a "✕" button (removes the row from view) — still-skipped items are removed from any saved version by default
 - "Time per ingredient" `DurationEditor` (separated from its label by a vertical rule), defaulting to the resolved config for the session's version
 - "Estimated total time" range slider, clamped to a minimum of instruction durations + per-ingredient time × ingredient count over the _kept_ items (recomputed on restore/dismiss and per-ingredient time changes)
-- Required version description (shared field-error styling)
-- Actions: "Create a new version" (appends to the same recipe with the adjusted time fields), "Create a new recipe" (uses the prefilled new-recipe title input), "Discard recipe version" (navigates away; the completed session is still kept)
-- Both saves own a `usePendingSectionEdits()` registry like the recipe editor page, so either one shows `PendingEditsDialog` when a row is still open rather than dropping that draft; the prompt remembers which save asked for it and runs it once the drafts are resolved
+- A "Done" button stores the review on the session and returns to the Dashboard, which is where it
+  is saved as a version or a new recipe. The page saves nothing to the recipe. Reopening the session
+  shows the stored review
+- "Done" owns a `usePendingSectionEdits()` registry like the recipe editor page, so it shows
+  `PendingEditsDialog` when a row is still open rather than dropping that draft
 
 ### Active Session View (planned — extends the Recipe Session Page)
 

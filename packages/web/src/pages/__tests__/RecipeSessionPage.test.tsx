@@ -2,24 +2,21 @@ import type { Measurement, Recipe, RecipeVersion, Session } from "@recipe-book/s
 import {
   assertDefined,
   assertNotValidationError,
-  collectIngredientItems,
-  collectInstructions,
   completeSession,
   ContainerId,
-  createBookUndoManager,
   createRecipe,
   createSession,
-  DEFAULT_VERSION_DESCRIPTION,
   fixedId,
   getRecipe,
-  getRecipes,
+  getSession,
   IngredientId,
   loadId,
   saveRecipe,
   SectionItemId,
+  type SessionId,
   updateSessionItemState,
 } from "@recipe-book/shared";
-import { act, render, screen } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { TreeNode } from "primereact/treenode";
 import { createElement, type ReactNode } from "react";
@@ -353,54 +350,6 @@ describe("RecipeSessionPage — summary view", () => {
     expect(screen.queryByRole("button", { name: "Restore Mix well" })).not.toBeInTheDocument();
   });
 
-  it("requires a version summary before creating a new version", async () => {
-    const { session } = seedCompletedSession();
-    const user = userEvent.setup();
-    await setup(session.id);
-
-    await user.click(screen.getByRole("button", { name: "Create a new version" }));
-    expect(screen.getByRole("textbox", { name: "Version summary" })).toHaveValue("");
-    expect(screen.getByRole("button", { name: "✔︎ Create a new version" })).toBeDisabled();
-    expect(screen.getByRole("alert")).toHaveTextContent(/version summary is required/i);
-  });
-
-  it("prefills the new recipe name with the current title and forbids reusing it", async () => {
-    const { recipe, session } = seedCompletedSession();
-    const user = userEvent.setup();
-    await setup(session.id);
-
-    await user.click(screen.getByRole("button", { name: "Create a new recipe" }));
-    expect(screen.getByRole("textbox", { name: "New recipe name" })).toHaveValue(recipe.title);
-    expect(screen.getByRole("button", { name: "✔︎ Create a new recipe" })).toBeDisabled();
-    expect(screen.getByRole("alert")).toHaveTextContent(/different from the current recipe/i);
-  });
-
-  it("creates a new version keeping restored items and dropping still-skipped ones", async () => {
-    const { recipe, session } = seedCompletedSession();
-    const user = userEvent.setup();
-    await setup(session.id);
-
-    await user.click(screen.getByRole("button", { name: "Restore Flour" }));
-    await user.click(screen.getByRole("button", { name: "Create a new version" }));
-    await user.type(screen.getByRole("textbox", { name: "Version summary" }), "After session");
-    await user.click(screen.getByRole("button", { name: "✔︎ Create a new version" }));
-
-    const updated = getRecipe(bookDoc, recipe.id);
-    assertNotValidationError(updated);
-    expect(updated.versions).toHaveLength(2);
-    const latest = updated.versions.at(-1);
-    expect(latest?.description).toBe("After session");
-    // Butter was completed and Flour restored; the skipped instruction is dropped.
-    const ingredientIds = collectIngredientItems(latest?.sections ?? []).map(
-      (i) => i.ingredient_id,
-    );
-    expect(ingredientIds).toEqual([BUTTER, FLOUR]);
-    expect(collectInstructions(latest?.sections ?? [])).toHaveLength(0);
-    expect(latest?.seconds_per_ingredient).toBe(120);
-    expect(latest?.estimated_time_seconds).toBe(840);
-    expect(mockNavigate).toHaveBeenCalledWith(`/recipes/${recipe.id}`);
-  });
-
   it("dismissing a skipped row removes it from the editor view", async () => {
     const { session } = seedCompletedSession();
     const user = userEvent.setup();
@@ -419,158 +368,87 @@ describe("RecipeSessionPage — summary view", () => {
     expect(screen.getAllByRole("group", { name: /^Section:/ }).length).toBeGreaterThanOrEqual(2);
   });
 
-  it("creates a new recipe with an auto-generated initial version description", async () => {
+  /** The review stored on the session. */
+  function storedReview(sessionId: SessionId) {
+    const session = getSession(bookDoc, sessionId);
+    assertNotValidationError(session);
+    assertDefined(session.review);
+    return session.review;
+  }
+
+  it("has no save actions, only Done", async () => {
+    const { session } = seedCompletedSession();
+    await setup(session.id);
+
+    expect(screen.getByRole("button", { name: "Done" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /new version/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /new recipe/i })).not.toBeInTheDocument();
+  });
+
+  it("keeps the review on the session and goes to the dashboard on Done", async () => {
     const { recipe, session } = seedCompletedSession();
     const user = userEvent.setup();
     await setup(session.id);
 
-    await user.click(screen.getByRole("button", { name: "Create a new recipe" }));
-    const nameInput = screen.getByRole("textbox", { name: "New recipe name" });
-    await user.clear(nameInput);
-    await user.type(nameInput, "Pancakes (copy)");
-    await user.click(screen.getByRole("button", { name: "✔︎ Create a new recipe" }));
+    await user.click(screen.getByRole("button", { name: "Restore Flour" }));
+    await user.click(screen.getByRole("button", { name: "Done" }));
 
-    const all = getRecipes(bookDoc);
-    expect(all).toHaveLength(2);
-    const copy = all.find((r) => r.title === "Pancakes (copy)");
-    expect(copy).toBeDefined();
-    expect(copy?.versions).toHaveLength(1);
-    expect(copy?.versions[0]?.description).toBe(DEFAULT_VERSION_DESCRIPTION);
-    // Only the completed Butter item survives; skipped items are dropped.
-    expect(
-      collectIngredientItems(copy?.versions[0]?.sections ?? []).map((i) => i.ingredient_id),
-    ).toEqual([BUTTER]);
-    expect(mockNavigate).toHaveBeenCalledWith(`/recipes/${copy?.id}`);
-    // the time fields go with it: the minimum for one 10-minute step and one ingredient
-    expect(copy?.versions[0]).toMatchObject({
-      estimated_time_seconds: expect.any(Number),
-      seconds_per_ingredient: 120,
-    });
-    // the original recipe is untouched
-    const afterCreate = getRecipe(bookDoc, recipe.id);
-    assertNotValidationError(afterCreate);
-    expect(afterCreate.versions).toHaveLength(1);
+    const review = storedReview(session.id);
+    expect(review.skipped_ids).toEqual([ITEM_MIX]);
+    expect(review.seconds_per_ingredient).toBe(120);
+    expect(review.estimated_time_seconds).toBe(840);
+    expect(mockNavigate).toHaveBeenCalledWith("/dashboard");
+    // The recipe itself is untouched.
+    const unchanged = getRecipe(bookDoc, recipe.id);
+    assertNotValidationError(unchanged);
+    expect(unchanged.versions).toHaveLength(1);
   });
 
-  it("makes creating a new recipe a single undo step, with its first version", async () => {
+  it("shows the stored review again when the session is reopened", async () => {
     const { session } = seedCompletedSession();
     const user = userEvent.setup();
+    const view = await setup(session.id);
+
+    await user.click(screen.getByRole("button", { name: "Restore Flour" }));
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    view.unmount();
     await setup(session.id);
-    const undoManager = createBookUndoManager(bookDoc);
-    undoManager.stopCapturing();
 
-    await user.click(screen.getByRole("button", { name: "Create a new recipe" }));
-    const nameInput = screen.getByRole("textbox", { name: "New recipe name" });
-    await user.clear(nameInput);
-    await user.type(nameInput, "Pancakes (copy)");
-    let updates = 0;
-    bookDoc.on("update", () => updates++);
-    await user.click(screen.getByRole("button", { name: "✔︎ Create a new recipe" }));
-
-    // The recipe and its first version were written together…
-    expect(updates).toBe(1);
-    expect(getRecipes(bookDoc)).toHaveLength(2);
-    // …so one Undo removes the whole new recipe, not just its version.
-    act(() => undoManager.undo());
-    expect(getRecipes(bookDoc).map((r) => r.title)).toEqual(["Pancakes"]);
-    undoManager.destroy();
+    expect(screen.queryByRole("button", { name: "Restore Flour" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Restore Mix well" })).toBeInTheDocument();
   });
 
-  it("prompts instead of dropping a row left open when creating a version", async () => {
-    const { recipe, session } = seedCompletedSession();
+  it("prompts instead of dropping a row left open", async () => {
+    const { session } = seedCompletedSession();
     const user = userEvent.setup();
     await setup(session.id);
 
     await user.click(screen.getByRole("button", { name: "Edit text block" }));
     await user.type(screen.getByRole("textbox", { name: "Text block content" }), " overnight");
-    await user.click(screen.getByRole("button", { name: "Create a new version" }));
-    await user.type(screen.getByRole("textbox", { name: "Version summary" }), "After session");
-    await user.click(screen.getByRole("button", { name: "✔︎ Create a new version" }));
+    await user.click(screen.getByRole("button", { name: "Done" }));
 
     expect(screen.getByRole("dialog", { name: "Unsaved row changes" })).toBeInTheDocument();
-    // Nothing is saved until the prompt is answered.
-    const untouched = getRecipe(bookDoc, recipe.id);
-    assertNotValidationError(untouched);
-    expect(untouched.versions).toHaveLength(1);
+    expect(mockNavigate).not.toHaveBeenCalled();
   });
 
-  it("keeps an open row's draft when the prompt accepts it", async () => {
-    const { recipe, session } = seedCompletedSession();
-    const user = userEvent.setup();
-    await setup(session.id);
-
-    await user.click(screen.getByRole("button", { name: "Edit text block" }));
-    await user.type(screen.getByRole("textbox", { name: "Text block content" }), " overnight");
-    await user.click(screen.getByRole("button", { name: "Create a new version" }));
-    await user.type(screen.getByRole("textbox", { name: "Version summary" }), "After session");
-    await user.click(screen.getByRole("button", { name: "✔︎ Create a new version" }));
-    await user.click(screen.getByRole("button", { name: "Accept all changes" }));
-
-    const updated = getRecipe(bookDoc, recipe.id);
-    assertNotValidationError(updated);
-    const saved = updated.versions
-      .at(-1)
-      ?.sections[0]?.contents.find((item) => item.kind === "text_block");
-    expect(saved).toMatchObject({ text: "Let rest overnight" });
-  });
-
-  it("drops an open row's draft when the prompt discards it", async () => {
-    const { recipe, session } = seedCompletedSession();
-    const user = userEvent.setup();
-    await setup(session.id);
-
-    await user.click(screen.getByRole("button", { name: "Edit text block" }));
-    await user.type(screen.getByRole("textbox", { name: "Text block content" }), " overnight");
-    await user.click(screen.getByRole("button", { name: "Create a new version" }));
-    await user.type(screen.getByRole("textbox", { name: "Version summary" }), "After session");
-    await user.click(screen.getByRole("button", { name: "✔︎ Create a new version" }));
-    await user.click(screen.getByRole("button", { name: "Discard all changes" }));
-
-    const updated = getRecipe(bookDoc, recipe.id);
-    assertNotValidationError(updated);
-    const saved = updated.versions
-      .at(-1)
-      ?.sections[0]?.contents.find((item) => item.kind === "text_block");
-    expect(saved).toMatchObject({ text: "Let rest" });
-  });
-
-  it("resolves an open row before creating a new recipe too", async () => {
+  it.each([
+    { button: "Accept all changes", text: "Let rest overnight" },
+    { button: "Discard all changes", text: "Let rest" },
+  ])("resolves an open row with $button before finishing", async ({ button, text }) => {
     const { session } = seedCompletedSession();
     const user = userEvent.setup();
     await setup(session.id);
 
     await user.click(screen.getByRole("button", { name: "Edit text block" }));
     await user.type(screen.getByRole("textbox", { name: "Text block content" }), " overnight");
-    await user.click(screen.getByRole("button", { name: "Create a new recipe" }));
-    const nameInput = screen.getByRole("textbox", { name: "New recipe name" });
-    await user.clear(nameInput);
-    await user.type(nameInput, "Pancakes (copy)");
-    await user.click(screen.getByRole("button", { name: "✔︎ Create a new recipe" }));
-    await user.click(screen.getByRole("button", { name: "Accept all changes" }));
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    await user.click(screen.getByRole("button", { name: button }));
 
-    const copy = getRecipes(bookDoc).find((r) => r.title === "Pancakes (copy)");
-    const saved = copy?.versions[0]?.sections[0]?.contents.find(
+    const saved = storedReview(session.id).sections[0]?.contents.find(
       (item) => item.kind === "text_block",
     );
-    expect(saved).toMatchObject({ text: "Let rest overnight" });
-  });
-
-  it("discards without creating anything", async () => {
-    const { recipe, session } = seedCompletedSession();
-    const user = userEvent.setup();
-    await setup(session.id);
-
-    await user.click(screen.getByRole("button", { name: "Discard recipe version" }));
-    expect(
-      screen.getByText("You will lose all changes to the recipe", { exact: false }),
-    ).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Continue" }));
-
-    expect(mockNavigate).toHaveBeenCalledWith("/recipes");
-    const afterDiscard = getRecipe(bookDoc, recipe.id);
-    assertNotValidationError(afterDiscard);
-    expect(afterDiscard.versions).toHaveLength(1);
-    expect(getRecipes(bookDoc)).toHaveLength(1);
+    expect(saved).toMatchObject({ text });
+    expect(mockNavigate).toHaveBeenCalledWith("/dashboard");
   });
 
   it("defaults the per-ingredient time to the version's own config", async () => {
