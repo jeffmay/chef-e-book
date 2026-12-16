@@ -10,6 +10,7 @@ A local-first single-page web app for creating and managing recipes, with option
 - The sync server runs `.ts` files with plain `node` (type stripping only), so server and shared code must use erasable syntax: no constructor parameter properties, enums or namespaces with values (`erasableSyntaxOnly` makes `npm run typecheck` catch them), and relative imports keep their `.ts` extension. `packages/server/src/__tests__/startup.test.ts` boots the server under `node`
 - ESLint for linting
 - Functional components with hooks for React
+- Companion objects to define named and branded `arktype` schemas
 - Prefer `const x = ... as const satisfies X` over `const x: X = ...` for global constants and in test code, so the IDE shows the actual values on hover while the type is still checked. Keep the annotation where that does not work:
   - the value is not a literal (a call, `new Set(...)`, a function, `null`) or is an empty `[]` / `{}`
   - it implements an interface (adapters, fakes, `*Deps` objects): `satisfies` would narrow its method signatures to the implementation's
