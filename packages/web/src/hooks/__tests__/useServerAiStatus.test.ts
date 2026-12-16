@@ -1,10 +1,10 @@
 import { fixedId, ServerUrl, UserId } from "@recipe-book/shared";
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { fakeUserServer } from "../../server/__tests__/fakeUserServer.ts";
 import { type ServerAi, serverAi } from "../../server/serverAiClient.ts";
 import type { AiServers } from "../useAiServers.ts";
-import { useServerAiStatus } from "../useServerAiStatus.ts";
+import { besideServerName, useServerAiStatus } from "../useServerAiStatus.ts";
 
 const ADA = fixedId(UserId, "ada");
 const LICENSED = ServerUrl.type.assert("https://licensed.example.com");
@@ -92,11 +92,45 @@ describe("useServerAiStatus", () => {
     const { result } = renderHook(() => useServerAiStatus(aiServers));
 
     await waitFor(() =>
-      expect(result.current.choices[0]).toMatchObject({
+      expect(result.current.choices[0]).toEqual({
+        server: LICENSED,
         state: "unusable",
-        reason: expect.stringContaining("Log in to https://licensed.example.com again"),
+        reason: "Log in to it again on your profile to use its AI.",
       }),
     );
+  });
+
+  it("says why it could not ask, without naming the server again", async () => {
+    const { fakes, aiServers } = setUp([LICENSED, OPEN]);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const unreachable = fakes.get(LICENSED);
+    const failing = fakes.get(OPEN);
+    if (unreachable === undefined || failing === undefined) throw new Error("No fake");
+    vi.spyOn(unreachable.api, "aiStatus").mockResolvedValue({
+      ok: false,
+      status: 0,
+      error: `${LICENSED} could not be reached: Failed to fetch`,
+    });
+    vi.spyOn(failing.api, "aiStatus").mockResolvedValue({
+      ok: false,
+      status: 502,
+      error: `${OPEN} answered 502.`,
+    });
+
+    const { result } = renderHook(() => useServerAiStatus(aiServers));
+
+    await waitFor(() =>
+      expect(result.current.choices).toEqual([
+        { server: LICENSED, state: "unusable", reason: "It could not be reached." },
+        { server: OPEN, state: "unusable", reason: "It answered 502." },
+      ]),
+    );
+    // The browser's detail is kept for whoever looks at the console
+    expect(warn).toHaveBeenCalledWith(
+      `Server AI on ${LICENSED}:`,
+      `${LICENSED} could not be reached: Failed to fetch`,
+    );
+    warn.mockRestore();
   });
 
   it("has nothing to ask, and no recheck, without linked servers", () => {
@@ -105,5 +139,20 @@ describe("useServerAiStatus", () => {
     const { result } = renderHook(() => useServerAiStatus(aiServers));
 
     expect(result.current).toEqual({ choices: [] });
+  });
+});
+
+describe("besideServerName", () => {
+  it("rewrites what this app said about the server, and keeps the server's own words", () => {
+    expect(besideServerName(OPEN, `${OPEN} answered 503.`)).toBe("It answered 503.");
+    expect(besideServerName(OPEN, `${OPEN} could not be reached.`)).toBe(
+      "It could not be reached.",
+    );
+    expect(besideServerName(OPEN, `${OPEN} sent an answer this app does not understand: bad`)).toBe(
+      "It sent an answer this app does not understand: bad",
+    );
+    expect(besideServerName(OPEN, "Ollama is not reachable.")).toBe("Ollama is not reachable.");
+    // Another server's name is not this one's
+    expect(besideServerName(OPEN, `${DOWN} answered 503.`)).toBe(`${DOWN} answered 503.`);
   });
 });
