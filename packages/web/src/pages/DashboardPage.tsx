@@ -103,8 +103,10 @@ export function DashboardPage() {
     void navigate(`/recipes/${created.id}`);
   }
 
-  const dialogSession = completed.find((s) => s.id === dialog?.sessionId);
+  const dialogSession = sessions.find((s) => s.id === dialog?.sessionId);
   const dialogRecipe = dialogSession !== undefined ? find(dialogSession).recipe : undefined;
+  // Only a completed session can be saved from.
+  const savingSession = completed.find((s) => s.id === dialog?.sessionId);
 
   return (
     <main className="page-content dashboard-page" aria-label="Dashboard">
@@ -118,7 +120,11 @@ export function DashboardPage() {
           <ul className="dashboard-list">
             {active.slice(0, activeLimit).map((entry) => (
               <li key={entry.session.id}>
-                <ActiveSessionCard {...entry} secondsPerIngredient={secondsPerIngredient} />
+                <ActiveSessionCard
+                  {...entry}
+                  secondsPerIngredient={secondsPerIngredient}
+                  onDelete={() => setDialog({ kind: "delete", sessionId: entry.session.id })}
+                />
               </li>
             ))}
           </ul>
@@ -203,7 +209,7 @@ export function DashboardPage() {
         )}
       </section>
 
-      {dialog?.kind === "version" && dialogSession !== undefined && (
+      {dialog?.kind === "version" && savingSession !== undefined && (
         <SaveSessionDialog
           title="Save as a new version"
           fieldLabel="Version summary"
@@ -211,11 +217,11 @@ export function DashboardPage() {
           validate={(value) =>
             value.trim() === "" ? "A version summary is required to create a new version" : null
           }
-          onSave={(value) => saveVersion(dialogSession, value)}
+          onSave={(value) => saveVersion(savingSession, value)}
           onCancel={() => setDialog(null)}
         />
       )}
-      {dialog?.kind === "recipe" && dialogSession !== undefined && dialogRecipe !== undefined && (
+      {dialog?.kind === "recipe" && savingSession !== undefined && dialogRecipe !== undefined && (
         <SaveSessionDialog
           title="Save as a new recipe"
           fieldLabel="New recipe name"
@@ -226,7 +232,7 @@ export function DashboardPage() {
               ? "Choose a name different from the current recipe"
               : null;
           }}
-          onSave={(value) => saveRecipe(dialogSession, value)}
+          onSave={(value) => saveRecipe(savingSession, value)}
           onCancel={() => setDialog(null)}
         />
       )}
@@ -251,8 +257,11 @@ export function DashboardPage() {
           }}
         >
           <p>
-            The session of {dialogRecipe?.title ?? "a deleted recipe"}, its rating and its checked
-            items will be deleted. Undo cannot bring it back. The recipe is not changed.
+            The session of {dialogRecipe?.title ?? "a deleted recipe"},{" "}
+            {isActiveSession(dialogSession)
+              ? "and its checked items,"
+              : "its rating and its checked items"}{" "}
+            will be deleted. Undo cannot bring it back. The recipe is not changed.
           </p>
         </Modal>
       )}
