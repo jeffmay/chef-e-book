@@ -75,6 +75,12 @@ type AuthenticatedShellProps = ReadonlyDeep<{
   onDeleteBook: (id: RecipeBookId) => void;
 }>;
 
+/**
+ * The open book: its document, undo history, book sync and the page around the routes. Not
+ * exported, and drawn only by `BookFlow` inside `UserSession`, because it needs the active user
+ * (`useCurrentUser`, which throws outside a `UserContext`): book sync acts for that user, and the
+ * header's user menu switches away from them.
+ */
 function AuthenticatedShell({
   book,
   books,
