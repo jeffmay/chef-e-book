@@ -32,6 +32,8 @@ export type ServerAiLicenseProps = ReadonlyDeep<{
   server: ServerUrl;
   /** The user's server user there (`null`: none yet), or `undefined` until the server has said. */
   serverUser: ServerUserSummary | null | undefined;
+  /** Why the server user could not be read, when the last check failed (`serverUser` is then absent). */
+  serverUserError?: string | undefined;
   /** The server's API, acting for the user. */
   api: ServerLicenseApi;
   /** Asks the server again for the server user, after something here may have changed it. */
@@ -65,7 +67,13 @@ type Run = <T>(request: () => Promise<ApiResult<T>>) => Promise<T | undefined>;
  * address or phone number checked by a code), and linking this book user with another of theirs
  * so they share one server user and its licenses.
  */
-export function ServerAiLicense({ server, serverUser, api, onChanged }: ServerAiLicenseProps) {
+export function ServerAiLicense({
+  server,
+  serverUser,
+  serverUserError,
+  api,
+  onChanged,
+}: ServerAiLicenseProps) {
   const uid = useId();
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -96,7 +104,28 @@ export function ServerAiLicense({ server, serverUser, api, onChanged }: ServerAi
       <h4 id={`${uid}-heading`} className="server-ai-license__heading">
         Server AI on {server}
       </h4>
-      {serverUser === undefined ? (
+      {serverUser === undefined && serverUserError !== undefined ? (
+        <div className="server-ai-license__part">
+          <p className="field-error" role="alert">
+            Your license could not be checked: {serverUserError}
+          </p>
+          <div className="server-ai-license__actions">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() =>
+                void (async () => {
+                  setBusy(true);
+                  await onChanged();
+                  if (mounted.current) setBusy(false);
+                })()
+              }
+            >
+              Check again
+            </button>
+          </div>
+        </div>
+      ) : serverUser === undefined ? (
         <p className="server-ai-license__note">Checking your license…</p>
       ) : serverUser?.licensed === true ? (
         <>

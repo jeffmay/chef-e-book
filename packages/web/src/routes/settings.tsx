@@ -1,5 +1,7 @@
+import type { ServerUrl } from "@recipe-book/shared";
+import { useCallback } from "react";
 import { useOutletContext } from "react-router";
-import { BookServers } from "../components/book_servers/BookServers.tsx";
+import { BookServers, type BookMemberRow } from "../components/book_servers/BookServers.tsx";
 import { useBookServers } from "../contexts/bookServersContext.ts";
 import { BookSettingsPage } from "../pages/BookSettingsPage.tsx";
 import type { RootContext } from "../root.tsx";
@@ -7,6 +9,21 @@ import type { RootContext } from "../root.tsx";
 export default function Settings() {
   const { bookName, onRename, onDelete } = useOutletContext<RootContext>();
   const sharing = useBookServers();
+  const { access } = sharing;
+  // Stable, so the member lists ask again only when their server or member count changes
+  const loadMembers = useCallback(
+    async (server: ServerUrl): Promise<BookMemberRow[] | string> => {
+      const reply = await access(server);
+      if (typeof reply === "string") return reply;
+      return reply.members.map((member) => ({
+        user_id: member.user_id,
+        name: member.name ?? member.username ?? "A book user this server does not know",
+        role: member.role,
+        ...(member.licensed !== undefined && { licensed: member.licensed }),
+      }));
+    },
+    [access],
+  );
   return (
     <BookSettingsPage
       bookName={bookName}
@@ -22,16 +39,7 @@ export default function Settings() {
           onApprove={sharing.approve}
           onDecline={sharing.decline}
           loadOwners={sharing.owners}
-          loadMembers={async (server) => {
-            const access = await sharing.access(server);
-            if (typeof access === "string") return access;
-            return access.members.map((member) => ({
-              user_id: member.user_id,
-              name: member.name ?? member.username ?? "A book user this server does not know",
-              role: member.role,
-              ...(member.licensed !== undefined && { licensed: member.licensed }),
-            }));
-          }}
+          loadMembers={loadMembers}
         />
       }
     />

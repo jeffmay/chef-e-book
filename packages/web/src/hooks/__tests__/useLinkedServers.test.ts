@@ -1,7 +1,7 @@
 import { ServerUrl, signDeviceRequest, testDevice, type UserAccount } from "@recipe-book/shared";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   fakeAuthenticator,
   fakeUserServer,
@@ -235,6 +235,30 @@ describe("useLinkedServers and Server AI licenses", () => {
       licensed: true,
     });
     expect(result.current.servers.licensed).toBe(true);
+  });
+
+  it("says why the server user could not be read, rather than keep an old answer", async () => {
+    const { result, fake } = await setUpLinked();
+    await waitFor(() => expect(result.current.servers.servers[0]?.server_user).toBeNull());
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(fake.api, "serverUser").mockResolvedValueOnce({
+      ok: false,
+      status: 500,
+      error: `${SERVER} answered 500.`,
+    });
+
+    await act(() => result.current.servers.refreshServerUser(SERVER));
+
+    expect(result.current.servers.servers[0]).not.toHaveProperty("server_user");
+    expect(result.current.servers.servers[0]?.server_user_error).toBe(`${SERVER} answered 500.`);
+    expect(result.current.servers.licensed).toBeUndefined();
+    expect(warn).toHaveBeenCalledOnce();
+
+    // The next check that works clears it
+    await act(() => result.current.servers.refreshServerUser(SERVER));
+    expect(result.current.servers.servers[0]?.server_user).toBeNull();
+    expect(result.current.servers.servers[0]).not.toHaveProperty("server_user_error");
+    warn.mockRestore();
   });
 
   it("forgets the server user on logging out", async () => {

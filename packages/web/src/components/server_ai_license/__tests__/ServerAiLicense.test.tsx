@@ -8,7 +8,7 @@ import {
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useCallback, useEffect, useState } from "react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   FAKE_CONTACT_CODE,
   FAKE_LICENSE_KIND,
@@ -180,6 +180,29 @@ describe("ServerAiLicense", () => {
 
     expect(screen.getByText("Checking your license…")).toBeInTheDocument();
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  it("says why the license could not be checked, and checks again when asked", async () => {
+    const user = userEvent.setup();
+    const fake = fakeServer();
+    const onChanged = vi.fn(async () => {});
+
+    render(
+      <ServerAiLicense
+        server={SERVER}
+        serverUser={undefined}
+        serverUserError={`${SERVER} answered 500.`}
+        api={fake.methods}
+        onChanged={onChanged}
+      />,
+    );
+
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      `Your license could not be checked: ${SERVER} answered 500.`,
+    );
+    expect(screen.queryByText("Checking your license…")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Check again" }));
+    expect(onChanged).toHaveBeenCalledTimes(1);
   });
 });
 

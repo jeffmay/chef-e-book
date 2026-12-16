@@ -521,7 +521,7 @@ unavailable`). A refusal is recorded on the account as a `SyncFailure` (written 
 - The profile page's "Servers" section is `LinkedServers` (`components/linked_servers/`).
 - **Server AI licenses.** After each sync that works, `useLinkedServers` asks the server for the
   user's server user (`GET /server-user`; a 404 means the server has none) and keeps it on the
-  `LinkedServer` as `server_user` (`undefined` until known, forgotten on logging out).
+  `LinkedServer` as `server_user` (`undefined` until known, forgotten on logging out). Any other failure sets `server_user_error` in its place, so an earlier answer is not shown as current; `ServerAiLicense` shows it (`serverUserError`) with "Check again" until a check works.
   `licensed` is `true` once any server says so, `false` once all have said not (`licensedOn`);
   `refreshServerUser(server)` asks again. Under each logged-in server `LinkedServers` (given
   `apiFor` and `onRefreshServerUser`) shows `ServerAiLicense` (`components/server_ai_license/`,
@@ -566,7 +566,8 @@ refused | unavailable`), the mirrored `access`, the user's `role`, and `my_reque
   user's role and last sync, owners' requests with a role to grant, Approve and Decline; for no
   role, the owners' names and "Ask for a role"; and "Put this book on …". A member also sees the
   book's members there (`loadMembers`, from `GET /books/:id/access`) with their roles and the
-  licensed badge.
+  licensed badge. `Members` fetches again when `loadMembers` changes, so its owner keeps it stable
+  (`useCallback`, as `routes/settings.tsx` does).
 - **Books on a server, not on this device** are listed on the book picker under "On your servers"
   (`useServerBookList`, from `GET /books` on every linked server). "Get <book>" fetches it,
   stores it in IndexedDB (`storeServerBook`, before the book is opened, so opening never seeds an
