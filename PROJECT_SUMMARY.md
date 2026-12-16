@@ -80,6 +80,7 @@
 
 ## Completed
 
+- [x] Dashboard history — the home page (now also in the nav menu) lists sessions in progress (progress and time left, opening in a new tab), completed sessions and recently updated recipes. A completed session's card rates 1–5 stars, saves as a new version or a new recipe, archives (and unarchives) or deletes after confirming.
 - [x] ~~Document separation~~ (superseded by the single-document book above): kitchenware and recipes were once separate Y.Doc instances (`useKitchenwareDoc` / `useRecipeBookDoc`)
 - [x] Branded `UserId`, `RecipeBookId`, `RecipeBookName` types in shared package; `snakeCaseName` unbranded arktype (trims + normalizes to snake_case via `string-ts` `snakeCase`, brandable for different types)
 - [x] Server storage layer: `DocumentStore` interface with three backends — `LocalMemoryStore` (in-memory Map, default for tests), `LocalFileStore` (filesystem, `./data/{bookId}.yjs`), `NetlifyBlobStore` (Netlify Blobs, store `"recipe-books"`, key `book-{bookId}`)
@@ -133,6 +134,7 @@
 
 ## Future Development Goals
 
+- Dashboard: search recipes, kitchenware and folders
 - Smarter ingredient normalizing for ingested recipes: replace or add `IngredientStep`s (a rule-based step, or a `lookupStep` over a classifier's saved answers) (split prep notes from names, merge synonyms, fall back to a classifier for hard cases); the baseline already flags what it guessed (`needs_review`)
 - Interpret directions without a person at the import dialog (for example in `parse:datasets`); the dataset parser still writes plain text blocks
 - Import a recipe by URL, as another reader (`Reader<string>`) into the same ingest pipeline

@@ -3,15 +3,19 @@ import * as Y from "yjs";
 import { applyUpdate, encodeStateAsUpdate } from "yjs";
 import { assertNotValidationError } from "../../assertions/index.ts";
 import { fixedId } from "../../types/ids.ts";
-import { RecipeId, RecipeVersionId } from "../../types/recipe.ts";
+import { RecipeId, RecipeVersionId, SectionItemId } from "../../types/recipe.ts";
 import { SessionId } from "../../types/session.ts";
 import {
   completeSession,
   createSession,
+  deleteSession,
   getItemStatesYmap,
   getSession,
   getSessions,
   getSessionYmap,
+  rateSession,
+  saveSessionReview,
+  setSessionArchived,
   updateSessionItemState,
 } from "../sessionStore.ts";
 import { isInvalid } from "../validation.ts";
@@ -316,5 +320,76 @@ describe("backward compatibility with inline item_states", () => {
     const loaded = getSession(doc, session.id)!;
     assertNotValidationError(loaded);
     expect(loaded.item_states["old-item"]).toEqual({ checked: true });
+  });
+});
+
+describe("history actions", () => {
+  const ITEM = fixedId(SectionItemId, "item-1");
+  const REVIEW = {
+    sections: [
+      {
+        kind: "section",
+        id: fixedId(SectionItemId, "s-1"),
+        contents: [{ kind: "text_block", id: ITEM, text: "Rest" }],
+      },
+    ],
+    skipped_ids: [ITEM],
+    estimated_time_seconds: 600,
+    seconds_per_ingredient: 120,
+  } as const satisfies Parameters<typeof saveSessionReview>[2];
+
+  function completed() {
+    const session = createSession(doc, RECIPE_ID, VERSION_ID);
+    updateSessionItemState(doc, session.id, ITEM, { checked: true });
+    return completeSession(doc, session.id, [ITEM]);
+  }
+
+  it("rates in half stars, and clears", () => {
+    const { id } = completed();
+    expect(rateSession(doc, id, 3).rating).toBe(6);
+    expect(rateSession(doc, id, undefined).rating).toBeUndefined();
+  });
+
+  it.each([0, 6, 2.5])("refuses %d stars", (stars) => {
+    const { id } = completed();
+    expect(() => rateSession(doc, id, stars)).toThrow(/1 to 5 stars/);
+  });
+
+  it("archives and unarchives, keeping everything else", () => {
+    const before = completed();
+    expect(setSessionArchived(doc, before.id, true).archived_at).toEqual(expect.any(Number));
+    expect(setSessionArchived(doc, before.id, false)).toEqual(before);
+  });
+
+  it("stores the completion page's review", () => {
+    const { id } = completed();
+    saveSessionReview(doc, id, REVIEW);
+    const loaded = getSession(doc, id);
+    assertNotValidationError(loaded);
+    expect(loaded.review).toEqual(REVIEW);
+  });
+
+  it("drops an unreadable review but keeps the session", () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { id } = completed();
+    getSessionYmap(doc).set(id, {
+      recipe_id: RECIPE_ID,
+      recipe_version_id: VERSION_ID,
+      started_at: 1,
+      status: "completed",
+      review: { sections: "nope" },
+    });
+    const loaded = getSession(doc, id);
+    assertNotValidationError(loaded);
+    expect(loaded.review).toBeUndefined();
+  });
+
+  it("deletes a session with its item states, and no other's", () => {
+    const doomed = completed();
+    const kept = completed();
+    deleteSession(doc, doomed.id);
+    expect(getSessions(doc).map((s) => s.id)).toEqual([kept.id]);
+    expect([...getItemStatesYmap(doc).keys()]).toEqual([`${kept.id}/${ITEM}`]);
   });
 });

@@ -127,7 +127,8 @@ function validateInstruction(raw: unknown): Instruction | null {
   };
 }
 
-function validateSection(raw: unknown): Section | null {
+/** A stored section, keeping every item that can be read; `null` when it is not a section. */
+export function validateSection(raw: unknown): Section | null {
   if (typeof raw !== "object" || raw === null) return null;
   const r = raw as Record<string, unknown>;
   if (r["kind"] !== "section") return null;

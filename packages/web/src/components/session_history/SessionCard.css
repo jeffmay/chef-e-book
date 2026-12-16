@@ -1,0 +1,42 @@
+.session-card {
+  border: var(--border-width) solid var(--color-border);
+  padding: var(--spacing-sm) var(--spacing-md);
+}
+
+.session-card-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-sm);
+}
+
+.session-card-title {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.session-card-title a {
+  color: inherit;
+}
+
+.session-card-tag {
+  background: var(--color-fg);
+  color: var(--color-bg);
+  padding: 0 var(--spacing-xs);
+}
+
+.session-card-facts {
+  overflow-wrap: anywhere;
+}
+
+.session-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-sm);
+  margin-top: var(--spacing-xs);
+}
+
+.session-card-actions button {
+  min-height: var(--row-action-size);
+}

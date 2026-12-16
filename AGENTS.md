@@ -130,7 +130,7 @@ recipe-book/
 │   │       ├── routes.ts         # Route definitions (React Router Framework mode)
 │   │       └── routes/           # Route components
 │   │           ├── index.tsx                              # / → redirect to /dashboard
-│   │           ├── dashboard.tsx                          # /dashboard
+│   │           ├── dashboard.tsx                          # /dashboard (history; see Dashboard)
 │   │           ├── ingredients.tsx                        # /ingredients
 │   │           ├── recipes.tsx                            # /recipes (list + inline new)
 │   │           ├── recipes.new.tsx                        # /recipes/new
@@ -786,8 +786,17 @@ An "active session" is a started recipe run. Stored in the `"sessions"` Yjs map 
 - `status`: `"active" | "completed"`
 - `item_states`: map of item id → `{ checked: boolean, skipped?: boolean, one_off_quantity?: Measurement, notes?: string }`
 - `rescale_multiplier?: Fraction`
-- `rating?: number` (0–10, shown as 0–5 stars)
+- `rating?: number` (0–10, shown as 0–5 stars; the Dashboard sets whole stars with `rateSession`)
 - `session_notes?: string`
+- `review?: SessionReview` — how the completion page left the recipe: `sections`, `skipped_ids`,
+  `estimated_time_seconds`, `seconds_per_ingredient`. Written with `saveSessionReview` and read by
+  the Dashboard's saves. Skipped items stay in `sections` so the
+  page can restore them; anything saved leaves them out. A review that cannot be read is dropped,
+  not the session
+- `archived_at?: number` — hidden from the Dashboard's history until unarchived (`setSessionArchived`)
+
+`deleteSession` removes a session and its item states in one transaction. Sessions are outside the
+undo history, so the Dashboard confirms first.
 
 `completeSession` records `completed_at` and marks any item that is neither checked nor skipped as skipped, so the summary can offer to remove or keep it.
 
@@ -943,10 +952,27 @@ Recursive tree structure for organizing recipes. Stored flat in `"recipe_folders
 - **`pendingEdits.ts`** (`components/recipe_editor/`) — registry of rows whose inline editor holds uncommitted changes. `RecipeVersionEditor` provides it through the optional `pendingEdits` prop; every page that owns a save button creates one with `usePendingSectionEdits()` (the recipe editor page and the session summary both do). `acceptAll()`/`discardAll()` return resolutions as data (`updates` map + `removals` set) which the page applies in a single pass via `applySectionItemUpdates` / `removeSectionItemsById` — committing row by row would let one row's `onChange` clobber another's.
 - **`PendingEditsDialog`** (`components/recipe_editor/`) — "Accept all changes" / "Discard all changes" / "Cancel" prompt shown when a save is attempted with rows still open.
 
-### Home Page
+### Dashboard (`/dashboard`, the home page)
 
-- Active sessions list: progress bar, estimated time left, percent complete (opens in new tab)
-- Search bar: searches recipes, kitchenware, and groups
+`DashboardPage` (`pages/DashboardPage.tsx`), reached from `/` and the nav menu's "Dashboard" item. It
+lists, `HISTORY_PAGE_SIZE` (10) at a time with "Show more":
+
+- **Sessions in progress**, most recently started first, as `ActiveSessionCard`s: recipe title
+  (opens the session page in a new tab), start date, version, progress bar, percent complete and
+  time left (`utils/sessionProgress.ts`, shared with the session page). A session whose recipe or
+  version was deleted cannot be resumed, so it is left out. A tab does not hear another tab's edits,
+  so progress made there shows after a reload
+- **Completed sessions**, most recently completed first, as `SessionCard`s
+  (`components/session_history/`): the recipe title (a link to the session page), date, total time,
+  version, a 1–5 star `StarRating` (`components/star_rating/`; pressing the chosen star again clears
+  it), and "Save as new version", "Save as new recipe", "Archive" and "Delete". Archived sessions are
+  hidden until "Show archived", where they can be unarchived. Delete asks first. The saves ask for a
+  version summary or a new recipe name in `SaveSessionDialog`, write the session's `review` (or,
+  without one, the version minus the skipped items; `utils/sessionReview.ts`), and open the recipe.
+  A session whose recipe was deleted can still be rated, archived and deleted
+- **Recently updated recipes**, by `updated_at`
+
+Planned: a search bar over recipes, kitchenware and folders.
 
 ### Recipe Editor
 

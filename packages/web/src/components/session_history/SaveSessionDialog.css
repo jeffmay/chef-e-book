@@ -1,0 +1,8 @@
+.save-session-dialog-label {
+  display: block;
+}
+
+.save-session-dialog-label input {
+  display: block;
+  margin: var(--spacing-xs) 0;
+}

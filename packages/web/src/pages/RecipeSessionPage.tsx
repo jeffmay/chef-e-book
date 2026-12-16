@@ -18,12 +18,10 @@ import {
   applySectionItemUpdates,
   collectIngredientItems,
   collectInstructions,
-  computeItemWeights,
   computeTopIngredients,
   formatFraction,
   isCompletedSession,
   minimumEstimatedSeconds,
-  progressFraction,
   randomId,
   removeSectionItemsById,
   resolveEstimatedSeconds,
@@ -46,6 +44,7 @@ import { useBookSettings } from "../hooks/useBookSettingsStore.ts";
 import { useIngredientStore } from "../hooks/useIngredientStore.ts";
 import { useRecipeStore } from "../hooks/useRecipeStore.ts";
 import { useSessionStore } from "../hooks/useSessionStore.ts";
+import { sessionProgress } from "../utils/sessionProgress.ts";
 import "./RecipeSessionPage.css";
 
 // ---------------------------------------------------------------------------
@@ -86,10 +85,6 @@ function instructionLabel(item: ReadonlyDeep<Instruction>): string {
 
 function itemState(session: Session, itemId: string): ItemState {
   return session.item_states[itemId] ?? { checked: false };
-}
-
-function isDone(state: ItemState): boolean {
-  return state.checked || state.skipped === true;
 }
 
 // ---------------------------------------------------------------------------
@@ -281,21 +276,11 @@ function SessionRunView({ session, recipe, version }: SessionRunViewProps) {
   const { ingredients } = useIngredientStore();
   const { secondsPerIngredient: bookSecondsPerIngredient } = useBookSettings();
 
-  const secondsPerIngredient = resolveSecondsPerIngredient(version, bookSecondsPerIngredient);
-  const totalSeconds = resolveEstimatedSeconds(version, secondsPerIngredient);
-  const weights = useMemo(
-    () => computeItemWeights(version, totalSeconds, secondsPerIngredient),
-    [version, totalSeconds, secondsPerIngredient],
+  const { itemIds, percent, remainingSeconds } = sessionProgress(
+    session,
+    version,
+    bookSecondsPerIngredient,
   );
-
-  const doneIds = new Set(
-    Object.entries(session.item_states)
-      .filter(([, state]) => isDone(state))
-      .map(([id]) => id),
-  );
-  const fraction = progressFraction(weights, doneIds);
-  const percent = Math.round(fraction * 100);
-  const remainingSeconds = Math.max(0, Math.round(totalSeconds * (1 - fraction)));
 
   return (
     <main className="recipe-session-page" aria-label="Recipe session">
@@ -335,7 +320,7 @@ function SessionRunView({ session, recipe, version }: SessionRunViewProps) {
         <button
           type="button"
           className="recipe-session-complete-btn"
-          onClick={() => complete(session.id, [...weights.keys()])}
+          onClick={() => complete(session.id, itemIds)}
           aria-label="Complete session"
         >
           ✔︎ Complete

@@ -3,8 +3,17 @@ import type * as Y from "yjs";
 import { Companion } from "../types/companion.ts";
 import { loadId, randomId } from "../types/ids.ts";
 import type { Fraction } from "../types/measurement.ts";
-import { RecipeId, RecipeVersionId } from "../types/recipe.ts";
-import { ItemState, type Session, SessionId, SessionStatus } from "../types/session.ts";
+import type { ReadonlyDeep } from "type-fest";
+import { RecipeId, RecipeVersionId, SectionItemId } from "../types/recipe.ts";
+import {
+  ItemState,
+  MAX_SESSION_STARS,
+  type Session,
+  SessionId,
+  type SessionReview,
+  SessionStatus,
+} from "../types/session.ts";
+import { validateSection } from "./recipeStore.ts";
 import type { ValidationError } from "./validation.ts";
 import { assertValid, isInvalid, isValid, validateByIdOrLog } from "./validation.ts";
 
@@ -40,11 +49,37 @@ const StoredSession = Companion(
     "rescale_multiplier?": "unknown",
     "rating?": "number",
     "session_notes?": "string",
+    "review?": "unknown",
+    "archived_at?": "number.epoch",
+  }),
+);
+
+/** The stored review. Its sections are read item by item, like a recipe version's. */
+const StoredSessionReview = Companion(
+  "StoredSessionReview",
+  type({
+    sections: "unknown[]",
+    skipped_ids: "string[]",
+    estimated_time_seconds: "number >= 0",
+    seconds_per_ingredient: "number >= 0",
   }),
 );
 
 function validateItemState(id: string, raw: unknown): ItemState | ValidationError {
   return validateByIdOrLog(ItemState, id, raw, { dataFrom: "localstorage" });
+}
+
+/** A review that cannot be read is dropped; the session itself is still shown. */
+function loadReview(id: string, raw: unknown): SessionReview | undefined {
+  if (raw === undefined) return undefined;
+  const result = validateByIdOrLog(StoredSessionReview, id, raw, { dataFrom: "localstorage" });
+  if (isInvalid(result)) return undefined;
+  return {
+    sections: result.sections.flatMap((s) => validateSection(s) ?? []),
+    skipped_ids: result.skipped_ids.map((itemId) => loadId(SectionItemId, itemId)),
+    estimated_time_seconds: result.estimated_time_seconds,
+    seconds_per_ingredient: result.seconds_per_ingredient,
+  };
 }
 
 /** Validate the session-level fields. Does NOT load item_states. */
@@ -55,6 +90,7 @@ function validateStored(
   const result = validateByIdOrLog(StoredSession, id, raw, { dataFrom: "localstorage" });
   if (isInvalid(result)) return result;
 
+  const review = loadReview(id, result.review);
   return {
     id,
     recipe_id: loadId(RecipeId, result.recipe_id),
@@ -67,6 +103,8 @@ function validateStored(
     }),
     ...(result.rating !== undefined && { rating: result.rating }),
     ...(result.session_notes !== undefined && { session_notes: result.session_notes }),
+    ...(review !== undefined && { review }),
+    ...(result.archived_at !== undefined && { archived_at: result.archived_at }),
   };
 }
 
@@ -223,4 +261,63 @@ export function completeSession(
   const session = getSession(doc, sessionId);
   assertValid(session);
   return session;
+}
+
+/**
+ * Writes session-level fields over the stored entry. A field patched to `undefined` is removed.
+ * Item states stored inline by old builds are part of the entry, so they are carried over.
+ */
+function patchSession(
+  doc: Y.Doc,
+  sessionId: SessionId,
+  patch: ReadonlyDeep<{
+    rating?: number | undefined;
+    archived_at?: number | undefined;
+    review?: SessionReview;
+  }>,
+): Session {
+  requireSession(doc, sessionId);
+  const map = getSessionYmap(doc);
+  const stored = map.get(sessionId);
+  const entry = typeof stored === "object" && stored !== null ? { ...stored, ...patch } : patch;
+  map.set(
+    sessionId,
+    Object.fromEntries(Object.entries(entry).filter(([, value]) => value !== undefined)),
+  );
+  return requireSession(doc, sessionId);
+}
+
+/** Rates a session from 1 to 5 stars (stored as `rating`, in half stars); `undefined` clears it. */
+export function rateSession(doc: Y.Doc, sessionId: SessionId, stars: number | undefined): Session {
+  if (
+    stars !== undefined &&
+    !(Number.isInteger(stars) && stars >= 1 && stars <= MAX_SESSION_STARS)
+  ) {
+    throw new Error(`A session is rated from 1 to ${MAX_SESSION_STARS} stars, not ${stars}`);
+  }
+  return patchSession(doc, sessionId, { rating: stars === undefined ? undefined : stars * 2 });
+}
+
+export function setSessionArchived(doc: Y.Doc, sessionId: SessionId, archived: boolean): Session {
+  return patchSession(doc, sessionId, { archived_at: archived ? Date.now() : undefined });
+}
+
+export function saveSessionReview(
+  doc: Y.Doc,
+  sessionId: SessionId,
+  review: ReadonlyDeep<SessionReview>,
+): Session {
+  return patchSession(doc, sessionId, { review });
+}
+
+/** Deletes a session and its item states. Sessions are outside the undo history. */
+export function deleteSession(doc: Y.Doc, sessionId: SessionId): void {
+  const itemStatesMap = getItemStatesYmap(doc);
+  const prefix = `${sessionId}/`;
+  doc.transact(() => {
+    for (const key of [...itemStatesMap.keys()]) {
+      if (key.startsWith(prefix)) itemStatesMap.delete(key);
+    }
+    getSessionYmap(doc).delete(sessionId);
+  });
 }
