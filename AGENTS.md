@@ -959,7 +959,8 @@ lists, `HISTORY_PAGE_SIZE` (10) at a time with "Show more":
 
 - **Sessions in progress**, most recently started first, as `ActiveSessionCard`s: recipe title
   (opens the session page in a new tab), start date, version, progress bar, percent complete and
-  time left (`utils/sessionProgress.ts`, shared with the session page). A session whose recipe or
+  time left (`utils/sessionProgress.ts`, shared with the session page), and "Delete", which asks
+  first. A session whose recipe or
   version was deleted cannot be resumed, so it is left out. A tab does not hear another tab's edits,
   so progress made there shows after a reload
 - **Completed sessions**, most recently completed first, as `SessionCard`s

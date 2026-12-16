@@ -11,14 +11,16 @@ export type ActiveSessionCardProps = ReadonlyDeep<{
   version: RecipeVersion;
   /** The book's per-ingredient time, for versions without their own. */
   secondsPerIngredient: number;
+  onDelete: () => void;
 }>;
 
-/** One session still being cooked: how far along it is, and a link back into it. */
+/** One session still being cooked: how far along it is, a link back into it, and Delete. */
 export function ActiveSessionCard({
   session,
   recipe,
   version,
   secondsPerIngredient,
+  onDelete,
 }: ActiveSessionCardProps) {
   const started = new Date(session.started_at).toLocaleDateString();
   const { percent, remainingSeconds } = sessionProgress(session, version, secondsPerIngredient);
@@ -46,6 +48,9 @@ export function ActiveSessionCard({
       <p>
         {percent}% complete — about {humanizeSeconds(remainingSeconds)} left
       </p>
+      <button type="button" className="active-session-card-delete" onClick={onDelete}>
+        Delete
+      </button>
     </article>
   );
 }

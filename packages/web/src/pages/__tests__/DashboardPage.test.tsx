@@ -351,6 +351,27 @@ describe("DashboardPage — sessions in progress", () => {
     expect(link).toHaveAttribute("target", "_blank");
   });
 
+  it("deletes a session in progress only once confirmed", async () => {
+    const { recipe, version } = seedRecipe();
+    const session = createSession(bookDoc, recipe.id, version.id);
+    updateSessionItemState(bookDoc, session.id, ITEM_BUTTER, { checked: true });
+    const user = userEvent.setup();
+    await setup();
+
+    await user.click(inProgress().getByRole("button", { name: "Delete" }));
+    expect(screen.getByRole("dialog")).toHaveTextContent(
+      "The session of Pancakes, and its checked items, will be deleted.",
+    );
+    await user.click(screen.getByRole("button", { name: "↩ Cancel" }));
+    expect(getSessions(bookDoc)).toHaveLength(1);
+
+    await user.click(inProgress().getByRole("button", { name: "Delete" }));
+    await user.click(screen.getByRole("button", { name: "✔︎ Delete" }));
+    expect(getSessions(bookDoc)).toHaveLength(0);
+    expect(inProgress().getByText("No sessions in progress.")).toBeInTheDocument();
+    expect(getRecipes(bookDoc)).toHaveLength(1);
+  });
+
   it("leaves out a session whose recipe was deleted", async () => {
     const { recipe, version } = seedRecipe();
     createSession(bookDoc, recipe.id, version.id);
