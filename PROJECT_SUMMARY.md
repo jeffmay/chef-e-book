@@ -80,7 +80,7 @@
 
 ## Completed
 
-- [x] Dashboard history — the home page (now also in the nav menu) lists sessions in progress (progress and time left, opening in a new tab), completed sessions and recently updated recipes. A completed session's card rates 1–5 stars, saves as a new version or a new recipe, archives (and unarchives) or deletes after confirming.
+- [x] Dashboard history — the home page (now also in the nav menu) lists sessions in progress (progress and time left, opening in a new tab), completed sessions and recently updated recipes. A completed session's card rates 1–5 stars, saves as a new version or a new recipe, archives (and unarchives) or deletes after confirming. The completion page no longer saves to the recipe: "Done" keeps its review (kept and skipped items, time estimates) on the session and returns to the dashboard
 - [x] ~~Document separation~~ (superseded by the single-document book above): kitchenware and recipes were once separate Y.Doc instances (`useKitchenwareDoc` / `useRecipeBookDoc`)
 - [x] Branded `UserId`, `RecipeBookId`, `RecipeBookName` types in shared package; `snakeCaseName` unbranded arktype (trims + normalizes to snake_case via `string-ts` `snakeCase`, brandable for different types)
 - [x] Server storage layer: `DocumentStore` interface with three backends — `LocalMemoryStore` (in-memory Map, default for tests), `LocalFileStore` (filesystem, `./data/{bookId}.yjs`), `NetlifyBlobStore` (Netlify Blobs, store `"recipe-books"`, key `book-{bookId}`)

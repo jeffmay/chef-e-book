@@ -14,20 +14,12 @@ import type {
 } from "@recipe-book/shared";
 import {
   MeasurementUnit,
-  RecipeVersionId,
   applySectionItemUpdates,
-  collectIngredientItems,
-  collectInstructions,
-  computeTopIngredients,
   formatFraction,
   isCompletedSession,
   minimumEstimatedSeconds,
-  randomId,
   removeSectionItemsById,
-  resolveEstimatedSeconds,
-  resolveSecondsPerIngredient,
 } from "@recipe-book/shared";
-import { Accordion, AccordionTab } from "primereact/accordion";
 import { useId, useMemo, useState } from "react";
 import { useNavigate } from "react-router";
 import type { ReadonlyDeep } from "type-fest";
@@ -45,6 +37,7 @@ import { useIngredientStore } from "../hooks/useIngredientStore.ts";
 import { useRecipeStore } from "../hooks/useRecipeStore.ts";
 import { useSessionStore } from "../hooks/useSessionStore.ts";
 import { sessionProgress } from "../utils/sessionProgress.ts";
+import { defaultSessionReview } from "../utils/sessionReview.ts";
 import "./RecipeSessionPage.css";
 
 // ---------------------------------------------------------------------------
@@ -340,69 +333,38 @@ type SessionSummaryViewProps = {
   readonly version: RecipeVersion;
 };
 
-/** Which of the summary's two saves the pending-edits prompt is standing in for. */
-type SaveTarget = "version" | "recipe";
-
-type PendingSave = ReadonlyDeep<{ target: SaveTarget; count: number }>;
-
-function SessionSummaryView({ session, recipe, version }: SessionSummaryViewProps) {
+function SessionSummaryView({ session, version, recipe }: SessionSummaryViewProps) {
   const navigate = useNavigate();
-  const { save, create } = useRecipeStore();
+  const { saveReview } = useSessionStore();
   const { secondsPerIngredient: bookSecondsPerIngredient } = useBookSettings();
 
-  const [sections, setSections] = useState<ReadonlyDeep<Section[]>>(() => version.sections);
+  // Where the page was left last time, else the version as it was cooked.
+  const [initial] = useState(
+    () => session.review ?? defaultSessionReview(session, version, bookSecondsPerIngredient),
+  );
+  const [sections, setSections] = useState<ReadonlyDeep<Section[]>>(() => initial.sections);
   // Items the session skipped stay in the editor decorated as skipped; they
-  // are removed from any saved version unless restored.
-  const [skippedIds, setSkippedIds] = useState<ReadonlySet<SectionItemId>>(() => {
-    const checkables = [
-      ...collectIngredientItems(version.sections),
-      ...collectInstructions(version.sections),
-    ];
-    return new Set(
-      checkables
-        .filter((item) => itemState(session, item.id).skipped === true)
-        .map((item) => item.id),
-    );
-  });
-  const [secondsPerIngredient, setSecondsPerIngredient] = useState(() =>
-    resolveSecondsPerIngredient(version, bookSecondsPerIngredient),
+  // are left out of anything saved from the session unless restored.
+  const [skippedIds, setSkippedIds] = useState<ReadonlySet<SectionItemId>>(
+    () => new Set(initial.skipped_ids),
   );
-  const [estimatedSeconds, setEstimatedSeconds] = useState(() =>
-    resolveEstimatedSeconds(
-      version,
-      resolveSecondsPerIngredient(version, bookSecondsPerIngredient),
-    ),
-  );
-  const [versionSummary, setVersionSummary] = useState("");
-  const [newRecipeName, setNewRecipeName] = useState(recipe.title);
+  const [secondsPerIngredient, setSecondsPerIngredient] = useState(initial.seconds_per_ingredient);
+  const [estimatedSeconds, setEstimatedSeconds] = useState(initial.estimated_time_seconds);
   // Rows hold their edits in a local draft until the per-row "✔︎" is pressed;
-  // saving with a draft still open asks what to do with it rather than dropping
-  // it. Which save was asked for is remembered so the prompt can run it after.
+  // leaving with a draft still open asks what to do with it rather than dropping
+  // it. Holds the number of open rows while asking.
   const pendingEdits = usePendingSectionEdits();
-  const [pendingSave, setPendingSave] = useState<PendingSave | null>(null);
+  const [pendingCount, setPendingCount] = useState<number | null>(null);
 
-  // Skipped items are dropped from the saved version unless restored.
   const finalSections = useMemo(
     () => removeSectionItemsById(sections, skippedIds),
     [sections, skippedIds],
   );
-  const minSeconds = minimumEstimatedSeconds(
-    { ...version, sections: finalSections },
-    secondsPerIngredient,
-  );
+  const minSeconds = minimumEstimatedSeconds({ sections: finalSections }, secondsPerIngredient);
   const effectiveEstimatedSeconds = Math.max(minSeconds, estimatedSeconds);
 
   const actualSeconds = Math.max(0, Math.round((session.completed_at - session.started_at) / 1000));
   const maxSeconds = Math.max(minSeconds * 3, actualSeconds, minSeconds + 3600);
-
-  const versionSummaryError =
-    versionSummary.trim() === "" ? "A version summary is required to create a new version" : null;
-  const newRecipeNameError =
-    newRecipeName.trim() === ""
-      ? "A recipe name is required"
-      : newRecipeName.trim() === recipe.title.trim()
-        ? "Choose a name different from the current recipe"
-        : null;
 
   function restoreItem(id: SectionItemId) {
     setSkippedIds((prev) => {
@@ -417,76 +379,40 @@ function SessionSummaryView({ session, recipe, version }: SessionSummaryViewProp
     restoreItem(id);
   }
 
-  /** What either save writes. Skipped items are dropped from it unless restored. */
-  function savedContent(savedSections: ReadonlyDeep<Section[]>) {
-    return {
-      sections: removeSectionItemsById(savedSections, skippedIds),
+  /** Keeps the review on the session, for saving from the Dashboard, and goes there. */
+  function finish(reviewed: ReadonlyDeep<Section[]>) {
+    saveReview(session.id, {
+      sections: reviewed,
+      skipped_ids: [...skippedIds],
       estimated_time_seconds: effectiveEstimatedSeconds,
       seconds_per_ingredient: secondsPerIngredient,
-    };
-  }
-
-  function createVersion(savedSections: ReadonlyDeep<Section[]>) {
-    const content = savedContent(savedSections);
-    save(recipe.id, {
-      title: recipe.title,
-      ...(recipe.subtitle !== undefined && { subtitle: recipe.subtitle }),
-      ...(recipe.source_url !== undefined && { source_url: recipe.source_url }),
-      ...(recipe.parent_folder_id !== undefined && { parent_folder_id: recipe.parent_folder_id }),
-      version: {
-        ...content,
-        id: randomId(RecipeVersionId),
-        recipe_id: recipe.id,
-        description: versionSummary.trim(),
-        ingredients: computeTopIngredients(content.sections),
-        created_at: Date.now(),
-      },
-      create_new_version: true,
     });
-    navigate(`/recipes/${recipe.id}`);
-  }
-
-  function createRecipe(savedSections: ReadonlyDeep<Section[]>) {
-    const created = create({
-      title: newRecipeName.trim(),
-      ...(recipe.parent_folder_id !== undefined && { parent_folder_id: recipe.parent_folder_id }),
-      ...savedContent(savedSections),
-    });
-    navigate(`/recipes/${created.id}`);
-  }
-
-  function runSave(target: SaveTarget, savedSections: ReadonlyDeep<Section[]>) {
-    if (target === "version") {
-      createVersion(savedSections);
-    } else {
-      createRecipe(savedSections);
-    }
+    void navigate("/dashboard");
   }
 
   /**
-   * Saves, asking first when any row is still open with an uncommitted draft —
-   * without this the summary would drop those edits silently, since it owns the
-   * save just as the recipe editor page does.
+   * Asks first when any row is still open with an uncommitted draft, which
+   * leaving would drop silently.
    */
-  function requestSave(target: SaveTarget) {
+  function requestFinish() {
     const count = pendingEdits.pendingCount();
     if (count > 0) {
-      setPendingSave({ target, count });
+      setPendingCount(count);
       return;
     }
-    runSave(target, sections);
+    finish(sections);
   }
 
-  /** Applies every open row's resolution in one pass, then runs the save. */
-  function saveResolved(target: SaveTarget, resolutions: ReadonlyDeep<PendingEditResolutions>) {
+  /** Applies every open row's resolution in one pass, then finishes. */
+  function finishResolved(resolutions: ReadonlyDeep<PendingEditResolutions>) {
     const updated = applySectionItemUpdates(sections, resolutions.updates);
     const resolved =
       resolutions.removals.size > 0
         ? removeSectionItemsById(updated, resolutions.removals)
         : updated;
     setSections(resolved);
-    setPendingSave(null);
-    runSave(target, resolved);
+    setPendingCount(null);
+    finish(resolved);
   }
 
   return (
@@ -543,96 +469,21 @@ function SessionSummaryView({ session, recipe, version }: SessionSummaryViewProp
         <p className="recipe-session-summary-hint">Minimum: {humanizeSeconds(minSeconds)}</p>
       </section>
 
-      <section className="recipe-session-summary-block" aria-label="Save session results">
-        <h2 className="recipe-session-summary-heading">Save as</h2>
+      <div className="recipe-session-complete-row">
+        <p className="recipe-session-summary-hint">
+          Save this as a new version or a new recipe from its card on the Dashboard.
+        </p>
+        <button type="button" className="recipe-session-complete-btn" onClick={requestFinish}>
+          Done
+        </button>
+      </div>
 
-        {/* PrimeReact CSSTransition is disabled (transitionOptions.disabled) —
-            e-ink screens never animate. */}
-        <Accordion
-          className="recipe-session-save-accordion"
-          transitionOptions={{ timeout: 0, disabled: true }}
-        >
-          <AccordionTab header="Create a new version">
-            <label className="recipe-session-field-label" htmlFor="recipe-session-version-summary">
-              Version summary
-              <span className="field-required" aria-hidden="true">
-                *
-              </span>
-              <input
-                id="recipe-session-version-summary"
-                className={`recipe-session-field-input${versionSummaryError !== null ? " field-input--error" : ""}`}
-                value={versionSummary}
-                onChange={(e) => setVersionSummary(e.target.value)}
-                aria-label="Version summary"
-                required
-              />
-              {versionSummaryError !== null && (
-                <span className="field-error" role="alert">
-                  {versionSummaryError}
-                </span>
-              )}
-            </label>
-            <button
-              type="button"
-              className="recipe-session-summary-btn"
-              onClick={() => requestSave("version")}
-              disabled={versionSummaryError !== null}
-            >
-              ✔︎ Create a new version
-            </button>
-          </AccordionTab>
-
-          <AccordionTab header="Create a new recipe">
-            <label className="recipe-session-field-label" htmlFor="recipe-session-new-recipe-name">
-              New recipe name
-              <span className="field-required" aria-hidden="true">
-                *
-              </span>
-              <input
-                id="recipe-session-new-recipe-name"
-                className={`recipe-session-field-input${newRecipeNameError !== null ? " field-input--error" : ""}`}
-                value={newRecipeName}
-                onChange={(e) => setNewRecipeName(e.target.value)}
-                aria-label="New recipe name"
-                required
-              />
-              {newRecipeNameError !== null && (
-                <span className="field-error" role="alert">
-                  {newRecipeNameError}
-                </span>
-              )}
-            </label>
-            <button
-              type="button"
-              className="recipe-session-summary-btn"
-              onClick={() => requestSave("recipe")}
-              disabled={newRecipeNameError !== null}
-            >
-              ✔︎ Create a new recipe
-            </button>
-          </AccordionTab>
-
-          <AccordionTab header="Discard recipe version" className="recipe-session-discard-tab">
-            <p className="recipe-session-discard-warning">
-              ⚠ You will lose all changes to the recipe
-            </p>
-            <button
-              type="button"
-              className="recipe-session-summary-btn"
-              onClick={() => navigate("/recipes")}
-            >
-              Continue
-            </button>
-          </AccordionTab>
-        </Accordion>
-      </section>
-
-      {pendingSave !== null && (
+      {pendingCount !== null && (
         <PendingEditsDialog
-          count={pendingSave.count}
-          onAcceptAll={() => saveResolved(pendingSave.target, pendingEdits.acceptAll())}
-          onDiscardAll={() => saveResolved(pendingSave.target, pendingEdits.discardAll())}
-          onCancel={() => setPendingSave(null)}
+          count={pendingCount}
+          onAcceptAll={() => finishResolved(pendingEdits.acceptAll())}
+          onDiscardAll={() => finishResolved(pendingEdits.discardAll())}
+          onCancel={() => setPendingCount(null)}
         />
       )}
     </main>

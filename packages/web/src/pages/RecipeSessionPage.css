@@ -167,66 +167,6 @@
   accent-color: #000;
 }
 
-.recipe-session-summary-btn {
-  padding: 1vw 1.5vw;
-}
-
-/* Save-as accordion — strips the lara-light-indigo theme's rounded/coloured
-   chrome for the wireframe aesthetic. CSSTransition itself is disabled via
-   transitionOptions (no animations on e-ink), so no transition overrides
-   are needed here. */
-.recipe-session-save-accordion .p-accordion-tab {
-  margin-bottom: 1vw;
-}
-
-.recipe-session-save-accordion .p-accordion-header-link {
-  padding: 1vw 1.5vw;
-  border: var(--border-width) solid #000;
-  border-radius: 0;
-  background: #fff;
-  color: #000;
-  font-weight: bold;
-}
-
-.recipe-session-save-accordion .p-accordion-header:not(.p-disabled):hover .p-accordion-header-link,
-.recipe-session-save-accordion
-  .p-accordion-header:not(.p-disabled).p-highlight
-  .p-accordion-header-link,
-.recipe-session-save-accordion
-  .p-accordion-header:not(.p-disabled).p-highlight:hover
-  .p-accordion-header-link {
-  background: #000;
-  border-color: #000;
-  color: #fff;
-}
-
-.recipe-session-save-accordion .p-accordion-content {
-  padding: 1.5vw;
-  border: var(--border-width) solid #000;
-  border-top: none;
-  border-radius: 0;
-  background: #fff;
-  color: #000;
-}
-
-.recipe-session-save-accordion .recipe-session-field-label {
-  margin-bottom: 1vw;
-}
-
-.recipe-session-save-accordion .recipe-session-summary-btn {
-  margin-top: 0.5vw;
-}
-
-/* Discard panel: solid-black warning stripes per the shared danger background. */
-.recipe-session-discard-tab .p-accordion-content {
-  background: var(--background-danger);
-}
-
-.recipe-session-discard-warning {
-  font-weight: bold;
-  margin-bottom: 1vw;
-}
-
 .recipe-session-not-found {
   margin: 2vw 0;
 }
