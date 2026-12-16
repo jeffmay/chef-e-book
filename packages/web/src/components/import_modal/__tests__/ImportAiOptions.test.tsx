@@ -51,4 +51,27 @@ describe("ImportAiOptions", () => {
     expect(selects).toHaveLength(2);
     expect(selects[0]).not.toBe(selects[1]);
   });
+
+  it("names each server once beside why it cannot be used", () => {
+    render(
+      <ImportAiOptions
+        choices={[
+          { server: HOME, state: "unusable", reason: "It could not be reached." },
+          { server: WORK, state: "unusable", reason: "Ollama is not reachable." },
+        ]}
+        server={null}
+        onServerChange={vi.fn()}
+        useAi={false}
+        organize={false}
+        interpret={false}
+        canInterpret={false}
+        onUseAiChange={vi.fn()}
+        onOrganizeChange={vi.fn()}
+        onInterpretChange={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText(`${HOME}: It could not be reached.`)).toBeInTheDocument();
+    expect(screen.getByText(`${WORK}: Ollama is not reachable.`)).toBeInTheDocument();
+  });
 });

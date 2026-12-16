@@ -14,6 +14,7 @@ export type AiServerChoice =
       /** The licenses it runs under, in words; `null` where none is needed. */
       license: string | null;
     }
+  /** `reason` is shown after the server's name, so it does not name the server again. */
   | { server: ServerUrl; state: "unusable"; reason: string };
 
 export type ServerAiStatus = {
@@ -23,16 +24,36 @@ export type ServerAiStatus = {
   recheck?: () => void;
 };
 
+/**
+ * `message` as it reads after the server's name. A message this app wrote about the server
+ * ("<server> answered 502.", "<server> could not be reached: Failed to fetch") starts with "It"
+ * instead, and an unreachable server's browser detail, which nobody can act on, is left out (it is
+ * logged). The server's own words are kept as they are.
+ */
+export function besideServerName(server: ServerUrl, message: string): string {
+  const prefix = `${server} `;
+  if (!message.startsWith(prefix)) return message;
+  const rest = message.slice(prefix.length);
+  return rest.startsWith("could not be reached") ? "It could not be reached." : `It ${rest}`;
+}
+
 /** Asks one server whether it can run AI, and when it needs a license, whether the user has one. */
 async function checkServer(ai: ServerAi, signal: AbortSignal): Promise<AiServerChoice> {
   const { server } = ai;
   const status = await ai.status(signal);
   if (!status.available) {
-    return { server, state: "unusable", reason: status.reason ?? "Its AI is not available." };
+    if (status.reason === undefined) {
+      return { server, state: "unusable", reason: "Its AI is not available." };
+    }
+    return unusable(server, status.reason);
   }
   if (status.license_required !== true) return { server, state: "ready", status, license: null };
   const mine = await ai.serverUser();
-  if (!mine.ok) return { server, state: "unusable", reason: mine.message };
+  if (!mine.ok) {
+    return mine.reason === "logged_out"
+      ? { server, state: "unusable", reason: "Log in to it again on your profile to use its AI." }
+      : unusable(server, mine.message);
+  }
   const user = mine.value.server_user;
   if (user === null || !user.licensed) {
     return {
@@ -45,6 +66,13 @@ async function checkServer(ai: ServerAi, signal: AbortSignal): Promise<AiServerC
     .map((running) => `${running.kind_name} (${running.group_name})`)
     .join(", ");
   return { server, state: "ready", status, license };
+}
+
+/** A server that cannot run AI for the user, for `message`, which is logged in full. */
+function unusable(server: ServerUrl, message: string): AiServerChoice {
+  const reason = besideServerName(server, message);
+  if (reason !== message) console.warn(`Server AI on ${server}:`, message);
+  return { server, state: "unusable", reason };
 }
 
 /**
