@@ -10,12 +10,16 @@ import { collectIngredientItems, collectInstructions } from "../types/sections.t
 export const DEFAULT_SECONDS_PER_INGREDIENT = 120;
 
 /** Number of ingredient items in the version (including inside containers). */
-export function countSessionIngredients(version: ReadonlyDeep<RecipeVersion>): number {
+export function countSessionIngredients(
+  version: ReadonlyDeep<Pick<RecipeVersion, "sections">>,
+): number {
   return collectIngredientItems(version.sections).length;
 }
 
 /** Sum of all instruction durations in the version (missing durations count as 0). */
-export function totalInstructionSeconds(version: ReadonlyDeep<RecipeVersion>): number {
+export function totalInstructionSeconds(
+  version: ReadonlyDeep<Pick<RecipeVersion, "sections">>,
+): number {
   return collectInstructions(version.sections).reduce(
     (sum, i) => sum + (i.duration_seconds ?? 0),
     0,
@@ -39,7 +43,7 @@ export function resolveSecondsPerIngredient(
  * total instruction durations + per-ingredient time × ingredient count.
  */
 export function minimumEstimatedSeconds(
-  version: ReadonlyDeep<RecipeVersion>,
+  version: ReadonlyDeep<Pick<RecipeVersion, "sections">>,
   seconds_per_ingredient: number,
 ): number {
   return (

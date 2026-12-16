@@ -42,6 +42,12 @@ describe("NavMenu", () => {
     expect(screen.getByRole("link", { name: "Ingredients" })).toBeInTheDocument();
   });
 
+  it("Dashboard link points to /dashboard", async () => {
+    renderMenu();
+    await userEvent.click(screen.getByLabelText("Navigation menu"));
+    expect(screen.getByRole("link", { name: "Dashboard" })).toHaveAttribute("href", "/dashboard");
+  });
+
   it("Recipes link points to /recipes", async () => {
     renderMenu();
     await userEvent.click(screen.getByLabelText("Navigation menu"));

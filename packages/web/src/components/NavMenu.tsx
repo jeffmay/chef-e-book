@@ -64,6 +64,9 @@ export function NavMenu({
         ☰
       </summary>
       <nav className="nav-menu-dropdown" aria-label="Main navigation">
+        <Link className="nav-menu-item" to="/dashboard" onClick={close}>
+          Dashboard
+        </Link>
         <Link className="nav-menu-item" to="/recipes" onClick={close}>
           Recipes
         </Link>

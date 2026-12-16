@@ -1,0 +1,12 @@
+.star-rating {
+  display: flex;
+}
+
+.star-rating-star {
+  width: var(--row-action-size);
+  height: var(--row-action-size);
+  padding: 0;
+  border: none;
+  font-size: 1.5rem;
+  line-height: 1;
+}
