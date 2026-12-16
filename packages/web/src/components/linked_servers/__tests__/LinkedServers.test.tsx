@@ -16,7 +16,7 @@ const SERVER = ServerUrl.type.assert("https://sync.example.com");
 const ADA = testUser("ada", "Ada");
 const TABLET = testDevice("tablet", 9);
 
-const REQUEST: DeviceRequestView = {
+const REQUEST = {
   request: signDeviceRequest({
     user_id: ADA.user_id,
     device: TABLET.key,
@@ -24,7 +24,7 @@ const REQUEST: DeviceRequestView = {
   }),
   device: TABLET.key,
   requested_at: 1_800_000_000_000,
-};
+} as const satisfies DeviceRequestView;
 
 const NO_SERVERS: LinkedServer[] = [];
 const NO_FAILURES: SyncFailure[] = [];

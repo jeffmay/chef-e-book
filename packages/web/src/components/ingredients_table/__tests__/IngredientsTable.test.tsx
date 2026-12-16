@@ -993,10 +993,10 @@ describe("IngredientsTable — bulk delete", () => {
 
   it("says that ingredients nested under a deleted one move up", async () => {
     // A label filter can hide a parent's children, so they are not ticked with it.
-    const bakingDairy: Ingredient = {
+    const bakingDairy = {
       ...DAIRY,
       labels: new Set([fixedId(KitchenwareLabelId, "bak")]),
-    };
+    } as const satisfies Ingredient;
     setup([bakingDairy, BUTTER], [], {
       onDelete,
       external_label_filter: { label_ids: [fixedId(KitchenwareLabelId, "bak")], mode: "any" },

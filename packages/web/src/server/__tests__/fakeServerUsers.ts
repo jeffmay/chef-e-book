@@ -13,14 +13,14 @@ import type {
 export const FAKE_CONTACT_CODE = "123456";
 
 /** The one license kind the fake offers, as a new server's seeded kind. */
-export const FAKE_LICENSE_KIND: LicenseKindSummary = {
+export const FAKE_LICENSE_KIND = {
   id: "---unlimited",
   name: "unlimited",
   description: "No limits on usage.",
   max_jobs_per_month: null,
   max_tokens_per_month: null,
   max_concurrent_jobs: null,
-};
+} as const satisfies LicenseKindSummary;
 
 type FakeServerUser = { id: string; username: string; licenses: LicenseSummary[] };
 
@@ -177,7 +177,7 @@ export function fakeServerUsers(options: {
         const earlier = (requests.get(user.id) ?? []).map((r) =>
           r.status === "pending" ? { ...r, status: "withdrawn" as const, decided_at: at } : r,
         );
-        const made: LicenseRequestSummary = {
+        const made = {
           id: nextId("request"),
           license_kind_id: FAKE_LICENSE_KIND.id,
           kind_name: FAKE_LICENSE_KIND.name,
@@ -185,7 +185,7 @@ export function fakeServerUsers(options: {
           status: "pending",
           created_at: at,
           decided_at: null,
-        };
+        } as const satisfies LicenseRequestSummary;
         requests.set(user.id, [made, ...earlier]);
         return ok({ request: made });
       }),

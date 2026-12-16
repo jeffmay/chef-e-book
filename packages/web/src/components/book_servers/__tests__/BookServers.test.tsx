@@ -16,19 +16,19 @@ const SERVER = ServerUrl.type.assert("https://sync.example.com");
 const ADA = testUser("ada", "Ada");
 const BOB = testUser("bob", "Bob");
 
-const REQUEST: AccessRequest = {
+const REQUEST = {
   id: fixedId(AccessRequestId, "bob-asks"),
   user_id: BOB.user_id,
   user_name: "Bob",
   role: "viewer",
   requested_at: 2,
-};
+} as const satisfies AccessRequest;
 
-const ACCESS: BookAccess = {
+const ACCESS = {
   members: { [ADA.user_id]: { role: "owner", added_at: 1 } },
   requests: { [REQUEST.id]: REQUEST },
   updated_at: 2,
-};
+} as const satisfies BookAccess;
 
 function server(overrides: Partial<BookServer> = {}): BookServer {
   return {

@@ -31,10 +31,10 @@ import { confirmBox, formatTime, notFound, queryText, refused, sessionOf } from 
 
 const ConfirmForm = Companion("ConfirmForm", type({ confirm: "'yes'" }));
 
-const KIND_LABELS: Record<AiJobKind, string> = {
+const KIND_LABELS = {
   organize_ingredients: "Organize ingredients",
   interpret_instructions: "Interpret instructions",
-};
+} as const satisfies Record<AiJobKind, string>;
 
 /** The permission target for a job: its group, and the server user who started it. */
 function jobTarget(context: AdminContext, job: AiJob): PermissionTarget {

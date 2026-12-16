@@ -12,28 +12,28 @@ vi.mock("primereact/treeselect", async () => ({
   TreeSelect: (await import("./mockTreeSelect.tsx")).MockTreeSelect,
 }));
 
-const DAIRY: Ingredient = {
+const DAIRY = {
   kind: "ingredient",
   id: fixedId(IngredientId, "dairy000000"),
   name: "Dairy",
   default_measurement_value: { value: { numerator: 1, denominator: 1 }, unit: "cup" as const },
   labels: new Set(),
-};
-const BUTTER: Ingredient = {
+} as const satisfies Ingredient;
+const BUTTER = {
   kind: "ingredient",
   id: fixedId(IngredientId, "butter00000"),
   name: "Butter",
   default_measurement_value: { value: { numerator: 1, denominator: 1 }, unit: "cup" as const },
   labels: new Set(),
   parent_id: fixedId(IngredientId, "dairy000000"),
-};
-const CHEESE: Ingredient = {
+} as const satisfies Ingredient;
+const CHEESE = {
   kind: "ingredient",
   id: fixedId(IngredientId, "cheese00000"),
   name: "Cheese",
   default_measurement_value: { value: { numerator: 1, denominator: 1 }, unit: "oz" as const },
   labels: new Set(),
-};
+} as const satisfies Ingredient;
 
 const LABELS: KitchenwareLabel[] = [];
 const onChange = vi.fn();

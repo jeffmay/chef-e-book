@@ -40,7 +40,10 @@ export type ServerAiLicenseProps = ReadonlyDeep<{
   onChanged: () => Promise<void>;
 }>;
 
-const KIND_WORDS: Record<ContactKind, string> = { email: "Email address", phone: "Phone number" };
+const KIND_WORDS = { email: "Email address", phone: "Phone number" } as const satisfies Record<
+  ContactKind,
+  string
+>;
 
 /** One running license, in words. */
 export function describeLicense(license: ReadonlyDeep<LicenseSummary>): string {

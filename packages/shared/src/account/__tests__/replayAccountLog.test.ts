@@ -121,7 +121,10 @@ describe("replayAccountLog", () => {
   it("rejects a payload that was edited after signing", () => {
     const user = testUser("u1", "Ada");
     const entry = user.sign({ change_type: "rename_user", name: "Ada" });
-    const tampered: SignedAccountEntry = { ...entry, payload: entry.payload.replace("Ada", "Eve") };
+    const tampered = {
+      ...entry,
+      payload: entry.payload.replace("Ada", "Eve"),
+    } as const satisfies SignedAccountEntry;
     const { rejected } = replayAccountLog(user.user_id, [user.genesis, tampered]);
     expect(rejected.map((r) => r.reason)).toEqual(["entry_id does not match the payload"]);
   });
@@ -225,11 +228,11 @@ describe("replayAccountLog", () => {
     const user = testUser("u1", "Ada");
     const rename = user.sign({ change_type: "rename_user", name: "B" });
     const extra = JSON.stringify({ ...JSON.parse(rename.payload), grants_admin: true });
-    const signedExtra: SignedAccountEntry = {
+    const signedExtra = {
       entry_id: accountEntryId(extra),
       payload: extra,
       signature: signWithDeviceKey(user.device.secret_key, extra, ACCOUNT_ENTRY_CONTEXT),
-    };
+    } as const satisfies SignedAccountEntry;
     const wrapped = { ...user.sign({ change_type: "rename_user", name: "C" }), note: "x" };
     const { account, rejected } = replayAccountLog(user.user_id, [
       user.genesis,

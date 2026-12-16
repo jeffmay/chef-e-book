@@ -5,69 +5,69 @@ import { buildIngredientTree } from "../buildIngredientTree.ts";
 import type { ReadonlyDeep } from "type-fest";
 
 // Label fixtures
-const FAT_LABEL: ReadonlyDeep<KitchenwareLabel> = {
+const FAT_LABEL = {
   label_type: "kitchenware",
   id: fixedId(KitchenwareLabelId, "fat"),
   name: "fat",
   kinds: new Set<KitchenwareKind>(["ingredient"]),
-};
-const SOLID_LABEL: ReadonlyDeep<KitchenwareLabel> = {
+} as const satisfies ReadonlyDeep<KitchenwareLabel>;
+const SOLID_LABEL = {
   label_type: "kitchenware",
   id: fixedId(KitchenwareLabelId, "solid"),
   name: "solid",
   kinds: new Set<KitchenwareKind>(["ingredient"]),
-};
-const LIQUID_LABEL: ReadonlyDeep<KitchenwareLabel> = {
+} as const satisfies ReadonlyDeep<KitchenwareLabel>;
+const LIQUID_LABEL = {
   label_type: "kitchenware",
   id: fixedId(KitchenwareLabelId, "liquid"),
   name: "liquid",
   kinds: new Set<KitchenwareKind>(["ingredient"]),
-};
-const BAKING_LABEL: ReadonlyDeep<KitchenwareLabel> = {
+} as const satisfies ReadonlyDeep<KitchenwareLabel>;
+const BAKING_LABEL = {
   label_type: "kitchenware",
   id: fixedId(KitchenwareLabelId, "baking"),
   name: "baking",
   kinds: new Set<KitchenwareKind>(["ingredient"]),
-};
+} as const satisfies ReadonlyDeep<KitchenwareLabel>;
 
-const ALL_LABELS: ReadonlyDeep<KitchenwareLabel[]> = [
+const ALL_LABELS = [
   FAT_LABEL,
   SOLID_LABEL,
   LIQUID_LABEL,
   BAKING_LABEL,
-];
+] as const satisfies ReadonlyDeep<KitchenwareLabel[]>;
 
 // Ingredient fixtures
-const DAIRY: ReadonlyDeep<Ingredient> = {
+const DAIRY = {
   kind: "ingredient",
   id: fixedId(IngredientId, "dairy"),
   name: "Dairy",
   default_measurement_value: { value: { numerator: 1, denominator: 1 }, unit: "cup" as const },
   labels: new Set<KitchenwareLabelId>(),
-};
-const BUTTER: ReadonlyDeep<Ingredient> = {
+} as const satisfies ReadonlyDeep<Ingredient>;
+const BUTTER = {
   kind: "ingredient",
   id: fixedId(IngredientId, "butter"),
   name: "Butter",
   default_measurement_value: { value: { numerator: 1, denominator: 1 }, unit: "cup" as const },
   labels: new Set([FAT_LABEL.id, SOLID_LABEL.id]),
   parent_id: fixedId(IngredientId, "dairy"),
-};
-const MILK: ReadonlyDeep<Ingredient> = {
+} as const satisfies ReadonlyDeep<Ingredient>;
+const MILK = {
   kind: "ingredient",
   id: fixedId(IngredientId, "milk"),
   name: "Milk",
   default_measurement_value: { value: { numerator: 1, denominator: 1 }, unit: "cup" as const },
   labels: new Set([LIQUID_LABEL.id]),
   parent_id: fixedId(IngredientId, "dairy"),
-};
-const FLOUR: ReadonlyDeep<Ingredient> = {
+} as const satisfies ReadonlyDeep<Ingredient>;
+const FLOUR = {
   kind: "ingredient",
   id: fixedId(IngredientId, "flour"),
   name: "Flour",
   default_measurement_value: { value: { numerator: 1, denominator: 1 }, unit: "cup" as const },
   labels: new Set([BAKING_LABEL.id]),
-};
+} as const satisfies ReadonlyDeep<Ingredient>;
 
 describe("buildIngredientTree", () => {
   it("returns empty array for empty input", () => {
@@ -104,11 +104,11 @@ describe("buildIngredientTree", () => {
   });
 
   it("treats unknown parent_id as a root-level row and uses id as parent_name fallback", () => {
-    const orphan: ReadonlyDeep<Ingredient> = {
+    const orphan = {
       ...BUTTER,
       id: fixedId(IngredientId, "salted_butter"),
       parent_id: fixedId(IngredientId, "nonexistent"),
-    };
+    } as const satisfies ReadonlyDeep<Ingredient>;
     const rows = buildIngredientTree([orphan], []);
     expect(rows).toHaveLength(1);
     expect(rows[0]!.parent_name).toBe(fixedId(IngredientId, "nonexistent"));

@@ -53,10 +53,10 @@ function Page({ sharing }: { sharing: BookServerSyncStore }) {
 
 describe("Settings", () => {
   it("asks for the members once, not again each time the page draws", async () => {
-    const reply: BookAccessResponse = {
+    const reply = {
       members: [{ user_id: ADA, name: "Ada", username: "ada", role: "owner", added_at: 1 }],
       requests: [],
-    };
+    } as const satisfies BookAccessResponse;
     const access = vi.fn(async () => reply);
     const { rerender } = render(<Page sharing={store([onServer(1)], access)} />);
     await screen.findByRole("list", { name: `Members on ${SERVER}` });

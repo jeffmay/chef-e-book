@@ -26,14 +26,14 @@ import { fakeServerAi } from "./fakeServerAi.ts";
 import { fakeServerUsers } from "./fakeServerUsers.ts";
 
 /** The passkey every fake ceremony makes. */
-export const FAKE_PASSKEY: Passkey = {
+export const FAKE_PASSKEY = {
   credential_id: "Y3JlZA",
   public_key: "cHVi",
   algorithm: -7,
   rp_id: "localhost",
   name: "Passkey",
   added_at: 1_700_000_000_000,
-};
+} as const satisfies Passkey;
 
 /** A passkey authenticator that always answers, for the fake server. */
 export const fakeAuthenticator: PasskeyAuthenticator = {

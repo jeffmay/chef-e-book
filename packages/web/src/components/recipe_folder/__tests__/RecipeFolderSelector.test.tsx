@@ -53,13 +53,13 @@ vi.mock("primereact/treeselect", () => ({
 const MAIN_ID = fixedId(RecipeFolderId, "folder-main00");
 const SUB_ID = fixedId(RecipeFolderId, "folder-sub000");
 
-const MAIN_FOLDER: RecipeFolder = {
+const MAIN_FOLDER = {
   id: MAIN_ID,
   name: "Main",
   tags: [],
   sort_order: "alphabetical",
   children: [{ id: SUB_ID, name: "Sub", tags: [], sort_order: "alphabetical", children: [] }],
-};
+} as const satisfies RecipeFolder;
 
 const onChange = vi.fn();
 const onCreateFolder = vi.fn();

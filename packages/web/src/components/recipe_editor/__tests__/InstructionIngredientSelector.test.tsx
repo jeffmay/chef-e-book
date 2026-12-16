@@ -54,14 +54,14 @@ vi.mock("primereact/treeselect", () => ({
 const BUTTER = fixedId(IngredientId, "butter");
 const FLOUR = fixedId(IngredientId, "flour");
 
-const NODES: TreeNode[] = [
+const NODES = [
   { key: "leaf-butter", label: "Butter", data: { ingredient_id: BUTTER } },
   {
     key: "grp-bowl",
     label: "Bowl",
     children: [{ key: "leaf-flour", label: "Flour", data: { ingredient_id: FLOUR } }],
   },
-];
+] as const satisfies TreeNode[];
 
 const onChange = vi.fn();
 

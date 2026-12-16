@@ -35,11 +35,11 @@ export type BookServersProps = ReadonlyDeep<{
 /** A member of the book on a server, as the member list shows them. */
 export type BookMemberRow = { user_id: string; name: string; role: BookRole; licensed?: boolean };
 
-const ROLE_WORDS: Record<BookRole, string> = {
+const ROLE_WORDS = {
   owner: "an owner",
   editor: "an editor",
   viewer: "a viewer",
-};
+} as const satisfies Record<BookRole, string>;
 
 function describeRole(role: BookRole): string {
   switch (role) {

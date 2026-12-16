@@ -7,7 +7,7 @@ import type { RecipeCandidate } from "../recipeCandidate.ts";
 
 const NOW = Date.UTC(2026, 10, 24);
 
-const soup: RecipeCandidate = {
+const soup = {
   title: "Tomato Soup",
   source_url: "https://example.com/soup",
   description: "Warm &amp; simple.",
@@ -24,14 +24,14 @@ const soup: RecipeCandidate = {
   total_seconds: 1800,
   published_at: Date.UTC(2020, 0, 2),
   notes: ["Author: Pat"],
-};
+} as const satisfies RecipeCandidate;
 
-const salad: RecipeCandidate = {
+const salad = {
   title: "Tomato Salad",
   ingredient_lines: [{ raw: "1 tomato", quantity: 1, unit: "", name: "Tomato" }],
   steps: [],
   labels: [{ key: "category", value: "soup" }],
-};
+} as const satisfies RecipeCandidate;
 
 const options = { source_label: "Test Source", folder_name: "test folder", now: NOW } as const;
 

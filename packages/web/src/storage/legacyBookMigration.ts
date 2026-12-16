@@ -52,10 +52,10 @@ export async function readIndexedDbDoc(name: string): Promise<Y.Doc> {
   return doc;
 }
 
-const indexedDbAccess: LegacyDatabaseAccess = {
+const indexedDbAccess = {
   exists: indexedDbExists,
   read: readIndexedDbDoc,
-};
+} as const satisfies LegacyDatabaseAccess;
 
 export type MergeLegacyOptions = {
   access?: LegacyDatabaseAccess;

@@ -91,12 +91,12 @@ describe("stored name keys", () => {
   });
 
   it("writes keys for containers and labels too, labels without singularizing", () => {
-    const bowl: Container = {
+    const bowl = {
       kind: "container",
       id: fixedId(ContainerId, "bowl"),
       name: "Mixing Bowls",
       labels: new Set(),
-    };
+    } as const satisfies Container;
     addContainer(doc, bowl);
     const labelId = addLabel(doc, "Spices", KINDS);
     expect(getContainerYmap(doc).get(bowl.id)).toMatchObject({ name_key: "mixing bowl" });
@@ -172,12 +172,12 @@ describe("getIngredientNameIndex", () => {
 });
 
 describe("containers", () => {
-  const BOWL: Container = {
+  const BOWL = {
     kind: "container",
     id: fixedId(ContainerId, "bowl"),
     name: "Bowl",
     labels: new Set(),
-  };
+  } as const satisfies Container;
 
   it("clash on singular and plural, and allow a rename to its own other spelling", () => {
     addContainer(doc, BOWL);

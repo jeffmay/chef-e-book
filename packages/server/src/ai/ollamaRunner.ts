@@ -25,9 +25,9 @@ const STATUS_TIMEOUT_MS = 5000;
 
 type Sampling = Readonly<{ temperature: number; seed: number; repeat_penalty?: number }>;
 
-const FIRST_TRY: Sampling = { temperature: 0, seed: 0 };
+const FIRST_TRY = { temperature: 0, seed: 0 } as const satisfies Sampling;
 /** Asking the same way again would only get the same answer. */
-const SECOND_TRY: Sampling = { temperature: 0.3, seed: 1, repeat_penalty: 1.15 };
+const SECOND_TRY = { temperature: 0.3, seed: 1, repeat_penalty: 1.15 } as const satisfies Sampling;
 
 const ChatResponse = Companion(
   "ChatResponse",

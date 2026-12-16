@@ -11,12 +11,12 @@ export const AdminRole = EnumCompanion("AdminRole", [
 ] as const);
 export type AdminRole = typeof AdminRole.type.infer;
 
-const RANK: Readonly<Record<AdminRole, number>> = {
+const RANK = {
   monitor: 0,
   maintainer: 1,
   manager: 2,
   owner: 3,
-};
+} as const satisfies Readonly<Record<AdminRole, number>>;
 
 /** Whether `role` includes everything `required` allows. */
 export function roleAtLeast(role: AdminRole | undefined, required: AdminRole): boolean {

@@ -32,13 +32,13 @@ const BOOK_ID = fixedId(RecipeBookId, "book-one");
 const OTHER_ID = fixedId(RecipeBookId, "book-two");
 const BUTTER_ID = fixedId(IngredientId, "butter");
 
-const BUTTER: Ingredient = {
+const BUTTER = {
   kind: "ingredient",
   id: BUTTER_ID,
   name: "Butter",
   default_measurement_value: { value: { numerator: 1, denominator: 1 }, unit: "cup" },
   labels: new Set(),
-};
+} as const satisfies Ingredient;
 
 /** Stores a document under `name`, then closes the database so the data is on "disk". */
 async function seedDatabase(name: string, populate: (doc: Y.Doc) => void): Promise<void> {

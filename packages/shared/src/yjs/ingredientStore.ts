@@ -20,11 +20,11 @@ const MAP_KEY = "ingredients";
 
 const DEFAULT_INGREDIENT_KINDS: ReadonlySet<KitchenwareKind> = new Set(["ingredient"]);
 
-const DEFAULT_MEASUREMENT_BY_TYPE: Record<MeasurementType, Measurement> = {
+const DEFAULT_MEASUREMENT_BY_TYPE = {
   volume: { value: { numerator: 1, denominator: 1 }, unit: "cup" },
   weight: { value: { numerator: 1, denominator: 1 }, unit: "oz" },
   count: { value: { numerator: 1, denominator: 1 }, unit: "whole" },
-};
+} as const satisfies Record<MeasurementType, Measurement>;
 
 export function getIngredientYmap(doc: Y.Doc): Y.Map<unknown> {
   return doc.getMap(MAP_KEY);

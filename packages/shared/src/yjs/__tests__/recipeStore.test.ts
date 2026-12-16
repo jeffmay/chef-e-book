@@ -19,7 +19,10 @@ beforeEach(() => {
   doc = new Y.Doc();
 });
 
-const TWO_CUPS: Measurement = { value: { numerator: 2, denominator: 1 }, unit: "cup" };
+const TWO_CUPS = {
+  value: { numerator: 2, denominator: 1 },
+  unit: "cup",
+} as const satisfies Measurement;
 
 describe("createRecipe defaults", () => {
   it("uses the provided description for the first version", () => {

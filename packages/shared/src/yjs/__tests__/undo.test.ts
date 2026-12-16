@@ -41,12 +41,12 @@ function ingredient(key: string, name: string): Ingredient {
 
 const BUTTER = ingredient("butter", "Butter");
 const FLOUR = ingredient("flour", "Flour");
-const BOWL: Container = {
+const BOWL = {
   kind: "container",
   id: fixedId(ContainerId, "bowl"),
   name: "Bowl",
   labels: new Set(),
-};
+} as const satisfies Container;
 
 const ingredientNames = (doc: Y.Doc) => getIngredients(doc).map((i) => i.name);
 const recipeTitles = (doc: Y.Doc) => getRecipes(doc).map((r) => r.title);

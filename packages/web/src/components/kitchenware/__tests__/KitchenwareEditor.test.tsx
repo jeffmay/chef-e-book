@@ -50,12 +50,12 @@ vi.mock("primereact/treeselect", () => ({
   },
 }));
 
-const POT: Container = {
+const POT = {
   kind: "container",
   id: fixedId(ContainerId, "pot000"),
   name: "Pot",
   labels: new Set(),
-};
+} as const satisfies Container;
 
 const onChangeLabels = vi.fn();
 const onChangeParent = vi.fn();

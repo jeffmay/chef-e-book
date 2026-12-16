@@ -209,12 +209,12 @@ describe("applyParentSuggestions", () => {
   describe("an ingredient the book already has", () => {
     const labelId = fixedId(KitchenwareLabelId, "dairy");
     const cheddar = { ...ingredient("b", "Cheddar Cheese"), labels: new Set([labelId]) };
-    const source: ExportSource = {
+    const source = {
       ...book(cheddar, ingredient("c", "Cheese")),
       labels: [
         { label_type: "kitchenware", id: labelId, name: "dairy", kinds: new Set(["ingredient"]) },
       ],
-    };
+    } as const satisfies ExportSource;
     const bundle = makeBundle({ ingredients: [ingredient("f", "Mozzarella Cheese")] });
     const suggestions = [under("b", "c"), under("f", "c")];
 
@@ -385,14 +385,14 @@ describe("merging", () => {
 
 describe("several ingredients merged into one new name", () => {
   const label = (key: string) => fixedId(KitchenwareLabelId, key);
-  const herbs: Ingredient[] = [
+  const herbs = [
     { ...ingredient("p", "Parsley Herb"), labels: new Set([label("leafy")]) },
     {
       ...ingredient("d", "Dill Herb"),
       default_measurement_value: { value: { numerator: 2, denominator: 1 }, unit: "tbsp" },
       labels: new Set([label("fresh")]),
     },
-  ];
+  ] as const satisfies Ingredient[];
   const apply = (action: "merge" | "parent") =>
     applyParentSuggestions(
       makeBundle({ ingredients: herbs, recipes: [makeRecipe("soup", herbs[1]!)] }),

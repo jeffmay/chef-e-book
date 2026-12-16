@@ -28,7 +28,7 @@ const ALL_INGREDIENTS = [ing(BUTTER, "Butter"), ing(FLOUR, "Flour"), ing(SUGAR, 
 
 describe("buildInstructionIngredientTree", () => {
   it("places a section-level ingredient at the root as a leaf node", () => {
-    const sections: Section[] = [
+    const sections = [
       {
         kind: "section",
         id: fixedId(SectionItemId, "sec1"),
@@ -36,7 +36,7 @@ describe("buildInstructionIngredientTree", () => {
           { kind: "ingredient", id: fixedId(SectionItemId, "i-butter"), ingredient_id: BUTTER },
         ],
       },
-    ];
+    ] as const satisfies Section[];
     const nodes = buildInstructionIngredientTree(sections, ALL_INGREDIENTS);
     expect(nodes).toHaveLength(1);
     const node = nodes[0]!;
@@ -47,7 +47,7 @@ describe("buildInstructionIngredientTree", () => {
   });
 
   it("groups container contents under a labelled container node", () => {
-    const sections: Section[] = [
+    const sections = [
       {
         kind: "section",
         id: fixedId(SectionItemId, "sec1"),
@@ -67,7 +67,7 @@ describe("buildInstructionIngredientTree", () => {
           },
         ],
       },
-    ];
+    ] as const satisfies Section[];
     const nodes = buildInstructionIngredientTree(sections, ALL_INGREDIENTS);
     expect(nodes).toHaveLength(1);
     const node = nodes[0]!;
@@ -78,7 +78,7 @@ describe("buildInstructionIngredientTree", () => {
   });
 
   it("omits empty containers and flattens nested sections", () => {
-    const sections: Section[] = [
+    const sections = [
       {
         kind: "section",
         id: fixedId(SectionItemId, "sec1"),
@@ -103,14 +103,14 @@ describe("buildInstructionIngredientTree", () => {
           },
         ],
       },
-    ];
+    ] as const satisfies Section[];
     const nodes = buildInstructionIngredientTree(sections, ALL_INGREDIENTS);
     expect(nodes).toHaveLength(1);
     expect(nodes[0]!.data).toEqual({ ingredient_id: SUGAR });
   });
 
   it("falls back to the ingredient id when the ingredient is unknown", () => {
-    const sections: Section[] = [
+    const sections = [
       {
         kind: "section",
         id: fixedId(SectionItemId, "sec1"),
@@ -118,7 +118,7 @@ describe("buildInstructionIngredientTree", () => {
           { kind: "ingredient", id: fixedId(SectionItemId, "i-butter"), ingredient_id: BUTTER },
         ],
       },
-    ];
+    ] as const satisfies Section[];
     const nodes = buildInstructionIngredientTree(sections, []);
     expect(nodes[0]!.label).toBe(BUTTER);
   });

@@ -41,21 +41,27 @@ describe("recipe item type guards", () => {
     contents: [],
   } as const satisfies Section;
 
-  const textBlock: TextBlock = {
+  const textBlock = {
     kind: "text_block",
     id: fixedId(SectionItemId, "item-4"),
     text: "Whisk until combined.",
-  };
+  } as const satisfies TextBlock;
 
-  const instruction: Instruction = {
+  const instruction = {
     kind: "instruction",
     id: fixedId(SectionItemId, "item-5"),
     equipment_id: fixedId(EquipmentId, "oven"),
     instruction: "Bake at 350°F",
     duration_seconds: 1200,
-  };
+  } as const satisfies Instruction;
 
-  const allItems: SectionItem[] = [ingredientItem, containerItem, section, textBlock, instruction];
+  const allItems = [
+    ingredientItem,
+    containerItem,
+    section,
+    textBlock,
+    instruction,
+  ] as const satisfies SectionItem[];
 
   it("isIngredientItem identifies only ingredient items", () => {
     expect(allItems.filter(isIngredientItem)).toEqual([ingredientItem]);
@@ -91,60 +97,60 @@ describe("IngredientItem", () => {
   });
 
   it("accepts an item with notes", () => {
-    const item: IngredientItem = {
+    const item = {
       kind: "ingredient",
       id: fixedId(SectionItemId, "item-1"),
       ingredient_id: fixedId(IngredientId, "butter"),
       customAmount: oneTbsp,
       notes: ["add more to taste", "better at room temp"],
-    };
+    } as const satisfies IngredientItem;
     expect(item.notes).toHaveLength(2);
   });
 });
 
 describe("ContainerItem", () => {
   it("requires a descriptor", () => {
-    const item: ContainerItem = {
+    const item = {
       kind: "container",
       id: fixedId(SectionItemId, "item-2"),
       container_id: fixedId(ContainerId, "bowl"),
       descriptor: "wet ingredients",
       contents: [],
-    };
+    } as const satisfies ContainerItem;
     expect(item.descriptor).toBe("wet ingredients");
   });
 
   it("accepts an ordered container", () => {
-    const item: ContainerItem = {
+    const item = {
       kind: "container",
       id: fixedId(SectionItemId, "item-2"),
       container_id: fixedId(ContainerId, "bowl"),
       descriptor: "large",
       ordered: true,
       contents: [],
-    };
+    } as const satisfies ContainerItem;
     expect(item.ordered).toBe(true);
   });
 });
 
 describe("Instruction", () => {
   it("accepts ingredient_ids for referenced ingredients", () => {
-    const instr: Instruction = {
+    const instr = {
       kind: "instruction",
       id: fixedId(SectionItemId, "item-5"),
       instruction: "Mix together",
       ingredient_ids: [fixedId(IngredientId, "butter"), fixedId(IngredientId, "flour")],
-    };
+    } as const satisfies Instruction;
     expect(instr.ingredient_ids).toHaveLength(2);
   });
 
   it("accepts a duration in seconds", () => {
-    const instr: Instruction = {
+    const instr = {
       kind: "instruction",
       id: fixedId(SectionItemId, "item-5"),
       instruction: "Bake",
       duration_seconds: 1800,
-    };
+    } as const satisfies Instruction;
     expect(instr.duration_seconds).toBe(1800);
   });
 });
@@ -159,11 +165,11 @@ describe("RecipeIngredient", () => {
   });
 
   it("accepts an ingredient with an amount", () => {
-    const ri: RecipeIngredient = {
+    const ri = {
       id: fixedId(RecipeIngredientId, "ri-1"),
       ingredient_id: fixedId(IngredientId, "butter"),
       amount: { value: { numerator: 1, denominator: 2 }, unit: "cup" },
-    };
+    } as const satisfies RecipeIngredient;
     expect(ri.amount?.unit).toBe("cup");
   });
 

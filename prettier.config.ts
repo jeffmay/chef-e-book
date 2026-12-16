@@ -1,6 +1,6 @@
 import { type Config } from "prettier";
 
-const config: Config = {
+const config = {
   semi: true,
   singleQuote: false,
   tabWidth: 2,
@@ -13,6 +13,6 @@ const config: Config = {
       excludeFiles: ["graphify-out/**"],
     },
   ],
-};
+} as const satisfies Config;
 
 export default config;

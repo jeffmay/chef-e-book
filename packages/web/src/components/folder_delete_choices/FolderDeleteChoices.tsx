@@ -20,10 +20,10 @@ export type FolderDeleteChoice =
   { mode: "move"; destination: FolderDestination } | { mode: "delete" };
 
 /** Move what is inside to each deleted folder's own parent. */
-export const DEFAULT_FOLDER_DELETE_CHOICE: FolderDeleteChoice = {
+export const DEFAULT_FOLDER_DELETE_CHOICE = {
   mode: "move",
   destination: { kind: "parent" },
-};
+} as const satisfies FolderDeleteChoice;
 
 /** The choice in the form the store takes. */
 export function folderContentsOf(choice: ReadonlyDeep<FolderDeleteChoice>): FolderContents {

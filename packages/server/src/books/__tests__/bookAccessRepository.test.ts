@@ -21,12 +21,12 @@ describe("BookAccessRepository", () => {
     const repo = new BookAccessRepository(new LocalMemoryStore());
     const bob = fixedId(UserId, "bob");
     const request = fixedId(AccessRequestId, "r1");
-    const asked: BookAccess = {
+    const asked = {
       ...ownedBy(bob),
       requests: {
         [request]: { id: request, user_id: ada, user_name: "Ada", role: "viewer", requested_at: 2 },
       },
-    };
+    } as const satisfies BookAccess;
 
     await repo.save("notes", asked, ownedBy(bob));
     expect(await repo.booksNaming(ada)).toEqual(["notes"]);

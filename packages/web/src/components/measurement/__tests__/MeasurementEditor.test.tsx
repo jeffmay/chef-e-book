@@ -8,10 +8,10 @@ import { makeFraction } from "@recipe-book/shared";
 import type { Measurement } from "@recipe-book/shared";
 import { MeasurementEditor } from "../MeasurementEditor.tsx";
 
-const ONE_CUP: Measurement = { value: makeFraction(1, 1), unit: "cup" };
-const ONE_OZ: Measurement = { value: makeFraction(1, 1), unit: "oz" };
-const HALF_CUP: Measurement = { value: makeFraction(1, 2), unit: "cup" };
-const WHOLE: Measurement = { value: makeFraction(3, 1), unit: "whole" };
+const ONE_CUP = { value: makeFraction(1, 1), unit: "cup" } as const satisfies Measurement;
+const ONE_OZ = { value: makeFraction(1, 1), unit: "oz" } as const satisfies Measurement;
+const HALF_CUP = { value: makeFraction(1, 2), unit: "cup" } as const satisfies Measurement;
+const WHOLE = { value: makeFraction(3, 1), unit: "whole" } as const satisfies Measurement;
 
 function setup(measurement: Measurement = ONE_CUP, onCommit = vi.fn()) {
   render(<MeasurementEditor value={measurement} onCommit={onCommit} />);
@@ -155,7 +155,7 @@ describe("MeasurementEditor — unit selector conversion", () => {
   });
 
   it("switching from oz to lb converts the fraction (16 oz → 1 lb)", async () => {
-    const sixteenOz: Measurement = { value: makeFraction(16, 1), unit: "oz" };
+    const sixteenOz = { value: makeFraction(16, 1), unit: "oz" } as const satisfies Measurement;
     await openEditor(sixteenOz);
     await userEvent.selectOptions(screen.getByRole("combobox", { name: "Measurement unit" }), "lb");
     expect(screen.getByLabelText("1")).toBeInTheDocument();

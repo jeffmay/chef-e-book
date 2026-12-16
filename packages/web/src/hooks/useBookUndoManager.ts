@@ -5,7 +5,7 @@ import type { BookUndo } from "../contexts/undoContext.ts";
 
 type UndoAvailability = { canUndo: boolean; canRedo: boolean };
 
-const NOTHING_TO_UNDO: UndoAvailability = { canUndo: false, canRedo: false };
+const NOTHING_TO_UNDO = { canUndo: false, canRedo: false } as const satisfies UndoAvailability;
 
 /**
  * One undo history for the open book, spanning its ingredients and its recipes (see

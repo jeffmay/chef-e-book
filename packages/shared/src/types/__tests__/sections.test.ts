@@ -28,8 +28,14 @@ const FLOUR = fixedId(IngredientId, "flour");
 const BUTTER = fixedId(IngredientId, "butter");
 const BOWL = fixedId(ContainerId, "bowl");
 
-const ONE_CUP: Measurement = { value: { numerator: 1, denominator: 1 }, unit: "cup" };
-const TWO_CUPS: Measurement = { value: { numerator: 2, denominator: 1 }, unit: "cup" };
+const ONE_CUP = {
+  value: { numerator: 1, denominator: 1 },
+  unit: "cup",
+} as const satisfies Measurement;
+const TWO_CUPS = {
+  value: { numerator: 2, denominator: 1 },
+  unit: "cup",
+} as const satisfies Measurement;
 
 function ingredientItem(id: string, ingredient_id: IngredientId, amount?: Measurement) {
   return {

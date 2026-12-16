@@ -19,13 +19,13 @@ vi.mock("../../utils/downloadTextFile.ts", () => ({ downloadTextFile: mockDownlo
 
 const { useBookExport } = await import("../useBookExport.ts");
 
-const FLOUR: Ingredient = {
+const FLOUR = {
   kind: "ingredient",
   id: fixedId(IngredientId, "flour"),
   name: "Flour",
   default_measurement_value: { value: { numerator: 1, denominator: 1 }, unit: "cup" },
   labels: new Set(),
-};
+} as const satisfies Ingredient;
 
 let doc: Y.Doc;
 
