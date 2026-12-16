@@ -234,62 +234,62 @@ describe("isSameMeasurementCategory", () => {
 });
 
 describe("resolveAmountOnIngredientChange", () => {
-  const DAIRY: Ingredient = {
+  const DAIRY = {
     kind: "ingredient",
     id: fixedId(IngredientId, "dairy"),
     name: "Dairy",
     default_measurement_value: { value: { numerator: 1, denominator: 1 }, unit: "cup" },
     labels: new Set(),
-  };
-  const SKIM_MILK: Ingredient = {
+  } as const satisfies Ingredient;
+  const SKIM_MILK = {
     kind: "ingredient",
     id: fixedId(IngredientId, "skim-milk"),
     name: "Skim Milk",
     default_measurement_value: { value: { numerator: 1, denominator: 1 }, unit: "cup" },
     labels: new Set(),
     parent_id: fixedId(IngredientId, "dairy"),
-  };
+  } as const satisfies Ingredient;
   // child of Dairy but different measurement type
-  const BUTTER: Ingredient = {
+  const BUTTER = {
     kind: "ingredient",
     id: fixedId(IngredientId, "butter"),
     name: "Butter",
     default_measurement_value: { value: { numerator: 1, denominator: 1 }, unit: "oz" },
     labels: new Set(),
     parent_id: fixedId(IngredientId, "dairy"),
-  };
+  } as const satisfies Ingredient;
   // unrelated ingredient
-  const FLOUR: Ingredient = {
+  const FLOUR = {
     kind: "ingredient",
     id: fixedId(IngredientId, "flour"),
     name: "Flour",
     default_measurement_value: { value: { numerator: 2, denominator: 1 }, unit: "cup" },
     labels: new Set(),
-  };
+  } as const satisfies Ingredient;
   // count-unit parent and child
-  const EGGS: Ingredient = {
+  const EGGS = {
     kind: "ingredient",
     id: fixedId(IngredientId, "eggs"),
     name: "Eggs",
     default_measurement_value: { value: { numerator: 1, denominator: 1 }, unit: "whole" },
     labels: new Set(),
-  };
-  const LARGE_EGGS: Ingredient = {
+  } as const satisfies Ingredient;
+  const LARGE_EGGS = {
     kind: "ingredient",
     id: fixedId(IngredientId, "large-eggs"),
     name: "Large Eggs",
     default_measurement_value: { value: { numerator: 1, denominator: 1 }, unit: "whole" },
     labels: new Set(),
     parent_id: fixedId(IngredientId, "eggs"),
-  };
-  const PINCH_SALT: Ingredient = {
+  } as const satisfies Ingredient;
+  const PINCH_SALT = {
     kind: "ingredient",
     id: fixedId(IngredientId, "pinch-salt"),
     name: "Salt (pinch)",
     default_measurement_value: { value: { numerator: 1, denominator: 1 }, unit: "pinch" },
     labels: new Set(),
     parent_id: fixedId(IngredientId, "eggs"),
-  };
+  } as const satisfies Ingredient;
 
   const allIngredients = [DAIRY, SKIM_MILK, BUTTER, FLOUR, EGGS, LARGE_EGGS, PINCH_SALT];
   const currentAmount = { value: { numerator: 3, denominator: 2 }, unit: "cup" as const };

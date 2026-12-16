@@ -48,14 +48,18 @@ const { ImportModal } = await import("../ImportModal.tsx");
 const ACTIVE_ID = fixedId(RecipeBookIdCompanion, "active-book");
 const OTHER_ID = fixedId(RecipeBookIdCompanion, "other-book");
 
-const FLOUR: Ingredient = {
+const FLOUR = {
   kind: "ingredient",
   id: fixedId(IngredientId, "flour"),
   name: "Flour",
   default_measurement_value: { value: { numerator: 1, denominator: 1 }, unit: "cup" },
   labels: new Set(),
-};
-const EGG: Ingredient = { ...FLOUR, id: fixedId(IngredientId, "egg"), name: "Egg" };
+} as const satisfies Ingredient;
+const EGG = {
+  ...FLOUR,
+  id: fixedId(IngredientId, "egg"),
+  name: "Egg",
+} as const satisfies Ingredient;
 
 function initialVersionId(recipe: ReadonlyDeep<Recipe>): RecipeVersionId {
   const initial = recipe.versions[0];
@@ -587,10 +591,10 @@ describe("ImportModal — hygiene", () => {
 });
 
 describe("ImportModal — overwriting my kitchenware", () => {
-  const LOCAL_FLOUR: Ingredient = {
+  const LOCAL_FLOUR = {
     ...FLOUR,
     default_measurement_value: { value: { numerator: 2, denominator: 1 }, unit: "tsp" },
-  };
+  } as const satisfies Ingredient;
   const unitOfFlour = (d: Y.Doc) =>
     getIngredients(d).find((i) => i.id === FLOUR.id)?.default_measurement_value.unit;
 

@@ -94,10 +94,10 @@ const under = (child: IngredientId) => ({
   parent_id: CHEESE_ID,
 });
 
-const BOTH: OrganizeResult = {
+const BOTH = {
   ok: true,
   value: { suggestions: [under(CHEDDAR_ID), under(CREAM_ID)] },
-};
+} as const satisfies OrganizeResult;
 
 const LICENSED = {
   server_user: {
@@ -120,12 +120,12 @@ const STARTED = {
   value: { job_id: "-------job-1", group_name: "ada", license_name: "unlimited" },
 };
 /** A server that runs licensed jobs. */
-const WITH_JOBS: AiStatusResponse = {
+const WITH_JOBS = {
   available: true,
   engine: "ollama",
   jobs: true,
   license_required: true,
-};
+} as const satisfies AiStatusResponse;
 
 const BLOCK_ID = fixedId(SectionItemId, "block");
 

@@ -10,7 +10,12 @@ A local-first single-page web app for creating and managing recipes, with option
 - The sync server runs `.ts` files with plain `node` (type stripping only), so server and shared code must use erasable syntax: no constructor parameter properties, enums or namespaces with values (`erasableSyntaxOnly` makes `npm run typecheck` catch them), and relative imports keep their `.ts` extension. `packages/server/src/__tests__/startup.test.ts` boots the server under `node`
 - ESLint for linting
 - Functional components with hooks for React
-- Companion objects to define named and branded `arktype` schemas
+- Prefer `const x = ... as const satisfies X` over `const x: X = ...` for global constants and in test code, so the IDE shows the actual values on hover while the type is still checked. Keep the annotation where that does not work:
+  - the value is not a literal (a call, `new Set(...)`, a function, `null`) or is an empty `[]` / `{}`
+  - it implements an interface (adapters, fakes, `*Deps` objects): `satisfies` would narrow its method signatures to the implementation's
+  - the code changes it later, or reads an optional property the literal leaves out
+  - it is a lookup table indexed by any `string`
+  - it is exported and `npm run typecheck` reports that the inferred type cannot be named
 - Use `ReadonlyDeep<*>` for all input types whenever possible
   - React props types should always be defined as `ReadonlyDeep<{...}>`.
   - Use `type *Props = ReadonlyDeep<{...}>` over `interface *Props { ... }` except for `*Store` types returned from `use*Store` functions.
@@ -88,7 +93,7 @@ The `datasets/` folder is git-ignored: the raw scraped data and the files genera
 - MUST NEVER skip unit tests using early returns. Instead, ALWAYS provide a test fixture with values that meet the test pre-conditions when initializing the game state or throw something on unexpected state to satisfy the type checker.
 - MUST ALWAYS write component tests for all view changes.
 - MUST NEVER leave React "not wrapped in act(...)" warnings in tests. When rendering doc-backed hooks/components, flush mount-time async state updates inside `act(...)` (e.g. `await flushAsyncEffects()` from `src/testUtils.ts`), and wrap any mid-test external Yjs mutations in `act(() => ...)`. See [Flushing async state updates inside `act(...)`](#flushing-async-state-updates-inside-act) under Testing Architecture.
-- MUST NEVER use the `as` keyword to cast a type without validating every field in the type.
+- MUST NEVER use the `as` keyword to cast a type without validating every field in the type. (`as const` is not a cast and is encouraged; see Code Conventions.)
 - MUST ALWAYS use `Companion` (or subclass) constants with the same name as the `type` and an `arktype` schema that is used to derive the type definition (using `typeof X.type.infer`).
 - MUST ALWAYS use `arktype` for runtime validation over hand-rolled validation functions.
 - MUST NEVER use the `in` keyword to test for the existance of a property on a union type. Instead, use the proper type union discriminator field to narrow the type to the desired type or interface.

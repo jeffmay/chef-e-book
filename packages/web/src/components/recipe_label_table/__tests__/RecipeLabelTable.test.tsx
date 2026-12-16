@@ -14,7 +14,7 @@ import { RecipeLabelTable } from "../RecipeLabelTable.tsx";
 const CHINESE = makeRecipeLabel(fixedId(RecipeLabelId, "chn"), "cuisine", "chinese");
 const DINNER = makeRecipeLabel(fixedId(RecipeLabelId, "din"), "category", "dinner");
 const LUNCH = makeRecipeLabel(fixedId(RecipeLabelId, "lun"), "category", "lunch");
-const LABELS: RecipeLabel[] = [CHINESE, DINNER, LUNCH];
+const LABELS = [CHINESE, DINNER, LUNCH] as const satisfies RecipeLabel[];
 
 function recipe(title: string, labels: RecipeLabel[]): Recipe {
   return {
@@ -27,11 +27,11 @@ function recipe(title: string, labels: RecipeLabel[]): Recipe {
   };
 }
 
-const RECIPES: Recipe[] = [
+const RECIPES = [
   recipe("Dumplings", [CHINESE, DINNER]),
   recipe("Noodles", [CHINESE, DINNER, LUNCH]),
   recipe("Toast", []),
-];
+] as const satisfies Recipe[];
 
 const onDelete = vi.fn();
 
@@ -79,7 +79,10 @@ describe("RecipeLabelTable — panel", () => {
   });
 
   it("counts a label a recipe carries once", async () => {
-    const doubled: Recipe = { ...recipe("Odd", []), labels: [LUNCH.id, LUNCH.id] };
+    const doubled = {
+      ...recipe("Odd", []),
+      labels: [LUNCH.id, LUNCH.id],
+    } as const satisfies Recipe;
     setup([LUNCH], [doubled]);
     await expand();
     expect(

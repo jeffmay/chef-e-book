@@ -43,7 +43,7 @@ function instruction(id: SectionItemId, text: string, duration_seconds?: number)
 }
 
 function makeVersion(overrides: Partial<RecipeVersion> = {}): RecipeVersion {
-  const sections: Section[] = [
+  const sections = [
     {
       kind: "section",
       id: fixedId(SectionItemId, "s-main"),
@@ -54,7 +54,7 @@ function makeVersion(overrides: Partial<RecipeVersion> = {}): RecipeVersion {
         instruction(BAKE_ID, "Bake"),
       ],
     },
-  ];
+  ] as const satisfies Section[];
   return {
     id: fixedId(RecipeVersionId, "v-1"),
     recipe_id: fixedId(RecipeId, "r-1"),
@@ -130,7 +130,7 @@ describe("computeItemWeights", () => {
 
   it("splits the instruction budget evenly when no instruction has a duration", () => {
     const version = makeVersion();
-    const sections: Section[] = [
+    const sections = [
       {
         kind: "section",
         id: fixedId(SectionItemId, "s-main"),
@@ -140,7 +140,7 @@ describe("computeItemWeights", () => {
           instruction(BAKE_ID, "Bake"),
         ],
       },
-    ];
+    ] as const satisfies Section[];
     const weights = computeItemWeights({ ...version, sections }, 320, 120);
     // budget = 320 - 120 = 200, split across 2 instructions
     expect(weights.get(MIX_ID)).toBe(100);

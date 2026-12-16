@@ -15,18 +15,18 @@ const POT_ID = fixedId(ContainerId, "pot");
 const LABEL_A = fixedId(KitchenwareLabelId, "aaa");
 const LABEL_B = fixedId(KitchenwareLabelId, "bbb");
 
-const BOWL: Container = {
+const BOWL = {
   kind: "container",
   id: BOWL_ID,
   name: "Bowl",
   labels: new Set(),
-};
-const POT: Container = {
+} as const satisfies Container;
+const POT = {
   kind: "container",
   id: POT_ID,
   name: "Pot",
   labels: new Set([LABEL_A]),
-};
+} as const satisfies Container;
 
 let doc: Y.Doc;
 
@@ -56,7 +56,11 @@ describe("addContainer", () => {
   });
 
   it("stores parent_id when present", () => {
-    const child: Container = { ...BOWL, id: fixedId(ContainerId, "sml"), parent_id: POT_ID };
+    const child = {
+      ...BOWL,
+      id: fixedId(ContainerId, "sml"),
+      parent_id: POT_ID,
+    } as const satisfies Container;
     addContainer(doc, child);
     const result = getContainers(doc);
     expect(result[0]?.parent_id).toBe(POT_ID);
@@ -111,7 +115,7 @@ describe("setParentForContainer", () => {
   });
 
   it("clears parent_id when undefined passed", () => {
-    const child: Container = { ...BOWL, parent_id: POT_ID };
+    const child = { ...BOWL, parent_id: POT_ID } as const satisfies Container;
     addContainer(doc, child);
     setParentForContainer(doc, BOWL_ID, undefined);
     const result = getContainers(doc).find((c) => c.id === BOWL_ID);

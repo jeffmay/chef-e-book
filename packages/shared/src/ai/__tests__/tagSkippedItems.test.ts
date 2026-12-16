@@ -159,11 +159,11 @@ describe("tagSkippedItems", () => {
   });
 
   it("notes a skipped block of text, keeping its other notes", () => {
-    const nested: SectionItem = {
+    const nested = {
       kind: "section",
       id: itemId("sauce"),
       contents: [text("Simmer", ["gently"])],
-    };
+    } as const satisfies SectionItem;
     const bundle = makeBundle({ recipes: [recipe([text("Boil"), nested])] });
     const skipped = {
       ...none,

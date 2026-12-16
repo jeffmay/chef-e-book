@@ -33,7 +33,7 @@ import {
 } from "../middleware/requireUser.ts";
 
 /** The status each failure answers with. */
-const FAILURE_STATUS: Record<AiFailureReason, number> = {
+const FAILURE_STATUS = {
   unavailable: 503,
   timeout: 503,
   invalid_output: 503,
@@ -41,7 +41,7 @@ const FAILURE_STATUS: Record<AiFailureReason, number> = {
   stopped: 409,
   unlicensed: 403,
   over_limit: 429,
-};
+} as const satisfies Record<AiFailureReason, number>;
 
 const NEEDS_JOB =
   "Server AI on this server needs a license and a job (POST /ai/jobs). Update the app, then ask for a license.";

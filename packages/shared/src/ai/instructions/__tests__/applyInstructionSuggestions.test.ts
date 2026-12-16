@@ -15,17 +15,17 @@ const VERSION_ID = fixedId(RecipeVersionId, "v1");
 const BLOCK_ID = fixedId(SectionItemId, "block");
 const OVEN = COMMON_EQUIPMENT[0];
 
-const EGG: Ingredient = {
+const EGG = {
   kind: "ingredient",
   id: EGG_ID,
   name: "Egg",
   default_measurement_value: { value: { numerator: 1, denominator: 1 }, unit: "cup" },
   labels: new Set<never>(),
-};
+} as const satisfies Ingredient;
 
 const TEXT = "Beat the egg until pale.  Bake for 20 minutes until golden.";
 
-const CAKE: Recipe = {
+const CAKE = {
   id: RECIPE_ID,
   title: "Cake",
   created_at: 1,
@@ -55,18 +55,18 @@ const CAKE: Recipe = {
       ],
     },
   ],
-};
+} as const satisfies Recipe;
 
 const BUNDLE = makeBundle({ ingredients: [EGG], recipes: [CAKE] });
 
-const EMPTY_BOOK: ExportSource = {
+const EMPTY_BOOK = {
   ingredients: [],
   containers: [],
   labels: [],
   recipe_labels: [],
   recipe_folders: [],
   recipes: [],
-};
+} as const satisfies ExportSource;
 
 const JOBS = collectInterpretableBlocks(BUNDLE, EMPTY_BOOK, { skipPresent: true });
 

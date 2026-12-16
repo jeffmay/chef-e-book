@@ -55,19 +55,19 @@ export async function loadUserDoc(userId: UserId): Promise<LoadedUser> {
   };
 }
 
-const BROWSERS: [RegExp, string][] = [
+const BROWSERS = [
   [/Edg\//, "Edge"],
   [/Firefox\//, "Firefox"],
   [/Chrome\//, "Chrome"],
   [/Safari\//, "Safari"],
-];
-const SYSTEMS: [RegExp, string][] = [
+] as const satisfies [RegExp, string][];
+const SYSTEMS = [
   [/Android/, "Android"],
   [/iPhone|iPad|iPod/, "iOS"],
   [/Mac OS X/, "macOS"],
   [/Windows/, "Windows"],
   [/Linux/, "Linux"],
-];
+] as const satisfies [RegExp, string][];
 
 /** A short name for this browser, recorded with the device key so the user can tell devices apart. */
 export function describeThisDevice(

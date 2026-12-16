@@ -73,7 +73,7 @@ const FOLDERS = [
   folder(DINNER, "Dinner"),
 ];
 
-const RECIPES: Recipe[] = [
+const RECIPES = [
   {
     id: CAKE,
     title: "Cake",
@@ -82,7 +82,7 @@ const RECIPES: Recipe[] = [
     created_at: 0,
     updated_at: 0,
   },
-];
+] as const satisfies Recipe[];
 
 const onMove = vi.fn();
 const onCancel = vi.fn();
@@ -93,7 +93,7 @@ beforeEach(() => {
 });
 
 function setup(props: Partial<MoveDialogProps> = {}) {
-  const all: MoveDialogProps = {
+  const all = {
     folderIds: [BAKING],
     recipeIds: [],
     flatFolders: FOLDERS,
@@ -102,7 +102,7 @@ function setup(props: Partial<MoveDialogProps> = {}) {
     onMove,
     onCancel,
     ...props,
-  };
+  } as const satisfies MoveDialogProps;
   return render(<MoveDialog {...all} />);
 }
 
@@ -216,7 +216,7 @@ describe("MoveDialog — contents left behind", () => {
       FOLDERS.map((f) => (f.id === DINNER ? folder(DINNER, "Dinner", BAKING) : f)),
     ],
   ])("goes back to choosing when the destination is %s elsewhere", async (_, flatFolders) => {
-    const props: MoveDialogProps = {
+    const props = {
       folderIds: [BAKING],
       recipeIds: [],
       flatFolders: FOLDERS,
@@ -224,7 +224,7 @@ describe("MoveDialog — contents left behind", () => {
       onCreateFolder,
       onMove,
       onCancel,
-    };
+    } as const satisfies MoveDialogProps;
     const view = render(<MoveDialog {...props} />);
     await userEvent.selectOptions(destination(), DINNER);
     await confirm();

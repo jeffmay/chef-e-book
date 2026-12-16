@@ -91,8 +91,14 @@ const ITEM_FLOUR = fixedId(SectionItemId, "item-flour");
 const ITEM_MIX = fixedId(SectionItemId, "item-mix");
 const ALL_ITEM_IDS = [ITEM_BUTTER, ITEM_FLOUR, ITEM_MIX];
 
-const ONE_CUP: Measurement = { value: { numerator: 1, denominator: 1 }, unit: "cup" };
-const TWO_CUPS: Measurement = { value: { numerator: 2, denominator: 1 }, unit: "cup" };
+const ONE_CUP = {
+  value: { numerator: 1, denominator: 1 },
+  unit: "cup",
+} as const satisfies Measurement;
+const TWO_CUPS = {
+  value: { numerator: 2, denominator: 1 },
+  unit: "cup",
+} as const satisfies Measurement;
 
 function makeWrapper(bookDoc: Y.Doc) {
   return function Wrapper({ children }: { children: ReactNode }) {
@@ -127,7 +133,7 @@ function seedRecipe(versionOverrides: Partial<RecipeVersion> = {}): {
   const created = createRecipe(bookDoc, { title: "Pancakes", description: "v1" });
   const initial = created.versions[0];
   assertDefined(initial);
-  const version: RecipeVersion = {
+  const version = {
     // The initial version's id, so the in-place save below replaces it.
     id: initial.id,
     recipe_id: created.id,
@@ -161,7 +167,7 @@ function seedRecipe(versionOverrides: Partial<RecipeVersion> = {}): {
     ],
     created_at: Date.now(),
     ...versionOverrides,
-  };
+  } as const satisfies RecipeVersion;
   saveRecipe(bookDoc, created.id, {
     title: created.title,
     version,

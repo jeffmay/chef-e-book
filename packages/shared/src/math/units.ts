@@ -3,7 +3,7 @@ import type { Fraction, VolumeUnit, WeightUnit } from "../types/measurement.ts";
 import { divideFractions, fractionsEqual, makeFraction, multiplyFractions } from "./fraction.ts";
 
 // US customary volume: base unit is tsp (all conversions are exact integers)
-const TSP_PER: ReadonlyDeep<Record<VolumeUnit, Fraction | null>> = {
+const TSP_PER = {
   tsp: makeFraction(1, 1),
   tbsp: makeFraction(3, 1),
   fl_oz: makeFraction(6, 1),
@@ -13,10 +13,10 @@ const TSP_PER: ReadonlyDeep<Record<VolumeUnit, Fraction | null>> = {
   gallon: makeFraction(768, 1),
   ml: null,
   l: null,
-};
+} as const satisfies ReadonlyDeep<Record<VolumeUnit, Fraction | null>>;
 
 // Metric volume: base unit is ml (exact)
-const ML_PER: ReadonlyDeep<Record<VolumeUnit, Fraction | null>> = {
+const ML_PER = {
   ml: makeFraction(1, 1),
   l: makeFraction(1000, 1),
   tsp: null,
@@ -26,23 +26,23 @@ const ML_PER: ReadonlyDeep<Record<VolumeUnit, Fraction | null>> = {
   pint: null,
   quart: null,
   gallon: null,
-};
+} as const satisfies ReadonlyDeep<Record<VolumeUnit, Fraction | null>>;
 
 // US weight: base unit is oz (exact)
-const OZ_PER: ReadonlyDeep<Record<WeightUnit, Fraction | null>> = {
+const OZ_PER = {
   oz: makeFraction(1, 1),
   lb: makeFraction(16, 1),
   g: null,
   kg: null,
-};
+} as const satisfies ReadonlyDeep<Record<WeightUnit, Fraction | null>>;
 
 // Metric weight: base unit is g (exact)
-const G_PER: ReadonlyDeep<Record<WeightUnit, Fraction | null>> = {
+const G_PER = {
   g: makeFraction(1, 1),
   kg: makeFraction(1000, 1),
   oz: null,
   lb: null,
-};
+} as const satisfies ReadonlyDeep<Record<WeightUnit, Fraction | null>>;
 
 function sameSystemVolume(a: VolumeUnit, b: VolumeUnit): boolean {
   return (TSP_PER[a] !== null && TSP_PER[b] !== null) || (ML_PER[a] !== null && ML_PER[b] !== null);

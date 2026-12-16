@@ -18,27 +18,27 @@ import {
 import { is } from "../enums.ts";
 
 describe("kitchenware type guards", () => {
-  const ingredient: Kitchenware = {
+  const ingredient = {
     kind: "ingredient",
     id: fixedId(IngredientId, "butter"),
     name: "Butter",
     default_measurement_value: { value: { numerator: 1, denominator: 1 }, unit: "cup" },
     labels: new Set<KitchenwareLabelId>(),
-  };
+  } as const satisfies Kitchenware;
 
-  const container: Kitchenware = {
+  const container = {
     kind: "container",
     id: fixedId(ContainerId, "bowl"),
     name: "Bowl",
     labels: new Set<KitchenwareLabelId>(),
-  };
+  } as const satisfies Kitchenware;
 
-  const equipment: Kitchenware = {
+  const equipment = {
     kind: "equipment",
     id: fixedId(EquipmentId, "oven"),
     name: "Oven",
     labels: new Set<KitchenwareLabelId>(),
-  };
+  } as const satisfies Kitchenware;
 
   it("isIngredient returns true only for ingredient", () => {
     expect(isIngredient(ingredient)).toBe(true);

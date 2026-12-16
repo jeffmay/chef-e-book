@@ -15,7 +15,7 @@ export type Argon2idParams = {
 };
 
 /** OWASP's minimum argon2id configuration (19 MiB, 2 passes, 1 lane). */
-export const SHORT_PASSWORD_PARAMS: Argon2idParams = { m: 19456, t: 2, p: 1 };
+export const SHORT_PASSWORD_PARAMS = { m: 19456, t: 2, p: 1 } as const satisfies Argon2idParams;
 
 const SALT_BYTES = 16;
 const HASH_BYTES = 32;

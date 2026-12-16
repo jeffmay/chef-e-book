@@ -32,7 +32,7 @@ const MIXER = fixedId(EquipmentId, "mixer");
 const BOWL = fixedId(ContainerId, "bowl");
 const POT = fixedId(ContainerId, "pot");
 
-const ALL_INGREDIENTS: Ingredient[] = [
+const ALL_INGREDIENTS = [
   {
     kind: "ingredient",
     id: FLOUR,
@@ -47,7 +47,7 @@ const ALL_INGREDIENTS: Ingredient[] = [
     default_measurement_value: { value: { numerator: 1, denominator: 1 }, unit: "cup" },
     labels: new Set(),
   },
-];
+] as const satisfies Ingredient[];
 
 function instruction(overrides: Partial<Instruction> = {}): Instruction {
   return {

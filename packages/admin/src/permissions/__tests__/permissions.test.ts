@@ -22,11 +22,11 @@ const BOB = fixedId(ServerUserId, "bob");
 const CAROL = fixedId(ServerUserId, "carol");
 
 /** Alice and Bob are in the family; Carol is in another group. */
-const MEMBERSHIP: Readonly<Record<string, GroupId[]>> = {
+const MEMBERSHIP = {
   [ALICE]: [FAMILY],
   [BOB]: [FAMILY],
   [CAROL]: [OTHERS],
-};
+} as const satisfies Readonly<Record<string, GroupId[]>>;
 const groupsOf = (id: ServerUserId) => MEMBERSHIP[id] ?? [];
 
 function grants(...texts: string[]): Grant[] {

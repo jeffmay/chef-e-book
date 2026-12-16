@@ -50,25 +50,25 @@ vi.mock("primereact/treeselect", () => ({
   },
 }));
 
-const BOWL: Container = {
+const BOWL = {
   kind: "container",
   id: fixedId(ContainerId, "bowl00"),
   name: "Bowl",
   labels: new Set(),
-};
-const POT: Container = {
+} as const satisfies Container;
+const POT = {
   kind: "container",
   id: fixedId(ContainerId, "pot000"),
   name: "Pot",
   labels: new Set(),
-};
-const SMALL_BOWL: Container = {
+} as const satisfies Container;
+const SMALL_BOWL = {
   kind: "container",
   id: fixedId(ContainerId, "small_bow"),
   name: "Small Bowl",
   labels: new Set(),
   parent_id: fixedId(ContainerId, "bowl00"),
-};
+} as const satisfies Container;
 
 const onChange = vi.fn();
 

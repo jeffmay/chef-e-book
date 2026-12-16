@@ -13,7 +13,10 @@ import { baselineIngredientNormalizer } from "./ingredientNormalizer.ts";
 import type { RawIngredientLine } from "./recipeCandidate.ts";
 
 /** The amount an ingredient gets as its default when its first line had no quantity. */
-const FALLBACK_AMOUNT: Measurement = { value: { numerator: 1, denominator: 1 }, unit: "whole" };
+const FALLBACK_AMOUNT = {
+  value: { numerator: 1, denominator: 1 },
+  unit: "whole",
+} as const satisfies Measurement;
 
 /**
  * The ingredients an ingest run uses, one per `ingredientNameKey` ("Eggs" and "egg" are one).

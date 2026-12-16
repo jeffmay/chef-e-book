@@ -23,12 +23,20 @@ import "./MeasurementEditor.css";
 // Unit groups
 // ---------------------------------------------------------------------------
 
-const VOLUME_US: readonly VolumeUnit[] = ["tsp", "tbsp", "fl_oz", "cup", "pint", "quart", "gallon"];
-const VOLUME_METRIC: readonly VolumeUnit[] = ["ml", "l"];
-const WEIGHT_US: readonly WeightUnit[] = ["oz", "lb"];
-const WEIGHT_METRIC: readonly WeightUnit[] = ["g", "kg"];
+const VOLUME_US = [
+  "tsp",
+  "tbsp",
+  "fl_oz",
+  "cup",
+  "pint",
+  "quart",
+  "gallon",
+] as const satisfies readonly VolumeUnit[];
+const VOLUME_METRIC = ["ml", "l"] as const satisfies readonly VolumeUnit[];
+const WEIGHT_US = ["oz", "lb"] as const satisfies readonly WeightUnit[];
+const WEIGHT_METRIC = ["g", "kg"] as const satisfies readonly WeightUnit[];
 
-const UNIT_LABELS: Record<MeasurementUnit, string> = {
+const UNIT_LABELS = {
   tsp: "tsp",
   tbsp: "tbsp",
   fl_oz: "fl oz",
@@ -45,13 +53,13 @@ const UNIT_LABELS: Record<MeasurementUnit, string> = {
   whole: "whole",
   pinch: "pinch",
   dash: "dash",
-};
+} as const satisfies Record<MeasurementUnit, string>;
 
-const DEFAULT_UNIT: Record<MeasurementType, MeasurementUnit> = {
+const DEFAULT_UNIT = {
   volume: "cup",
   weight: "oz",
   count: "whole",
-};
+} as const satisfies Record<MeasurementType, MeasurementUnit>;
 
 // ---------------------------------------------------------------------------
 // Helpers

@@ -22,7 +22,7 @@ import { stage } from "../stage.ts";
 const NOW = Date.UTC(2026, 10, 24);
 const options = { source_label: "test", folder_name: "Tests", now: NOW } as const;
 
-const SOUP: RecipeCandidate = {
+const SOUP = {
   title: "Soup",
   source_url: "https://example.com/soup",
   description: "Warm.",
@@ -32,13 +32,13 @@ const SOUP: RecipeCandidate = {
   ],
   steps: ["Boil.", "Serve."],
   labels: [{ key: "Category", value: "Soup" }],
-};
-const SALAD: RecipeCandidate = {
+} as const satisfies RecipeCandidate;
+const SALAD = {
   title: "Salad",
   ingredient_lines: [{ raw: "2 cups lettuce", quantity: 2, unit: "cup", name: "lettuce" }],
   steps: [],
   labels: [],
-};
+} as const satisfies RecipeCandidate;
 
 describe("createIngestPipeline", () => {
   it("with no config gives the same file as assembleRecipeExport", () => {

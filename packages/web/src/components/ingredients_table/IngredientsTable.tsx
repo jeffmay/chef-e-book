@@ -50,7 +50,7 @@ const MEASUREMENT_TYPES = [
   "weight",
 ] as const satisfies readonly MeasurementType[];
 
-const UNIT_LABELS: Record<MeasurementUnit, string> = {
+const UNIT_LABELS = {
   tsp: "tsp",
   tbsp: "tbsp",
   fl_oz: "fl oz",
@@ -67,12 +67,12 @@ const UNIT_LABELS: Record<MeasurementUnit, string> = {
   whole: "whole",
   pinch: "pinch",
   dash: "dash",
-};
+} as const satisfies Record<MeasurementUnit, string>;
 
-const DEFAULT_BULK_MEASUREMENT: Measurement = {
+const DEFAULT_BULK_MEASUREMENT = {
   value: { numerator: 1, denominator: 1 },
   unit: "cup",
-};
+} as const satisfies Measurement;
 
 function formatMeasurement(m: Measurement): string {
   const { numerator: n, denominator: d } = m.value;

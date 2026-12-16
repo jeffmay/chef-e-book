@@ -10,7 +10,7 @@ import { fixedId } from "../../types/ids.ts";
 import { makeRecipeLabel, RecipeLabelId } from "../../types/recipeLabel.ts";
 import { BAKING_ID, ingredient, label } from "./fixtures.ts";
 
-const VALID: RecipeBookExport = {
+const VALID = {
   format: EXPORT_FORMAT,
   format_version: EXPORT_FORMAT_VERSION,
   exported_at: 1_700_000_000_000,
@@ -21,7 +21,7 @@ const VALID: RecipeBookExport = {
   recipe_folders: [],
   recipes: [],
   missing_references: [],
-};
+} as const satisfies RecipeBookExport;
 
 const text = (value: unknown) => JSON.stringify(value);
 
@@ -56,10 +56,10 @@ describe("parseRecipeBookExport", () => {
   });
 
   it("round-trips recipe labels", () => {
-    const withLabel: RecipeBookExport = {
+    const withLabel = {
       ...VALID,
       recipe_labels: [makeRecipeLabel(fixedId(RecipeLabelId, "cn"), "cuisine", "chinese")],
-    };
+    } as const satisfies RecipeBookExport;
     expect(parseRecipeBookExport(serializeRecipeBookExport(withLabel))).toEqual({
       ok: true,
       value: withLabel,

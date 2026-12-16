@@ -23,7 +23,7 @@ import {
 } from "../userDatabases.ts";
 
 /** Cheap argon2 settings, so tests do not spend seconds hashing. */
-const CHEAP: ShortPasswordOptions = { params: { m: 64, t: 1, p: 1 } };
+const CHEAP = { params: { m: 64, t: 1, p: 1 } } as const satisfies ShortPasswordOptions;
 
 beforeEach(() => {
   globalThis.indexedDB = new IDBFactory();

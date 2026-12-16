@@ -155,19 +155,19 @@ export type AiJobEvent = typeof AiJobEvent.type.infer;
  * machine's state is `ai_jobs.state`, which `applyAiJobEvent` moves with one conditional `UPDATE`,
  * so instances that race to change a job agree on what happened.
  */
-export const AI_JOB_TRANSITIONS: Readonly<
-  Record<AiJobEvent, { readonly from: readonly AiJobState[]; readonly to: AiJobState }>
-> = {
+export const AI_JOB_TRANSITIONS = {
   pause: { from: ["running"], to: "paused" },
   resume: { from: ["paused"], to: "running" },
   stop: { from: ["running", "paused"], to: "stopped" },
   finish: { from: ["running", "paused"], to: "done" },
   fail: { from: ["running", "paused"], to: "failed" },
-};
+} as const satisfies Readonly<
+  Record<AiJobEvent, { readonly from: readonly AiJobState[]; readonly to: AiJobState }>
+>;
 
 /** The state `event` moves a job in `state` to, or `undefined` when it cannot happen there. */
 export function nextAiJobState(state: AiJobState, event: AiJobEvent): AiJobState | undefined {
-  const { from, to } = AI_JOB_TRANSITIONS[event];
+  const { from, to }: { from: readonly AiJobState[]; to: AiJobState } = AI_JOB_TRANSITIONS[event];
   return from.includes(state) ? to : undefined;
 }
 
@@ -178,7 +178,7 @@ export async function applyAiJobEvent(
   event: AiJobEvent,
   now: number,
 ): Promise<boolean> {
-  const { from, to } = AI_JOB_TRANSITIONS[event];
+  const { from, to }: { from: readonly AiJobState[]; to: AiJobState } = AI_JOB_TRANSITIONS[event];
   const result = await q.query(
     "UPDATE ai_jobs SET state = $2, updated_at = $3 WHERE id = $1 AND state = ANY($4::text[])",
     [id, to, now, [...from]],

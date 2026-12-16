@@ -18,13 +18,13 @@ const CSV = `Unique ID,Type,Description,Default Measurement Type,Labels
 ------cheese,ingredient,Cheese,weight,solid
 `;
 
-const SUGAR: Ingredient = {
+const SUGAR = {
   kind: "ingredient",
   id: fixedId(IngredientId, "sugar"),
   name: "Sugar",
   default_measurement_value: { value: { numerator: 1, denominator: 1 }, unit: "cup" },
   labels: new Set(),
-};
+} as const satisfies Ingredient;
 
 const names = (doc: Y.Doc) => getIngredients(doc).map((i) => i.name);
 const okResponse = (csv: string) => ({ ok: true, text: () => Promise.resolve(csv) });

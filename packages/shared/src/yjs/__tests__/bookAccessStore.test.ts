@@ -16,11 +16,11 @@ import { SERVER_ORIGIN } from "../origins.ts";
 
 const server = ServerUrl.type.assert("https://sync.example.com");
 const ada = fixedId(UserId, "ada");
-const access: BookAccess = {
+const access = {
   members: { [ada]: { role: "owner", added_at: 1 } },
   requests: {},
   updated_at: 1,
-};
+} as const satisfies BookAccess;
 
 function state(doc: Y.Doc): Uint8Array {
   return Y.encodeStateAsUpdate(doc);

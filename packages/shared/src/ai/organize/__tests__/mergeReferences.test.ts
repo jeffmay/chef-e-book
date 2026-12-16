@@ -13,8 +13,11 @@ import { type MergedReference, mergeNote, mergeVersionReferences } from "../merg
 
 const SOURCE = fixedId(IngredientId, "garnish");
 const TARGET = fixedId(IngredientId, "parsley");
-const CUP: Measurement = { value: { numerator: 1, denominator: 1 }, unit: "cup" };
-const TBSP: Measurement = { value: { numerator: 2, denominator: 1 }, unit: "tbsp" };
+const CUP = { value: { numerator: 1, denominator: 1 }, unit: "cup" } as const satisfies Measurement;
+const TBSP = {
+  value: { numerator: 2, denominator: 1 },
+  unit: "tbsp",
+} as const satisfies Measurement;
 const itemId = (name: string) => fixedId(SectionItemId, name);
 
 const row = (name: string, ingredient_id: IngredientId, customAmount?: Measurement) => ({
@@ -24,7 +27,7 @@ const row = (name: string, ingredient_id: IngredientId, customAmount?: Measureme
   ...(customAmount !== undefined && { customAmount }),
 });
 
-const version: RecipeVersion = {
+const version = {
   id: fixedId(RecipeVersionId, "v1"),
   recipe_id: fixedId(RecipeId, "soup"),
   description: "Untested",
@@ -52,7 +55,7 @@ const version: RecipeVersion = {
     },
   ],
   created_at: 1,
-};
+} as const satisfies RecipeVersion;
 
 const merged = new Map<string, MergedReference>([
   [SOURCE, { target: TARGET, note: "for garnish", amount: TBSP }],

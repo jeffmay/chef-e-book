@@ -25,13 +25,13 @@ const BUTTER_ID = loadId(IngredientId, "------butter");
 
 const DEFAULT_MEASUREMENT = { value: { numerator: 1, denominator: 1 }, unit: "cup" as const };
 
-const BUTTER: Ingredient = {
+const BUTTER = {
   kind: "ingredient",
   id: BUTTER_ID,
   name: "Butter",
   default_measurement_value: DEFAULT_MEASUREMENT,
   labels: new Set<KitchenwareLabelId>(),
-};
+} as const satisfies Ingredient;
 
 function makeWrapper(doc: Y.Doc) {
   return function Wrapper({ children }: { children: ReactNode }) {

@@ -23,22 +23,25 @@ const SOLID_ID = fixedId(KitchenwareLabelId, "solid");
 const BAKING_ID = fixedId(KitchenwareLabelId, "baking");
 const POWDER_ID = fixedId(KitchenwareLabelId, "powder");
 
-const DEFAULT_MEASUREMENT: Measurement = { value: { numerator: 1, denominator: 1 }, unit: "cup" };
+const DEFAULT_MEASUREMENT = {
+  value: { numerator: 1, denominator: 1 },
+  unit: "cup",
+} as const satisfies Measurement;
 
-const BUTTER: Ingredient = {
+const BUTTER = {
   kind: "ingredient",
   id: fixedId(IngredientId, "butter"),
   name: "Butter",
   default_measurement_value: DEFAULT_MEASUREMENT,
   labels: new Set([FAT_ID, SOLID_ID]),
-};
-const FLOUR: Ingredient = {
+} as const satisfies Ingredient;
+const FLOUR = {
   kind: "ingredient",
   id: fixedId(IngredientId, "flour"),
   name: "Flour",
   default_measurement_value: DEFAULT_MEASUREMENT,
   labels: new Set([BAKING_ID, POWDER_ID, SOLID_ID]),
-};
+} as const satisfies Ingredient;
 
 let doc: Y.Doc;
 
@@ -61,11 +64,11 @@ describe("getIngredients", () => {
 
 describe("addIngredient", () => {
   it("stores all fields including optional parent_id", () => {
-    const child: Ingredient = {
+    const child = {
       ...BUTTER,
       id: fixedId(IngredientId, "salted_butter"),
       parent_id: fixedId(IngredientId, "butter"),
-    };
+    } as const satisfies Ingredient;
     addIngredient(doc, child);
     const result = getIngredients(doc);
     expect(result).toHaveLength(1);
@@ -124,7 +127,10 @@ describe("removeLabelsFromIngredients", () => {
 });
 
 describe("setMeasurementValueForIngredients", () => {
-  const WEIGHT_MEASUREMENT: Measurement = { value: { numerator: 1, denominator: 1 }, unit: "oz" };
+  const WEIGHT_MEASUREMENT = {
+    value: { numerator: 1, denominator: 1 },
+    unit: "oz",
+  } as const satisfies Measurement;
 
   it("changes measurement value", () => {
     addIngredient(doc, BUTTER);
@@ -152,7 +158,10 @@ describe("setParentForIngredients", () => {
   });
 
   it("clears parent_id when undefined passed", () => {
-    const child: Ingredient = { ...BUTTER, parent_id: fixedId(IngredientId, "dairy0000000") };
+    const child = {
+      ...BUTTER,
+      parent_id: fixedId(IngredientId, "dairy0000000"),
+    } as const satisfies Ingredient;
     addIngredient(doc, child);
     setParentForIngredients(doc, [fixedId(IngredientId, "butter")], undefined);
     const result = getIngredients(doc).find((i) => i.id === fixedId(IngredientId, "butter"));
@@ -208,13 +217,13 @@ describe("setLabelsForIngredient", () => {
   });
 });
 
-const BUTTER_TEMPLATE: IngredientTemplate = {
+const BUTTER_TEMPLATE = {
   kind: "ingredient",
   id: "------butter",
   name: "Butter",
   default_measurement_type: "volume",
   label_names: ["fat", "solid"],
-};
+} as const satisfies IngredientTemplate;
 
 describe("initFromKitchenwareTemplates", () => {
   it("populates the doc when empty", () => {
@@ -224,7 +233,7 @@ describe("initFromKitchenwareTemplates", () => {
 
   it("does not overwrite existing ingredients when store is non-empty", () => {
     addIngredient(doc, BUTTER);
-    const modified: Ingredient = { ...BUTTER, name: "My Custom Butter" };
+    const modified = { ...BUTTER, name: "My Custom Butter" } as const satisfies Ingredient;
     addIngredient(doc, modified);
     initFromKitchenwareTemplates(doc, [BUTTER_TEMPLATE]);
     const result = getIngredients(doc).find((i) => i.id === fixedId(IngredientId, "butter"));
@@ -236,14 +245,19 @@ describe("deleteIngredients", () => {
   const CHEESE_ID = fixedId(IngredientId, "cheese");
   const CHEDDAR_ID = fixedId(IngredientId, "cheddar");
   const SHREDDED_ID = fixedId(IngredientId, "shredded");
-  const cheese: Ingredient = { ...BUTTER, id: CHEESE_ID, name: "Cheese" };
-  const cheddar: Ingredient = { ...BUTTER, id: CHEDDAR_ID, name: "Cheddar", parent_id: CHEESE_ID };
-  const shredded: Ingredient = {
+  const cheese = { ...BUTTER, id: CHEESE_ID, name: "Cheese" } as const satisfies Ingredient;
+  const cheddar = {
+    ...BUTTER,
+    id: CHEDDAR_ID,
+    name: "Cheddar",
+    parent_id: CHEESE_ID,
+  } as const satisfies Ingredient;
+  const shredded = {
     ...BUTTER,
     id: SHREDDED_ID,
     name: "Shredded Cheddar",
     parent_id: CHEDDAR_ID,
-  };
+  } as const satisfies Ingredient;
 
   function parentOf(id: IngredientId): IngredientId | undefined {
     return getIngredients(doc).find((i) => i.id === id)?.parent_id;

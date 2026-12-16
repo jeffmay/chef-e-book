@@ -257,12 +257,12 @@ describe("SelectBookPage — an error from before the picker showed", () => {
 
 describe("SelectBookPage — books on the user's servers", () => {
   const SERVER = ServerUrl.type.assert("https://sync.example.com");
-  const FAMILY: ServerBookEntry = {
+  const FAMILY = {
     server: SERVER,
     book_id: fixedId(RecipeBookId, "family"),
     name: "Family",
     role: "editor",
-  };
+  } as const satisfies ServerBookEntry;
 
   function renderWithServers(serverBooks: Partial<NonNullable<SelectBookPageServerBooks>>) {
     const onGet = vi.fn().mockResolvedValue(null);

@@ -3,11 +3,11 @@ export type NameClash<Id extends string> = { readonly id: Id; readonly name: str
 
 export type NamedKind = "ingredient" | "container" | "label";
 
-const ARTICLE: Readonly<Record<NamedKind, string>> = {
+const ARTICLE = {
   ingredient: "An",
   container: "A",
   label: "A",
-};
+} as const satisfies Readonly<Record<NamedKind, string>>;
 
 /** Sentence for a form field: `An ingredient named "Tomato" already exists`. */
 export function describeNameClash(kind: NamedKind, clash: NameClash<string>): string {

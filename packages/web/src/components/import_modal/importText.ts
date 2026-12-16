@@ -1,13 +1,17 @@
 import type { ImportRow, RecipeMatchAction } from "@recipe-book/shared";
 import type { ReadonlyDeep } from "type-fest";
 
-export const MATCH_ACTIONS: readonly RecipeMatchAction[] = ["merge_version", "keep_both", "skip"];
+export const MATCH_ACTIONS = [
+  "merge_version",
+  "keep_both",
+  "skip",
+] as const satisfies readonly RecipeMatchAction[];
 
-export const ACTION_TEXT: Record<RecipeMatchAction, string> = {
+export const ACTION_TEXT = {
   merge_version: "Add as a new version",
   keep_both: "Keep both",
   skip: "Skip",
-};
+} as const satisfies Record<RecipeMatchAction, string>;
 
 export function actionText(row: ReadonlyDeep<ImportRow>): string {
   switch (row.action) {

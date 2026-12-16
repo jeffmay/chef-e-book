@@ -3,7 +3,7 @@ import { randomBytes } from "@noble/hashes/utils.js";
 import { type Argon2idParams, toBase64NoPad, verifyShortPassword } from "@recipe-book/shared";
 
 /** OWASP's minimum argon2id configuration (19 MiB, 2 passes, 1 lane). */
-export const PASSWORD_PARAMS: Argon2idParams = { m: 19456, t: 2, p: 1 };
+export const PASSWORD_PARAMS = { m: 19456, t: 2, p: 1 } as const satisfies Argon2idParams;
 
 /** Admin passwords guard every account on the server, so they are long. */
 export const PASSWORD_MIN_LENGTH = 12;

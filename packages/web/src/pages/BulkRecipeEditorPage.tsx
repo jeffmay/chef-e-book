@@ -81,7 +81,7 @@ type CreatingFolderState =
   | { readonly kind: "idle" }
   | { readonly kind: "creating"; readonly parentId: RecipeFolderId | undefined };
 
-const FOLDER_IDLE: CreatingFolderState = { kind: "idle" };
+const FOLDER_IDLE = { kind: "idle" } as const satisfies CreatingFolderState;
 
 // ---------------------------------------------------------------------------
 // EditingFolderState — inline rename state for existing folders
@@ -91,7 +91,7 @@ type EditingFolderState =
   | { readonly kind: "idle" }
   | { readonly kind: "editing"; readonly folderId: RecipeFolderId; readonly name: string };
 
-const FOLDER_EDIT_IDLE: EditingFolderState = { kind: "idle" };
+const FOLDER_EDIT_IDLE = { kind: "idle" } as const satisfies EditingFolderState;
 
 // ---------------------------------------------------------------------------
 // NewFolderRow

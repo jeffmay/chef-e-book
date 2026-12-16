@@ -18,12 +18,12 @@ import { useContainerStore } from "../useContainerStore.ts";
 const BOWL_ID = fixedId(ContainerId, "bowl");
 const LABEL_A = fixedId(KitchenwareLabelId, "aaa");
 
-const BOWL: Container = {
+const BOWL = {
   kind: "container",
   id: BOWL_ID,
   name: "Bowl",
   labels: new Set(),
-};
+} as const satisfies Container;
 
 function makeWrapper(doc: Y.Doc) {
   return function Wrapper({ children }: { children: ReactNode }) {
