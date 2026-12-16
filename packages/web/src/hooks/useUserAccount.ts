@@ -31,7 +31,10 @@ export interface UserAccountStore {
   syncFailures: SyncFailure[];
   /** Forgets a sync failure once the user has read it (on every device). */
   dismissSyncFailure: (failureId: string) => void;
-  /** Renames the user: a `rename_user` change signed by this device. */
+  /**
+   * Renames the user: a `rename_user` change signed by this device. Like every change, it waits
+   * for the account to load, so it never acts on (or checks against) an empty document.
+   */
   rename: (name: string) => Promise<void>;
   /**
    * Sets or changes the short password. When the account already has one, `current` must match it
@@ -57,6 +60,9 @@ export function useUserAccount(
   const [account, setAccount] = useState<UserAccount | undefined>(undefined);
   const [syncFailures, setSyncFailures] = useState<SyncFailure[]>([]);
   const userId = user.id;
+  // Resolves once the user's document has loaded from IndexedDB; each mount of the effect
+  // replaces it.
+  const loaded = useRef<Promise<void> | null>(null);
   const listener = useRef(onAccountChange);
   useEffect(() => {
     listener.current = onAccountChange;
@@ -77,7 +83,7 @@ export function useUserAccount(
     log.observe(read);
     failures.observe(readFailures);
     let cancelled = false;
-    void persistence.whenSynced.then(() => {
+    loaded.current = persistence.whenSynced.then(() => {
       if (cancelled) return;
       read();
       readFailures();
@@ -90,20 +96,32 @@ export function useUserAccount(
     };
   }, [userId]);
 
+  /**
+   * The account once the document has loaded. Before then the document is empty, so a check
+   * against it (the current short password) would pass by finding nothing to check.
+   */
+  const loadedAccount = useCallback(async (): Promise<UserAccount> => {
+    await loaded.current;
+    const found = readUserAccount(docRef.current, userId);
+    if (found === undefined) throw new Error("This user's account is not on this device.");
+    return found;
+  }, [userId]);
+
   const rename = useCallback(
     async (name: string) => {
       const trimmed = name.trim();
       if (trimmed === "") throw new Error("Give the user a name.");
+      await loadedAccount();
       await signUserChanges(docRef.current, userId, [
         { change_type: "rename_user", name: trimmed },
       ]);
     },
-    [userId],
+    [userId, loadedAccount],
   );
 
   const setShortPassword = useCallback(
     async (current: string | undefined, next: string, options?: ShortPasswordOptions) => {
-      const stored = readUserAccount(docRef.current, userId)?.short_password_hash;
+      const stored = (await loadedAccount()).short_password_hash;
       if (stored !== undefined) {
         const matches =
           current !== undefined && (await verifyShortPassword(current, stored, options?.signal));
@@ -114,7 +132,7 @@ export function useUserAccount(
         { change_type: "set_short_password", short_password_hash: hash },
       ]);
     },
-    [userId],
+    [userId, loadedAccount],
   );
 
   const dismissSyncFailure = useCallback(

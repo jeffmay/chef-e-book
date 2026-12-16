@@ -21,8 +21,9 @@ export default function Profile() {
     <ProfileSettingsPage
       // Remount once the account loads, so the name field starts from the account's name.
       key={account === undefined ? "loading" : "loaded"}
+      loading={account === undefined}
       currentName={account?.name ?? user.name}
-      hasShortPassword={account?.short_password_hash !== undefined || user.has_short_password}
+      hasShortPassword={account?.short_password_hash !== undefined}
       onRename={rename}
       onSetShortPassword={(current, next, signal) => setShortPassword(current, next, { signal })}
       onDone={() => void navigate(-1)}

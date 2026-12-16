@@ -92,3 +92,15 @@ describe("ProfileSettingsPage — short password", () => {
     expect(onSetShortPassword).not.toHaveBeenCalled();
   });
 });
+
+describe("ProfileSettingsPage — loading", () => {
+  it("shows neither form until the account has loaded", () => {
+    renderPage({ loading: true, hasShortPassword: true });
+    expect(screen.getByRole("status")).toHaveTextContent("Loading your account…");
+    expect(screen.queryByLabelText("Your name")).toBeNull();
+    expect(screen.queryByLabelText("Current short password")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Save name" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Change short password" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Done" })).toBeInTheDocument();
+  });
+});

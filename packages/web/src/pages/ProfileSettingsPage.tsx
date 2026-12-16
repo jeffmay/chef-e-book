@@ -4,6 +4,11 @@ import type { ReadonlyDeep } from "type-fest";
 import "./ProfileSettingsPage.css";
 
 type ProfileSettingsPageProps = ReadonlyDeep<{
+  /**
+   * True until the account has loaded: the name and short password forms wait for it, since what
+   * they show (and the short password they check) comes from the account.
+   */
+  loading?: boolean;
   currentName: string;
   /** Whether the account has a short password, so changing it asks for the current one. */
   hasShortPassword: boolean;
@@ -28,6 +33,7 @@ function messageOf(e: unknown): string {
 
 /** The active user's name and short password on this device. */
 export function ProfileSettingsPage({
+  loading = false,
   currentName,
   hasShortPassword,
   onRename,
@@ -107,100 +113,108 @@ export function ProfileSettingsPage({
     <main className="profile-settings-page">
       <h1 className="page-title">Profile Settings</h1>
 
-      <form className="profile-settings-page__form" onSubmit={handleRename}>
-        <label className="profile-settings-page__label" htmlFor="profile-name-input">
-          Your name
-        </label>
-        <input
-          id="profile-name-input"
-          className="profile-settings-page__input"
-          type="text"
-          value={name}
-          onChange={(e) => {
-            setName(e.target.value);
-            setNameStatus(null);
-          }}
-          autoComplete="name"
-        />
-        {nameError !== null && (
-          <p className="field-error" role="alert">
-            {nameError}
-          </p>
-        )}
-        {nameStatus !== null && <p role="status">{nameStatus}</p>}
-        <div className="profile-settings-page__actions">
-          <button type="submit" disabled={trimmed === "" || isUnchanged}>
-            Save name
-          </button>
-        </div>
-      </form>
-
-      <form className="profile-settings-page__form" onSubmit={handleShortPassword} noValidate>
-        <h2 className="profile-settings-page__heading">Short password</h2>
-        <p className="profile-settings-page__note">
-          {hasShortPassword
-            ? "Asked for when someone switches to you on this device."
-            : "You have none, so anyone on this device can switch to you. Set one to ask for it."}
+      {loading ? (
+        <p className="profile-settings-page__note" role="status">
+          Loading your account…
         </p>
-        {hasShortPassword && (
-          <>
-            <label className="profile-settings-page__label" htmlFor="profile-current-password">
-              Current short password
+      ) : (
+        <>
+          <form className="profile-settings-page__form" onSubmit={handleRename}>
+            <label className="profile-settings-page__label" htmlFor="profile-name-input">
+              Your name
             </label>
             <input
-              id="profile-current-password"
-              className={`profile-settings-page__input${errorClass(currentProblem)}`}
-              type="password"
-              autoComplete="current-password"
-              value={current}
-              onChange={(e) => setCurrent(e.target.value)}
+              id="profile-name-input"
+              className="profile-settings-page__input"
+              type="text"
+              value={name}
+              onChange={(e) => {
+                setName(e.target.value);
+                setNameStatus(null);
+              }}
+              autoComplete="name"
             />
-            {passwordSubmitted && currentProblem !== undefined && (
-              <p className="field-error">{currentProblem}</p>
+            {nameError !== null && (
+              <p className="field-error" role="alert">
+                {nameError}
+              </p>
             )}
-          </>
-        )}
-        <label className="profile-settings-page__label" htmlFor="profile-new-password">
-          New short password
-        </label>
-        <input
-          id="profile-new-password"
-          className={`profile-settings-page__input${errorClass(nextProblem)}`}
-          type="password"
-          autoComplete="new-password"
-          value={next}
-          onChange={(e) => setNext(e.target.value)}
-        />
-        {passwordSubmitted && nextProblem !== undefined && (
-          <p className="field-error">{nextProblem}</p>
-        )}
-        <label className="profile-settings-page__label" htmlFor="profile-repeat-password">
-          Repeat the new short password
-        </label>
-        <input
-          id="profile-repeat-password"
-          className={`profile-settings-page__input${errorClass(repeatProblem)}`}
-          type="password"
-          autoComplete="new-password"
-          value={repeat}
-          onChange={(e) => setRepeat(e.target.value)}
-        />
-        {passwordSubmitted && repeatProblem !== undefined && (
-          <p className="field-error">{repeatProblem}</p>
-        )}
-        {passwordError !== null && (
-          <p className="field-error" role="alert">
-            {passwordError}
-          </p>
-        )}
-        {passwordBusy && <p role="status">Saving…</p>}
-        {passwordStatus !== null && <p role="status">{passwordStatus}</p>}
-        <div className="profile-settings-page__actions">
-          <button type="submit" disabled={passwordBusy}>
-            {hasShortPassword ? "Change short password" : "Set short password"}
-          </button>
-        </div>
-      </form>
+            {nameStatus !== null && <p role="status">{nameStatus}</p>}
+            <div className="profile-settings-page__actions">
+              <button type="submit" disabled={trimmed === "" || isUnchanged}>
+                Save name
+              </button>
+            </div>
+          </form>
+
+          <form className="profile-settings-page__form" onSubmit={handleShortPassword} noValidate>
+            <h2 className="profile-settings-page__heading">Short password</h2>
+            <p className="profile-settings-page__note">
+              {hasShortPassword
+                ? "Asked for when someone switches to you on this device."
+                : "You have none, so anyone on this device can switch to you. Set one to ask for it."}
+            </p>
+            {hasShortPassword && (
+              <>
+                <label className="profile-settings-page__label" htmlFor="profile-current-password">
+                  Current short password
+                </label>
+                <input
+                  id="profile-current-password"
+                  className={`profile-settings-page__input${errorClass(currentProblem)}`}
+                  type="password"
+                  autoComplete="current-password"
+                  value={current}
+                  onChange={(e) => setCurrent(e.target.value)}
+                />
+                {passwordSubmitted && currentProblem !== undefined && (
+                  <p className="field-error">{currentProblem}</p>
+                )}
+              </>
+            )}
+            <label className="profile-settings-page__label" htmlFor="profile-new-password">
+              New short password
+            </label>
+            <input
+              id="profile-new-password"
+              className={`profile-settings-page__input${errorClass(nextProblem)}`}
+              type="password"
+              autoComplete="new-password"
+              value={next}
+              onChange={(e) => setNext(e.target.value)}
+            />
+            {passwordSubmitted && nextProblem !== undefined && (
+              <p className="field-error">{nextProblem}</p>
+            )}
+            <label className="profile-settings-page__label" htmlFor="profile-repeat-password">
+              Repeat the new short password
+            </label>
+            <input
+              id="profile-repeat-password"
+              className={`profile-settings-page__input${errorClass(repeatProblem)}`}
+              type="password"
+              autoComplete="new-password"
+              value={repeat}
+              onChange={(e) => setRepeat(e.target.value)}
+            />
+            {passwordSubmitted && repeatProblem !== undefined && (
+              <p className="field-error">{repeatProblem}</p>
+            )}
+            {passwordError !== null && (
+              <p className="field-error" role="alert">
+                {passwordError}
+              </p>
+            )}
+            {passwordBusy && <p role="status">Saving…</p>}
+            {passwordStatus !== null && <p role="status">{passwordStatus}</p>}
+            <div className="profile-settings-page__actions">
+              <button type="submit" disabled={passwordBusy}>
+                {hasShortPassword ? "Change short password" : "Set short password"}
+              </button>
+            </div>
+          </form>
+        </>
+      )}
 
       {servers}
 

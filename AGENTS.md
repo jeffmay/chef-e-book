@@ -470,6 +470,10 @@ has_short_password, created_at, last_used_at, licensed? }], active_user_id? }` (
   or on `/profile`. `unlockDeviceUser` checks it against the hash **in the account**, never the
   cached flag; a stale cache that said "none" is corrected. Changing it needs the current one.
   Hashing takes seconds on the tablet, so both pages pass an `AbortSignal` and abort on unmount.
+  `useUserAccount`'s `rename` and `setShortPassword` wait for the user's document to load before
+  they read or sign anything, so the current short password is always checked against the loaded
+  account, never an empty document; `/profile` shows "Loading your account…" in place of its forms
+  until then.
   There is no way to remove a short password yet (the account log has no change for it).
 - `useDeviceUsers()` gives `users`, `activeUser`, `createUser`, `unlockUser` (→ `UnlockResult`:
   `unlocked | password_required | wrong_password | no_account`), `signOut`, `updateUserCache`.

@@ -1,6 +1,7 @@
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { verifyShortPassword } from "@recipe-book/shared";
 import { createDeviceUser } from "../../storage/userDatabases.ts";
 import { useUserAccount } from "../useUserAccount.ts";
 
@@ -53,5 +54,30 @@ describe("useUserAccount", () => {
 
     await act(() => result.current.setShortPassword("2468", "1357", CHEAP));
     expect(result.current.account?.short_password_hash).not.toBe(first);
+  });
+
+  it("checks the current short password even when asked before the account has loaded", async () => {
+    const entry = await createDeviceUser({
+      name: "Ada",
+      shortPassword: "2468",
+      passwordOptions: CHEAP,
+    });
+    const { result } = renderHook(() => useUserAccount(entry, vi.fn()));
+    // Asked straight away, while the document is still loading from IndexedDB.
+    expect(result.current.account).toBeUndefined();
+    const attempt = result.current.setShortPassword(undefined, "1357", CHEAP);
+    await expect(attempt).rejects.toThrow("The current short password is not right.");
+    await waitFor(() => expect(result.current.account?.name).toBe("Ada"));
+    expect(
+      await verifyShortPassword("2468", result.current.account?.short_password_hash ?? ""),
+    ).toBe(true);
+  });
+
+  it("renames once the account has loaded when asked before", async () => {
+    const entry = await createDeviceUser({ name: "Ada", passwordOptions: CHEAP });
+    const { result } = renderHook(() => useUserAccount(entry, vi.fn()));
+    expect(result.current.account).toBeUndefined();
+    await act(() => result.current.rename("Ada L."));
+    await waitFor(() => expect(result.current.account?.name).toBe("Ada L."));
   });
 });
