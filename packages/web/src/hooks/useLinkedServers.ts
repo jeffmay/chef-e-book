@@ -57,7 +57,17 @@ export type LinkedServer = {
    * Server AI license. `undefined` until the server has said, or while logged out.
    */
   server_user?: ServerUserSummary | null;
+  /**
+   * Why the server user could not be read the last time it was asked for (not `404`, which means
+   * the server has none). Set instead of `server_user`, so an answer from before is not shown as
+   * if it still held, until a check works.
+   */
+  server_user_error?: string;
 };
+
+/** What the last request for a server's server user found. */
+type ServerUserLookup =
+  { state: "known"; server_user: ServerUserSummary | null } | { state: "failed"; error: string };
 
 /** Why an action failed, ready to show; `step` says which part. */
 export type ServerActionError = { step: FlowStep | "address"; message: string };
@@ -134,7 +144,7 @@ export function useLinkedServers(
   const depsRef = useRef(deps);
   const [statuses, setStatuses] = useState<ReadonlyMap<ServerUrl, ServerStatus>>(new Map());
   const [requests, setRequests] = useState<ReadonlyMap<ServerUrl, DeviceRequestView[]>>(new Map());
-  const [serverUsers, setServerUsers] = useState<ReadonlyMap<ServerUrl, ServerUserSummary | null>>(
+  const [serverUsers, setServerUsers] = useState<ReadonlyMap<ServerUrl, ServerUserLookup>>(
     new Map(),
   );
   const apis = useRef(new Map<ServerUrl, UserServerApi>());
@@ -182,10 +192,15 @@ export function useLinkedServers(
     async (server: ServerUrl) => {
       const reply = await apiFor(server).serverUser();
       // A server without server users (no admin database) answers 404: it has no licenses
-      if (reply.ok || reply.status === 404) {
-        const found = reply.ok ? reply.value.server_user : null;
-        setServerUsers((prev) => new Map(prev).set(server, found));
+      const lookup: ServerUserLookup = reply.ok
+        ? { state: "known", server_user: reply.value.server_user }
+        : reply.status === 404
+          ? { state: "known", server_user: null }
+          : { state: "failed", error: reply.error };
+      if (lookup.state === "failed") {
+        console.warn(`Could not read the server user on ${server}:`, lookup.error);
       }
+      setServerUsers((prev) => new Map(prev).set(server, lookup));
     },
     [apiFor],
   );
@@ -394,7 +409,7 @@ export function useLinkedServers(
         server,
         status: statuses.get(server) ?? { state: "idle" },
         device_requests: deviceOnAccount ? (requests.get(server) ?? []) : [],
-        ...(serverUsers.has(server) && { server_user: serverUsers.get(server) ?? null }),
+        ...serverUserFields(serverUsers.get(server)),
       })),
     [linked, statuses, requests, deviceOnAccount, serverUsers],
   );
@@ -412,6 +427,20 @@ export function useLinkedServers(
     approveDevice,
     declineDevice,
   };
+}
+
+/** A `LinkedServer`'s `server_user` or `server_user_error`, from what was last found. */
+function serverUserFields(
+  lookup: ServerUserLookup | undefined,
+): Pick<LinkedServer, "server_user" | "server_user_error"> {
+  switch (lookup?.state) {
+    case undefined:
+      return {};
+    case "known":
+      return { server_user: lookup.server_user };
+    case "failed":
+      return { server_user_error: lookup.error };
+  }
 }
 
 /**

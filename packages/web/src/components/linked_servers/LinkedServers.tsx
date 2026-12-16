@@ -135,7 +135,7 @@ export function LinkedServers({
         </p>
       ) : (
         <ul className="linked-servers__list">
-          {servers.map(({ server, status, device_requests, server_user }) => (
+          {servers.map(({ server, status, device_requests, server_user, server_user_error }) => (
             <li key={server} className="linked-servers__server">
               <span className="linked-servers__address">{server}</span>
               <span className="linked-servers__status">{describeServerStatus(status)}</span>
@@ -167,6 +167,7 @@ export function LinkedServers({
                   <ServerAiLicense
                     server={server}
                     serverUser={server_user}
+                    serverUserError={server_user_error}
                     api={apiFor(server)}
                     onChanged={() => onRefreshServerUser(server)}
                   />
