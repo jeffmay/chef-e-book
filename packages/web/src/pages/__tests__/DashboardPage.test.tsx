@@ -230,6 +230,9 @@ describe("DashboardPage — session cards", () => {
     await setup();
 
     await user.click(card().getByRole("button", { name: "Delete" }));
+    expect(screen.getByRole("dialog")).toHaveTextContent(
+      "The session of Pancakes, with its rating and checked items, will be deleted.",
+    );
     await user.keyboard("{Enter}");
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(getSessions(bookDoc)).toHaveLength(1);
@@ -367,7 +370,7 @@ describe("DashboardPage — sessions in progress", () => {
 
     await user.click(inProgress().getByRole("button", { name: "Delete" }));
     expect(screen.getByRole("dialog")).toHaveTextContent(
-      "The session of Pancakes, and its checked items, will be deleted.",
+      "The session of Pancakes, with its checked items, will be deleted.",
     );
     await user.click(screen.getByRole("button", { name: "↩ Cancel" }));
     expect(getSessions(bookDoc)).toHaveLength(1);

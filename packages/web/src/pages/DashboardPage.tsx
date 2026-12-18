@@ -266,11 +266,9 @@ export function DashboardPage() {
           }}
         >
           <p>
-            The session of {dialogRecipe?.title ?? "a deleted recipe"},{" "}
-            {isActiveSession(dialogSession)
-              ? "and its checked items,"
-              : "its rating and its checked items"}{" "}
-            will be deleted. Undo cannot bring it back. The recipe is not changed.
+            The session of {dialogRecipe?.title ?? "a deleted recipe"}, with its{" "}
+            {isActiveSession(dialogSession) ? "checked items" : "rating and checked items"}, will be
+            deleted. Undo cannot bring it back. The recipe is not changed.
           </p>
         </Modal>
       )}
