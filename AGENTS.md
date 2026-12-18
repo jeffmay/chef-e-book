@@ -541,8 +541,8 @@ unavailable`). A refusal is recorded on the account as a `SyncFailure` (written 
   pending with "Check again" and Withdraw; a declined request is noted), plus "Make a link code"
   for a linked user or a link code field for one with no server user yet. Its tests pass
   `fakeServerUsers(...).methods` straight in.
-- **`LicensedBadge`** (`components/licensed_badge/`) is a solid black "AI" `<abbr>` whose title says
-  whose license it is. It appears in the header's `UserMenu` (`licensed`), on the user picker
+- **`LicensedBadge`** (`components/licensed_badge/`) is a "⚡️" (`role="img"`) whose title says
+  "Server powered! (can use AI features)", the same for everyone. It appears in the header's `UserMenu` (`licensed`), on the user picker
   (from the `chefe_users` cache) and in the Sharing member list.
 - A component that ignores results after unmounting sets its `mounted` ref in an effect on every
   mount, not only in the `useRef` initial value: StrictMode mounts, unmounts and mounts again, and a

@@ -224,7 +224,7 @@ export function SelectUserPage({
                     {user.licensed === true && (
                       <>
                         {" "}
-                        <LicensedBadge who={user.name} />
+                        <LicensedBadge />
                       </>
                     )}
                     {user.has_short_password && (

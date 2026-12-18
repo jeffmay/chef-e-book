@@ -146,8 +146,10 @@ describe("BookServers members", () => {
 
     const members = await screen.findByRole("list", { name: `Members on ${SERVER}` });
     const rows = within(members).getAllByRole("listitem");
-    expect(rows.map((row) => row.textContent)).toEqual(["Ada AI (owner)", "Bob (viewer)"]);
-    expect(within(rows[0] ?? members).getByTitle("Ada has a Server AI license")).toBeVisible();
+    expect(rows.map((row) => row.textContent)).toEqual(["Ada ⚡️ (owner)", "Bob (viewer)"]);
+    expect(
+      within(rows[0] ?? members).getByTitle("Server powered! (can use AI features)"),
+    ).toBeVisible();
     expect(loadMembers).toHaveBeenCalledWith(SERVER);
   });
 

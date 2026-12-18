@@ -385,7 +385,7 @@ status), and adds `.env.example` entries along with their template tests.
   - "Request a license": pick a kind, add an email or phone, enter the code, submit; then
     pending, approved or declined, with withdraw.
   - "Link to an existing server user": enter a code. A linked user can make a code.
-- `LicensedBadge` component (a solid black "AI" tag with white text) appears next to the username
+- `LicensedBadge` component (a "⚡️" whose tooltip says "Server powered! (can use AI features)") appears next to the username
   in `UserMenu`, `SelectUserPage` and the `BookServers` member rows.
 - UI text says "book user" where it means the account.
 - Component tests for each, and `e2e/ServerAdmin.spec.ts`:

@@ -178,7 +178,7 @@ function Members({
           {member.licensed === true && (
             <>
               {" "}
-              <LicensedBadge who={member.name} />
+              <LicensedBadge />
             </>
           )}{" "}
           <span className="book-servers__member-role">({member.role})</span>

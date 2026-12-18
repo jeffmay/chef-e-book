@@ -1,20 +1,21 @@
-import type { ReadonlyDeep } from "type-fest";
 import "./LicensedBadge.css";
 
-export type LicensedBadgeProps = ReadonlyDeep<{
-  /** Who it is about, for the explanation it carries: "Ada has a Server AI license". */
-  who?: string;
-}>;
+/** What the badge says when hovered, and to a screen reader. */
+export const LICENSED_BADGE_TITLE = "Server powered! (can use AI features)";
 
 /**
- * A solid black "AI" tag, shown beside someone who has a Server AI license. Its title says so in
- * words, for a screen reader and for a pointer that hovers.
+ * A "⚡️" shown beside someone who has a Server AI license. Its title says what it means in words,
+ * for a screen reader and for a pointer that hovers.
  */
-export function LicensedBadge({ who }: LicensedBadgeProps) {
-  const title = `${who ?? "You"} ${who === undefined ? "have" : "has"} a Server AI license`;
+export function LicensedBadge() {
   return (
-    <abbr className="licensed-badge" title={title} aria-label={title}>
-      AI
-    </abbr>
+    <span
+      className="licensed-badge"
+      role="img"
+      title={LICENSED_BADGE_TITLE}
+      aria-label={LICENSED_BADGE_TITLE}
+    >
+      ⚡️
+    </span>
   );
 }

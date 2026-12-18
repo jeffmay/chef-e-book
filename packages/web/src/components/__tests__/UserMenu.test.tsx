@@ -63,10 +63,10 @@ describe("UserMenu", () => {
 });
 
 describe("UserMenu's licensed badge", () => {
-  it("shows the AI badge for a licensed user, and says so", () => {
+  it("shows the ⚡️ badge for a licensed user, and says so", () => {
     render(<UserMenu userName="Alice" licensed onProfile={vi.fn()} />);
 
-    expect(screen.getByTitle("Alice has a Server AI license")).toHaveTextContent("AI");
+    expect(screen.getByTitle("Server powered! (can use AI features)")).toHaveTextContent("⚡️");
     expect(
       screen.getByLabelText("User menu for Alice, who has a Server AI license"),
     ).toBeInTheDocument();

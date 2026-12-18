@@ -98,7 +98,7 @@ describe("ServerAiLicense", () => {
     await user.click(screen.getByRole("button", { name: "Check again" }));
 
     expect(await screen.findByText("You can use Server AI here.")).toBeInTheDocument();
-    expect(screen.getByTitle("You have a Server AI license")).toHaveTextContent("AI");
+    expect(screen.getByTitle("Server powered! (can use AI features)")).toHaveTextContent("⚡️");
     expect(
       within(screen.getByRole("list", { name: "Your licenses" })).getByText(
         "unlimited, for the group ada",
