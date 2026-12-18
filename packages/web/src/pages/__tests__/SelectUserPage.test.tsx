@@ -40,11 +40,11 @@ describe("SelectUserPage", () => {
   it("marks a user who has a Server AI license", () => {
     renderPage({ users: [{ ...ada, licensed: true }, bob] });
 
-    expect(screen.getByTitle("Ada has a Server AI license")).toHaveTextContent("AI");
+    expect(screen.getByTitle("Server powered! (can use AI features)")).toHaveTextContent("⚡️");
     expect(
       screen.getByRole("button", { name: "Continue as Ada, who has a Server AI license" }),
     ).toBeInTheDocument();
-    expect(screen.queryByTitle("Bob has a Server AI license")).not.toBeInTheDocument();
+    expect(screen.queryAllByTitle("Server powered! (can use AI features)")).toHaveLength(1);
   });
 
   it("switches straight to a user with no short password", async () => {

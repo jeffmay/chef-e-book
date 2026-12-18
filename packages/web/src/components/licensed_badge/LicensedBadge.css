@@ -1,15 +1,7 @@
-/* Solid black with white text, so it reads on e-ink with no grey. */
+/* A plain emoji: the e-ink screen renders it in greyscale, so it needs no background. */
 .licensed-badge {
   display: inline-block;
-  padding: 0 0.3em;
-  border-radius: 0.2em;
-  background: var(--color-fg);
-  color: var(--color-bg);
-  font-size: 0.75em;
-  font-weight: bold;
-  line-height: 1.4;
-  letter-spacing: 0.05em;
-  text-decoration: none;
+  line-height: 1;
   vertical-align: middle;
   white-space: nowrap;
 }

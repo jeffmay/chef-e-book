@@ -5,7 +5,7 @@ import "./UserMenu.css";
 
 type UserMenuProps = ReadonlyDeep<{
   userName: string;
-  /** Whether the user has a Server AI license on a linked server: shows the "AI" badge. */
+  /** Whether the user has a Server AI license on a linked server: shows the ⚡️ badge. */
   licensed?: boolean;
   onProfile: () => void;
   /** Leaves this user for the user picker. Omitted, the menu has no "Switch user" item. */
@@ -35,7 +35,7 @@ export function UserMenu({ userName, licensed = false, onProfile, onSwitchUser }
         className="user-menu-trigger"
         aria-label={`User menu for ${userName}${licensed ? ", who has a Server AI license" : ""}`}
       >
-        {userName} {licensed && <LicensedBadge who={userName} />} ▾
+        {userName} {licensed && <LicensedBadge />} ▾
       </summary>
       <div className="user-menu-dropdown" role="menu">
         <button className="user-menu-item" role="menuitem" onClick={handleProfile}>
