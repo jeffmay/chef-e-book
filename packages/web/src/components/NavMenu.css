@@ -5,8 +5,11 @@
 .nav-menu-trigger {
   cursor: pointer;
   list-style: none;
-  border: none;
+  /* Always has a border (transparent while closed) so opening the menu never moves the header. */
+  border: var(--border-width) solid transparent;
   background: none;
+  position: relative;
+  z-index: 21;
   font-size: 1.1em;
   padding: var(--spacing-xs);
   color: var(--color-fg);
@@ -16,10 +19,23 @@
   display: none;
 }
 
+/* Open: a box around the button with no bottom edge, joined to the dropdown below it. The
+   dropdown rises one border-width (see `top` below) so its top edge sits under the button's
+   white bottom padding, which hides it; the button's side borders carry straight down into the
+   dropdown's right border. The extra bottom padding replaces the border it dropped, so the
+   header keeps its height. */
+.nav-menu[open] > .nav-menu-trigger {
+  border-color: var(--color-border);
+  border-bottom-width: 0;
+  padding-bottom: calc(var(--spacing-xs) + var(--border-width));
+  background: var(--color-bg);
+}
+
 .nav-menu-dropdown {
   position: absolute;
-  left: 0;
-  top: 100%;
+  /* The menu sits at the right of the header, so the dropdown opens leftwards from there. */
+  right: 0;
+  top: calc(100% - var(--border-width));
   background: var(--color-bg);
   border: var(--border-width) solid var(--color-border);
   min-width: 14vw;
@@ -53,6 +69,19 @@
 .nav-menu-item--button {
   background: var(--color-bg);
   font-size: 1em;
+}
+
+/* Hover and keyboard focus (a mouse, or the Wacom EMR pen hovering over the PineNote): the row
+   goes grey (dithered on the tablet) with its text kept full black. Touch has no hover, and
+   pressing already inverts a button. Hovering a book keeps "Switch Books" grey as well, so the
+   flyout still reads as belonging to it. */
+@media (hover: hover) {
+  .nav-menu-item:hover,
+  .nav-menu-item:focus-visible,
+  .nav-menu-group:hover > .nav-menu-item--parent {
+    background: var(--color-checked);
+    color: var(--color-fg);
+  }
 }
 
 /* Wraps a menu item with its sub-menu, anchoring the flyout to the item's top edge. */
@@ -104,7 +133,7 @@
 }
 
 /* Hover (a mouse, or the Wacom EMR pen hovering over the PineNote): the books float to the
-   right of "Switch Books", top-aligned with it, and a "▸" says there is more to see. The
+   left of "Switch Books" (the menu is at the right of the header), top-aligned with it, and a "◂" says there is more to see. The
    flyout starts at the dropdown's edge so the pointer never leaves the group on its way in.
    Touch has no hover, and a narrow window (mobile view, 600px as in `useMobileView`) has no
    room beside the dropdown, so both fall back to the always-open list above. */
@@ -117,7 +146,7 @@
     display: none;
     position: absolute;
     top: 0;
-    left: 100%;
+    right: 100%;
     min-width: 100%;
     width: max-content;
     max-width: 50vw;
@@ -132,4 +161,10 @@
   .nav-menu-group:focus-within > .nav-menu-submenu {
     display: block;
   }
+}
+
+/* Pressing still inverts, as for every button: the hover grey above would otherwise win. */
+.nav-menu-item:active {
+  background: var(--color-fg);
+  color: var(--color-bg);
 }
