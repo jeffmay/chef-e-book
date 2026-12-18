@@ -16,7 +16,9 @@ import {
   findOrCreateRecipeLabelByName,
   randomId,
   fixedId,
+  IngredientId,
   RecipeFolderId,
+  SectionItemId,
   RecipeVersionId,
   saveRecipe,
   updateRecipeFolder,
@@ -1895,5 +1897,394 @@ describe("BulkRecipeEditorPage — folders whose parent is missing", () => {
     await userEvent.click(screen.getByRole("button", { name: "Collapse all below Recipes" }));
     expect(screen.getByRole("checkbox", { name: "Select folder Stews" })).toBeInTheDocument();
     expect(screen.queryByRole("checkbox", { name: "Select recipe Goulash" })).toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Filter bar
+// ---------------------------------------------------------------------------
+
+describe("BulkRecipeEditorPage — filter", () => {
+  const FILTER_CSV = `Unique ID,Type,Description,Default Measurement Type,Labels
+------flour,ingredient,Flour,weight,
+-------eggs,ingredient,Egg,volume,
+------butter,ingredient,Butter,volume,
+`;
+  const FLOUR = fixedId(IngredientId, "flour");
+  const EGG = fixedId(IngredientId, "eggs");
+  const BUTTER = fixedId(IngredientId, "butter");
+
+  function sectionWith(...ingredientIds: IngredientId[]) {
+    return [
+      {
+        kind: "section" as const,
+        id: fixedId(SectionItemId, "section"),
+        contents: ingredientIds.map((ingredient_id, index) => ({
+          kind: "ingredient" as const,
+          id: fixedId(SectionItemId, `item-${index}`),
+          ingredient_id,
+        })),
+      },
+    ];
+  }
+
+  /**
+   * Pancakes (v "Fluffy": flour, egg) and Toast (v "Plain": butter) at the top, and a Baking folder
+   * holding Cake (v "Chocolate": flour, butter; v "Vanilla": flour) beside an empty Dinner folder.
+   */
+  function seedRecipes() {
+    bookDoc = new Y.Doc();
+    seedKitchenwareFromCsv(bookDoc, FILTER_CSV);
+    const baking = createRecipeFolder(bookDoc, "Baking");
+    createRecipeFolder(bookDoc, "Dinner");
+    createRecipe(bookDoc, {
+      title: "Pancakes",
+      description: "Fluffy",
+      sections: sectionWith(FLOUR, EGG),
+    });
+    createRecipe(bookDoc, { title: "Toast", description: "Plain", sections: sectionWith(BUTTER) });
+    const cake = createRecipe(bookDoc, {
+      title: "Cake",
+      description: "Chocolate",
+      parent_folder_id: baking.id,
+      sections: sectionWith(FLOUR, BUTTER),
+    });
+    saveRecipe(bookDoc, cake.id, {
+      title: cake.title,
+      parent_folder_id: baking.id,
+      create_new_version: true,
+      version: {
+        ...cake.versions[0]!,
+        description: "Vanilla",
+        sections: sectionWith(FLOUR),
+        ingredients: [],
+      },
+    });
+  }
+
+  const textFilter = () =>
+    screen.getByRole("textbox", { name: "Filter by recipe name or version comment" });
+  const recipeCheckbox = (title: string) =>
+    screen.queryByRole("checkbox", { name: `Select recipe ${title}` });
+  const folderCheckbox = (name: string) =>
+    screen.queryByRole("checkbox", { name: `Select folder ${name}` });
+
+  async function pickIngredients(...names: string[]) {
+    await userEvent.click(screen.getByRole("textbox", { name: "Filter by ingredients" }));
+    for (const name of names) {
+      await userEvent.click(screen.getByRole("checkbox", { name }));
+    }
+    await userEvent.click(screen.getByRole("button", { name: "Accept filter" }));
+  }
+
+  it("shows every recipe, and no result count, until something is typed", async () => {
+    seedRecipes();
+    setup();
+    await flushAsyncEffects();
+    for (const title of ["Pancakes", "Toast", "Cake"]) expect(recipeCheckbox(title)).not.toBeNull();
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  it("filters recipes by name and hides folders with nothing shown", async () => {
+    seedRecipes();
+    setup();
+    await flushAsyncEffects();
+
+    await userEvent.type(textFilter(), "cake");
+
+    expect(recipeCheckbox("Cake")).not.toBeNull();
+    expect(recipeCheckbox("Pancakes")).not.toBeNull(); // "pancakes" holds "cake"
+    expect(recipeCheckbox("Toast")).toBeNull();
+    expect(folderCheckbox("Baking")).not.toBeNull();
+    expect(folderCheckbox("Dinner")).toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent("2 of 3 recipes shown");
+  });
+
+  it("filters by version comment, showing only the versions that match", async () => {
+    seedRecipes();
+    setup();
+    await flushAsyncEffects();
+    expect(screen.getByText("Vanilla")).toBeInTheDocument();
+    expect(screen.getByText("Chocolate")).toBeInTheDocument();
+
+    await userEvent.type(textFilter(), "vanilla");
+
+    expect(recipeCheckbox("Cake")).not.toBeNull();
+    expect(screen.getByText("Vanilla")).toBeInTheDocument();
+    expect(screen.queryByText("Chocolate")).not.toBeInTheDocument();
+    expect(recipeCheckbox("Toast")).toBeNull();
+  });
+
+  it("filters by any of the selected ingredients, version by version", async () => {
+    seedRecipes();
+    setup();
+    await flushAsyncEffects();
+
+    await pickIngredients("Egg", "Butter");
+
+    expect(recipeCheckbox("Pancakes")).not.toBeNull();
+    expect(recipeCheckbox("Toast")).not.toBeNull();
+    expect(recipeCheckbox("Cake")).not.toBeNull();
+    // Cake's "Vanilla" version has neither ingredient.
+    expect(screen.getByText("Chocolate")).toBeInTheDocument();
+    expect(screen.queryByText("Vanilla")).not.toBeInTheDocument();
+  });
+
+  it("filters by all of the selected ingredients", async () => {
+    seedRecipes();
+    setup();
+    await flushAsyncEffects();
+
+    await pickIngredients("Flour", "Butter");
+    await userEvent.click(
+      screen.getByRole("button", { name: "Recipes with all of the selected ingredients" }),
+    );
+
+    expect(recipeCheckbox("Cake")).not.toBeNull();
+    expect(screen.getByText("Chocolate")).toBeInTheDocument();
+    expect(recipeCheckbox("Pancakes")).toBeNull();
+    expect(recipeCheckbox("Toast")).toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent("1 of 3 recipes shown");
+  });
+
+  it("marks which of any/all is chosen, and disables both with no ingredient selected", async () => {
+    seedRecipes();
+    setup();
+    await flushAsyncEffects();
+    const any = screen.getByRole("button", {
+      name: "Recipes with any of the selected ingredients",
+    });
+    const all = screen.getByRole("button", {
+      name: "Recipes with all of the selected ingredients",
+    });
+    expect(any).toBeDisabled();
+    expect(all).toBeDisabled();
+
+    await pickIngredients("Flour");
+    expect(any).toHaveAttribute("aria-pressed", "true");
+    expect(all).toHaveAttribute("aria-pressed", "false");
+    await userEvent.click(all);
+    expect(all).toHaveAttribute("aria-pressed", "true");
+    expect(any).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("combines the name and ingredient filters", async () => {
+    seedRecipes();
+    setup();
+    await flushAsyncEffects();
+
+    await pickIngredients("Butter");
+    await userEvent.type(textFilter(), "toast");
+
+    expect(recipeCheckbox("Toast")).not.toBeNull();
+    expect(recipeCheckbox("Cake")).toBeNull();
+  });
+
+  it("says so when nothing matches", async () => {
+    seedRecipes();
+    setup();
+    await flushAsyncEffects();
+    await userEvent.type(textFilter(), "zzz");
+    expect(screen.getByText("No recipes match the filter.")).toBeInTheDocument();
+    expect(screen.queryByText(/No recipes yet/)).not.toBeInTheDocument();
+  });
+
+  it("Clear filter shows everything again", async () => {
+    seedRecipes();
+    setup();
+    await flushAsyncEffects();
+    await userEvent.type(textFilter(), "toast");
+    expect(recipeCheckbox("Cake")).toBeNull();
+
+    await userEvent.click(screen.getByRole("button", { name: "Clear filter" }));
+
+    expect(recipeCheckbox("Cake")).not.toBeNull();
+    expect(textFilter()).toHaveValue("");
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  it("the select-all checkbox takes only the recipes the filter shows", async () => {
+    seedRecipes();
+    setup();
+    await flushAsyncEffects();
+    await userEvent.type(textFilter(), "toast");
+
+    await userEvent.click(screen.getByRole("checkbox", { name: "Select all recipes" }));
+    expect(screen.getByText("1 selected")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Clear filter" }));
+    expect(recipeCheckbox("Toast")).toBeChecked();
+    expect(recipeCheckbox("Cake")).not.toBeChecked();
+  });
+
+  it("keeps the filter when a folder is collapsed and expanded", async () => {
+    seedRecipes();
+    setup();
+    await flushAsyncEffects();
+    await userEvent.type(textFilter(), "cake");
+    await userEvent.click(screen.getByRole("button", { name: "Collapse folder Baking" }));
+    await userEvent.click(screen.getByRole("button", { name: "Expand folder Baking" }));
+    expect(textFilter()).toHaveValue("cake");
+    expect(recipeCheckbox("Cake")).not.toBeNull();
+    expect(recipeCheckbox("Toast")).toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The root "Recipes" row's checkbox
+// ---------------------------------------------------------------------------
+
+describe("BulkRecipeEditorPage — root checkbox", () => {
+  /** Pantry > Baking (Cake), Dinner (empty), and Toast at the top level. */
+  function seedTree() {
+    const pantry = createRecipeFolder(bookDoc, "Pantry");
+    const baking = createRecipeFolder(bookDoc, "Baking", pantry.id);
+    createRecipeFolder(bookDoc, "Dinner");
+    createRecipe(bookDoc, { title: "Cake", description: "v1", parent_folder_id: baking.id });
+    createRecipe(bookDoc, { title: "Toast", description: "v1" });
+  }
+
+  const root = () => screen.getByRole("checkbox", { name: "Select Recipes folder" });
+  const checkbox = (name: string) => screen.getByRole("checkbox", { name });
+  const bulkBar = () => screen.queryByRole("region", { name: "Recipe bulk actions" });
+
+  it("has a checkbox on the Recipes row, unticked to start with", async () => {
+    seedTree();
+    setup();
+    await flushAsyncEffects();
+    expect(root()).not.toBeChecked();
+    expect(bulkBar()).not.toBeInTheDocument();
+  });
+
+  it("opens the bulk bar with only Clear and Select all children", async () => {
+    seedTree();
+    setup();
+    await flushAsyncEffects();
+
+    await userEvent.click(root());
+
+    const bar = within(bulkBar()!);
+    expect(bar.getByRole("button", { name: "Clear" })).toBeInTheDocument();
+    expect(bar.getByRole("button", { name: "Select all children" })).toBeInTheDocument();
+    // The placeholder is not itself something to delete, move or export.
+    expect(bar.queryByRole("button", { name: /^Delete/ })).not.toBeInTheDocument();
+    expect(bar.queryByRole("button", { name: /^Move/ })).not.toBeInTheDocument();
+    expect(bar.queryByRole("button", { name: /^Export/ })).not.toBeInTheDocument();
+    expect(bar.queryByText(/selected/)).not.toBeInTheDocument();
+  });
+
+  it("Select all children ticks every folder and recipe, top level included", async () => {
+    seedTree();
+    setup();
+    await flushAsyncEffects();
+
+    await userEvent.click(root());
+    await userEvent.click(screen.getByRole("button", { name: "Select all children" }));
+
+    for (const name of ["Pantry", "Baking", "Dinner"]) {
+      expect(checkbox(`Select folder ${name}`)).toBeChecked();
+    }
+    for (const title of ["Cake", "Toast"]) {
+      expect(checkbox(`Select recipe ${title}`)).toBeChecked();
+    }
+    expect(screen.getByText("2 selected")).toBeInTheDocument();
+    expect(screen.getByText("3 folders selected")).toBeInTheDocument();
+    // Now there is something to act on, so Delete appears; nothing is left to add.
+    expect(
+      screen.getByRole("button", { name: "Delete selected recipes and folders" }),
+    ).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Select all children" })).not.toBeInTheDocument();
+  });
+
+  it("selects recipes with no folders in the book", async () => {
+    createRecipe(bookDoc, { title: "Toast", description: "v1" });
+    setup();
+    await flushAsyncEffects();
+
+    await userEvent.click(root());
+    await userEvent.click(screen.getByRole("button", { name: "Select all children" }));
+
+    expect(checkbox("Select recipe Toast")).toBeChecked();
+  });
+
+  it("offers nothing to select in an empty book, but still opens the bar", async () => {
+    setup();
+    await flushAsyncEffects();
+    await userEvent.click(root());
+    expect(bulkBar()).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Select all children" })).not.toBeInTheDocument();
+  });
+
+  it("selects the children hidden inside collapsed folders", async () => {
+    seedTree();
+    setup();
+    await flushAsyncEffects();
+    await userEvent.click(screen.getByRole("button", { name: "Collapse folder Pantry" }));
+
+    await userEvent.click(root());
+    await userEvent.click(screen.getByRole("button", { name: "Select all children" }));
+    await userEvent.click(screen.getByRole("button", { name: "Expand folder Pantry" }));
+
+    expect(checkbox("Select folder Baking")).toBeChecked();
+    expect(checkbox("Select recipe Cake")).toBeChecked();
+  });
+
+  it("Clear unticks the root along with everything else", async () => {
+    seedTree();
+    setup();
+    await flushAsyncEffects();
+    await userEvent.click(root());
+    await userEvent.click(screen.getByRole("button", { name: "Select all children" }));
+
+    await userEvent.click(screen.getByRole("button", { name: "Clear" }));
+
+    expect(root()).not.toBeChecked();
+    expect(bulkBar()).not.toBeInTheDocument();
+    expect(checkbox("Select recipe Toast")).not.toBeChecked();
+  });
+
+  it("unticking the root closes the bar when nothing else is ticked", async () => {
+    seedTree();
+    setup();
+    await flushAsyncEffects();
+    await userEvent.click(root());
+    await userEvent.click(root());
+    expect(bulkBar()).not.toBeInTheDocument();
+  });
+
+  it("keeps the root ticked, and its button, while other rows are ticked on their own", async () => {
+    seedTree();
+    setup();
+    await flushAsyncEffects();
+    await userEvent.click(root());
+    await userEvent.click(checkbox("Select recipe Toast"));
+
+    expect(root()).toBeChecked();
+    expect(screen.getByRole("button", { name: "Select all children" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Delete selected recipes" })).toBeInTheDocument();
+  });
+
+  it("with a filter, selects only the recipes and folders it shows", async () => {
+    seedTree();
+    setup();
+    await flushAsyncEffects();
+    await userEvent.type(
+      screen.getByRole("textbox", { name: "Filter by recipe name or version comment" }),
+      "cake",
+    );
+
+    await userEvent.click(root());
+    await userEvent.click(screen.getByRole("button", { name: "Select all children" }));
+
+    expect(checkbox("Select recipe Cake")).toBeChecked();
+    expect(checkbox("Select folder Pantry")).toBeChecked();
+    expect(checkbox("Select folder Baking")).toBeChecked();
+    expect(screen.getByText("1 selected")).toBeInTheDocument();
+    expect(screen.getByText("2 folders selected")).toBeInTheDocument();
+
+    // What the filter hid was never ticked.
+    await userEvent.click(screen.getByRole("button", { name: "Clear filter" }));
+    expect(checkbox("Select recipe Toast")).not.toBeChecked();
+    expect(checkbox("Select folder Dinner")).not.toBeChecked();
   });
 });
