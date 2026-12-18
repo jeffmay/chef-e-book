@@ -12,6 +12,13 @@ import {
 import { useId, Fragment, type FormEvent, useLayoutEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { AcceptOrCancelEditor } from "../components/accept_or_cancel_editor/AcceptOrCancelEditor.tsx";
+import { BulkRecipeFilterBar } from "../components/bulk_recipe_filter_bar/BulkRecipeFilterBar.tsx";
+import {
+  filterRecipes,
+  NO_RECIPE_FILTER,
+  pruneFolderTree,
+  type BulkRecipeFilter,
+} from "../components/bulk_recipe_filter_bar/bulkRecipeFilter.ts";
 import { ButtonMenu } from "../components/button_menu/ButtonMenu.tsx";
 import { ExpandCollapseAllButton } from "../components/expand_collapse_all_button/ExpandCollapseAllButton.tsx";
 import {
@@ -29,6 +36,7 @@ import { useBookExport } from "../hooks/useBookExport.ts";
 import { useLocalViewState } from "../hooks/useLocalViewState.ts";
 import { useMobileView } from "../hooks/useMobileView.ts";
 import { useBookDoc } from "../contexts/docContext.ts";
+import { useIngredientStore } from "../hooks/useIngredientStore.ts";
 import { useRecipeLabelStore } from "../hooks/useRecipeLabelStore.ts";
 import { useRecipeFolderStore } from "../hooks/useRecipeFolderStore.ts";
 import { latestVersion, useRecipeStore } from "../hooks/useRecipeStore.ts";
@@ -169,13 +177,15 @@ function sortLevelRecipes(recipes: Recipe[]): Recipe[] {
 }
 
 // Folders and recipes are expanded unless they are listed as collapsed, so anything
-// created after the view state was last written shows up expanded.
+// created after the view state was last written shows up expanded. `shownVersions` is the filter's
+// versions (`undefined` for no filter, which shows them all).
 function buildRows(
   folders: RecipeFolder[],
   allRecipes: Recipe[],
   parentFolderId: RecipeFolderId | undefined,
   collapsedFolders: ReadonlySet<RecipeFolderId>,
   collapsedRecipes: ReadonlySet<RecipeId>,
+  shownVersions: ReadonlySet<RecipeVersionId> | undefined,
   depth: number,
 ): TreeRow[] {
   const rows: TreeRow[] = [];
@@ -190,6 +200,7 @@ function buildRows(
           folder.id,
           collapsedFolders,
           collapsedRecipes,
+          shownVersions,
           depth + 1,
         ),
       );
@@ -205,6 +216,7 @@ function buildRows(
     if (!collapsedRecipes.has(recipe.id)) {
       const sorted = [...recipe.versions].reverse();
       for (const version of sorted) {
+        if (shownVersions !== undefined && !shownVersions.has(version.id)) continue;
         rows.push({ kind: "version", version, recipeId: recipe.id, depth: depth + 1 });
       }
     }
@@ -227,6 +239,7 @@ export function BulkRecipeEditorPage() {
   const navigate = useNavigate();
   const { doc } = useBookDoc();
   const { recipes, removeRecipesAndVersions, merge } = useRecipeStore();
+  const { ingredients } = useIngredientStore();
   const { exportRecipesFile, summary: exportSummary, dismissSummary } = useBookExport();
   const { folders, flatFolders, createFolder, updateFolder, deleteFolders, moveItems } =
     useRecipeFolderStore();
@@ -246,6 +259,13 @@ export function BulkRecipeEditorPage() {
   const collapsedRecipes = collapsedRecipeIds(viewState);
 
   const [showImport, setShowImport] = useState(false);
+  const [filter, setFilter] = useState<BulkRecipeFilter>({
+    ...NO_RECIPE_FILTER,
+    ingredient_ids: [],
+  });
+  // The virtual "Recipes" row's checkbox. It stands for the whole book, so ticking it selects
+  // nothing by itself: it only offers "Select all children" (and none of Delete, Move or Export).
+  const [rootSelected, setRootSelected] = useState(false);
   const [selectedRecipeIds, setSelectedRecipeIds] = useState<ReadonlySet<RecipeId>>(new Set());
   // Versions ticked on their own rows. A version of a ticked recipe is implied by the recipe and
   // goes with it, so only versions of recipes that are not ticked are deleted on their own.
@@ -290,8 +310,31 @@ export function BulkRecipeEditorPage() {
     }
   });
 
+  // What the filter lets through. An ingredient deleted since it was picked cannot match
+  // anything, so it is dropped rather than hiding every recipe under "all".
+  const knownFilter: BulkRecipeFilter = {
+    ...filter,
+    ingredient_ids: filter.ingredient_ids.filter((id) => ingredients.some((i) => i.id === id)),
+  };
+  const filtered = filterRecipes(knownFilter, recipes, flatFolders);
+  const shownRecipes = filtered.active
+    ? recipes.filter((r) => filtered.recipe_ids.has(r.id))
+    : recipes;
+  const shownFolders = filtered.active ? pruneFolderTree(folders, filtered.folder_ids) : folders;
+  const shownFlatFolders = filtered.active
+    ? flatFolders.filter((f) => filtered.folder_ids.has(f.id))
+    : flatFolders;
+
   // Rows start at depth 1; depth 0 is reserved for the virtual root "Recipes" row.
-  const visibleRows = buildRows(folders, recipes, undefined, collapsedFolders, collapsedRecipes, 1);
+  const visibleRows = buildRows(
+    shownFolders,
+    shownRecipes,
+    undefined,
+    collapsedFolders,
+    collapsedRecipes,
+    filtered.active ? filtered.version_ids : undefined,
+    1,
+  );
 
   const selectedArray = [...selectedRecipeIds];
   const someSelected = selectedArray.length > 0;
@@ -310,8 +353,10 @@ export function BulkRecipeEditorPage() {
       return doomed > 0 && doomed === r.versions.length;
     })
     .map((r) => r.title);
-  const allSelected = recipes.length > 0 && recipes.every((r) => selectedRecipeIds.has(r.id));
-  const someRecipesSelected = recipes.some((r) => selectedRecipeIds.has(r.id));
+  // "Select all" takes the recipes the filter shows, which is every recipe when there is no filter.
+  const allSelected =
+    shownRecipes.length > 0 && shownRecipes.every((r) => selectedRecipeIds.has(r.id));
+  const someRecipesSelected = shownRecipes.some((r) => selectedRecipeIds.has(r.id));
 
   // Folders that still exist (one deleted elsewhere drops out of the selection by itself).
   const selectedFolderArray = flatFolders
@@ -321,19 +366,28 @@ export function BulkRecipeEditorPage() {
   // Recipes deleted on their own go first, so what the folders do to their contents leaves them out.
   const recipesLeftForFolders = recipes.filter((r) => !selectedRecipeIds.has(r.id));
   const recipesDeletedWithFolders = recipes.filter((r) => selectedRecipeIds.has(r.id));
-  // Everything inside the ticked folders, at any depth, that is not ticked yet.
-  const childFolderIds = folderDescendantIds(flatFolders, selectedFolderArray);
-  const unselectedChildFolderIds = [...childFolderIds].filter((id) => !selectedFolderIds.has(id));
-  const unselectedChildRecipeIds = recipes
+  // Everything inside the ticked folders (the whole book, when the root is ticked), at any depth,
+  // that is not ticked yet and that the filter shows.
+  const childFolderIds = folderDescendantIds(
+    flatFolders,
+    rootSelected ? flatFolders.map((f) => f.id) : selectedFolderArray,
+  );
+  const shownFolderIds = new Set(shownFlatFolders.map((f) => f.id));
+  const unselectedChildFolderIds = [...childFolderIds].filter(
+    (id) => !selectedFolderIds.has(id) && shownFolderIds.has(id),
+  );
+  const unselectedChildRecipeIds = shownRecipes
     .filter(
       (r) =>
-        r.parent_folder_id !== undefined &&
-        childFolderIds.has(r.parent_folder_id) &&
+        (rootSelected ||
+          (r.parent_folder_id !== undefined && childFolderIds.has(r.parent_folder_id))) &&
         !selectedRecipeIds.has(r.id),
     )
     .map((r) => r.id);
   const hasUnselectedChildren =
     unselectedChildFolderIds.length > 0 || unselectedChildRecipeIds.length > 0;
+  // Something other than the root's placeholder is ticked, so there is something to act on.
+  const hasRealSelection = someSelected || someVersionsSelected || someFoldersSelected;
 
   // What the Delete button and its confirmation call the selection.
   const deleteParts = [
@@ -411,13 +465,15 @@ export function BulkRecipeEditorPage() {
 
   function toggleAll(): void {
     if (allSelected) {
-      setSelectedRecipeIds(new Set());
+      const shown = new Set(shownRecipes.map((r) => r.id));
+      setSelectedRecipeIds((prev) => new Set([...prev].filter((id) => !shown.has(id))));
     } else {
-      setSelectedRecipeIds(new Set(recipes.map((r) => r.id)));
+      setSelectedRecipeIds((prev) => new Set([...prev, ...shownRecipes.map((r) => r.id)]));
     }
   }
 
   function clearSelection(): void {
+    setRootSelected(false);
     setSelectedRecipeIds(new Set());
     setSelectedVersionIds(new Set());
     setSelectedFolderIds(new Set());
@@ -572,8 +628,16 @@ export function BulkRecipeEditorPage() {
 
       <RecipeLabelTable labels={recipeLabels} recipes={recipes} onDelete={deleteRecipeLabels} />
 
+      <BulkRecipeFilterBar
+        filter={knownFilter}
+        ingredients={ingredients}
+        shownRecipeCount={shownRecipes.length}
+        totalRecipeCount={recipes.length}
+        onChange={setFilter}
+      />
+
       {/* Bulk action bar */}
-      {(someSelected || someVersionsSelected || someFoldersSelected) && (
+      {(hasRealSelection || rootSelected) && (
         <div className="bulk-recipe-editor-bulk-bar" role="region" aria-label="Recipe bulk actions">
           <button type="button" className="bulk-recipe-editor-bulk-clear" onClick={clearSelection}>
             Clear
@@ -625,15 +689,17 @@ export function BulkRecipeEditorPage() {
               Move
             </button>
           )}
-          <button
-            ref={deleteBtnRef}
-            type="button"
-            className="bulk-recipe-editor-bulk-btn"
-            onClick={() => setShowDeleteConfirm(true)}
-            aria-label={`Delete selected ${deleteNoun}`}
-          >
-            Delete
-          </button>
+          {hasRealSelection && (
+            <button
+              ref={deleteBtnRef}
+              type="button"
+              className="bulk-recipe-editor-bulk-btn"
+              onClick={() => setShowDeleteConfirm(true)}
+              aria-label={`Delete selected ${deleteNoun}`}
+            >
+              Delete
+            </button>
+          )}
           {selectedArray.length >= 2 && (
             <>
               {showMergeForm ? (
@@ -796,7 +862,15 @@ export function BulkRecipeEditorPage() {
         <tbody>
           {/* Virtual root "Recipes" folder row (depth 0) */}
           <tr className="bulk-recipe-editor-row bulk-recipe-editor-row--folder bulk-recipe-editor-row--root">
-            <td className="bulk-recipe-editor-td bulk-recipe-editor-td--select" />
+            <td className="bulk-recipe-editor-td bulk-recipe-editor-td--select">
+              <input
+                type="checkbox"
+                checked={rootSelected}
+                onChange={() => setRootSelected((prev) => !prev)}
+                id="bulk-recipe-editor-select-root"
+                aria-label="Select Recipes folder"
+              />
+            </td>
             <td className="bulk-recipe-editor-td bulk-recipe-editor-td--name" data-depth={0}>
               <div className="bulk-recipe-editor-td-name-inner">
                 <button
@@ -849,7 +923,11 @@ export function BulkRecipeEditorPage() {
             (visibleRows.length === 0 ? (
               <tr className="bulk-recipe-editor-row bulk-recipe-editor-row--empty">
                 <td className="bulk-recipe-editor-td" colSpan={5}>
-                  <p className="bulk-recipe-editor-empty">No recipes yet. Create your first one!</p>
+                  <p className="bulk-recipe-editor-empty">
+                    {filtered.active
+                      ? "No recipes match the filter."
+                      : "No recipes yet. Create your first one!"}
+                  </p>
                 </td>
               </tr>
             ) : (
