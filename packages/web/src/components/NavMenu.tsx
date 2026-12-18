@@ -90,10 +90,10 @@ export function NavMenu({
               onSwitchBook();
             }}
           >
-            Switch Books
             <span className="nav-menu-arrow" aria-hidden="true">
-              ▸
+              ◂
             </span>
+            Switch Books
           </button>
           <ul className="nav-menu-submenu" aria-label="Books on this device">
             {books.map((book) => {

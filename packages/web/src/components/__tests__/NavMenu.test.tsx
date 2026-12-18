@@ -148,7 +148,7 @@ describe("NavMenu", () => {
     const button = screen.getByRole("button", { name: "Switch Books" });
     expect(button).toHaveAttribute("aria-haspopup", "true");
     const arrow = button.querySelector(".nav-menu-arrow");
-    expect(arrow).toHaveTextContent("▸");
+    expect(arrow).toHaveTextContent("◂");
     expect(arrow).toHaveAttribute("aria-hidden", "true");
   });
 

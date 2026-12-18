@@ -124,23 +124,23 @@ function AuthenticatedShell({
         <BookUndoContext.Provider value={bookUndo}>
           <div className="app">
             <header className="top-nav">
-              <NavMenu
-                books={books}
-                activeBookId={book.id}
-                onSwitchBook={onSwitchBook}
-                onOpenBook={onOpenBook}
-                pendingRequests={bookServers.pendingRequests}
-              />
+              <button
+                className="undo-btn"
+                aria-label="Undo"
+                onClick={bookUndo.undo}
+                disabled={!bookUndo.canUndo}
+              >
+                {bookUndo.canUndo ? "↩ Undo" : "✕ Undo"}
+              </button>
               <h1 className="book-name">{book.name}</h1>
               <div className="nav-right">
-                <button
-                  className="undo-btn"
-                  aria-label="Undo"
-                  onClick={bookUndo.undo}
-                  disabled={!bookUndo.canUndo}
-                >
-                  {bookUndo.canUndo ? "↩ Undo" : "✕ Undo"}
-                </button>
+                <NavMenu
+                  books={books}
+                  activeBookId={book.id}
+                  onSwitchBook={onSwitchBook}
+                  onOpenBook={onOpenBook}
+                  pendingRequests={bookServers.pendingRequests}
+                />
                 <UserMenu
                   userName={user.name}
                   licensed={servers.licensed ?? user.licensed === true}
