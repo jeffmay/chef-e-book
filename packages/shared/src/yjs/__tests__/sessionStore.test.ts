@@ -4,7 +4,8 @@ import { applyUpdate, encodeStateAsUpdate } from "yjs";
 import { assertNotValidationError } from "../../assertions/index.ts";
 import { fixedId } from "../../types/ids.ts";
 import { RecipeId, RecipeVersionId, SectionItemId } from "../../types/recipe.ts";
-import { SessionId } from "../../types/session.ts";
+import { UserId } from "../../types/recipeBook.ts";
+import { isSessionOf, SessionId } from "../../types/session.ts";
 import {
   completeSession,
   createSession,
@@ -391,5 +392,36 @@ describe("history actions", () => {
     deleteSession(doc, doomed.id);
     expect(getSessions(doc).map((s) => s.id)).toEqual([kept.id]);
     expect([...getItemStatesYmap(doc).keys()]).toEqual([`${kept.id}/${ITEM}`]);
+  });
+});
+
+describe("who started a session", () => {
+  const ADA = fixedId(UserId, "ada");
+  const BOB = fixedId(UserId, "bob");
+
+  it("records the user who started it, through completing and rating", () => {
+    const { id } = createSession(doc, RECIPE_ID, VERSION_ID, ADA);
+    completeSession(doc, id, []);
+    rateSession(doc, id, 3);
+    const loaded = getSession(doc, id);
+    assertNotValidationError(loaded);
+    expect(loaded.user_id).toBe(ADA);
+  });
+
+  it("leaves it out when there is no user", () => {
+    const { id } = createSession(doc, RECIPE_ID, VERSION_ID);
+    const loaded = getSession(doc, id);
+    assertNotValidationError(loaded);
+    expect(loaded).not.toHaveProperty("user_id");
+  });
+
+  it("lists a session for its user, and for everyone when it names none", () => {
+    const own = createSession(doc, RECIPE_ID, VERSION_ID, ADA);
+    const legacy = createSession(doc, RECIPE_ID, VERSION_ID);
+    expect(isSessionOf(own, ADA)).toBe(true);
+    expect(isSessionOf(own, BOB)).toBe(false);
+    expect(isSessionOf(own, undefined)).toBe(false);
+    expect(isSessionOf(legacy, BOB)).toBe(true);
+    expect(isSessionOf(legacy, undefined)).toBe(true);
   });
 });

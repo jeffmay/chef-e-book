@@ -19,9 +19,12 @@ import {
 import { useEffect, useState } from "react";
 import type { ReadonlyDeep } from "type-fest";
 import { useBookDoc } from "../contexts/docContext.ts";
+import { useSessionUserId } from "./useSessionUserId.ts";
 
 export interface SessionStore {
+  /** Every session in the book, whoever started it. */
   sessions: Session[];
+  /** Starts a session for the user using the device. */
   start: (recipeId: RecipeId, versionId: RecipeVersionId) => Session;
   updateItemState: (
     sessionId: SessionId,
@@ -38,6 +41,7 @@ export interface SessionStore {
 
 export function useSessionStore(): SessionStore {
   const { doc, whenSynced } = useBookDoc();
+  const userId = useSessionUserId();
   const [sessions, setSessions] = useState<Session[]>(() => getSessions(doc));
 
   useEffect(() => {
@@ -57,7 +61,7 @@ export function useSessionStore(): SessionStore {
 
   return {
     sessions,
-    start: (recipeId, versionId) => createSession(doc, recipeId, versionId),
+    start: (recipeId, versionId) => createSession(doc, recipeId, versionId, userId),
     updateItemState: (sessionId, itemId, patch) =>
       updateSessionItemState(doc, sessionId, itemId, patch),
     complete: (sessionId, allItemIds) => completeSession(doc, sessionId, allItemIds),

@@ -4,6 +4,7 @@ import {
   computeTopIngredients,
   isActiveSession,
   isCompletedSession,
+  isSessionOf,
   randomId,
 } from "@recipe-book/shared";
 import { useState } from "react";
@@ -15,6 +16,7 @@ import { SessionCard } from "../components/session_history/SessionCard.tsx";
 import { useBookSettings } from "../hooks/useBookSettingsStore.ts";
 import { useRecipeStore } from "../hooks/useRecipeStore.ts";
 import { useSessionStore } from "../hooks/useSessionStore.ts";
+import { useSessionUserId } from "../hooks/useSessionUserId.ts";
 import { defaultSessionReview, reviewedContent } from "../utils/sessionReview.ts";
 import "./DashboardPage.css";
 
@@ -26,10 +28,14 @@ type CompletedSession = Session & { status: "completed"; completed_at: number };
 /** The one dialog open over the history. */
 type OpenDialog = Readonly<{ kind: "version" | "recipe" | "delete"; sessionId: SessionId }>;
 
-/** Sessions in progress, completed sessions (newest first), and the recipes updated lately. */
+/**
+ * The user's sessions in progress, their completed sessions (newest first), and the recipes
+ * updated lately.
+ */
 export function DashboardPage() {
   const navigate = useNavigate();
-  const { sessions, rate, setArchived, remove } = useSessionStore();
+  const { sessions: allSessions, rate, setArchived, remove } = useSessionStore();
+  const userId = useSessionUserId();
   const { recipes, save, create } = useRecipeStore();
   const { secondsPerIngredient } = useBookSettings();
   const [showArchived, setShowArchived] = useState(false);
@@ -37,6 +43,9 @@ export function DashboardPage() {
   const [sessionLimit, setSessionLimit] = useState(HISTORY_PAGE_SIZE);
   const [recipeLimit, setRecipeLimit] = useState(HISTORY_PAGE_SIZE);
   const [dialog, setDialog] = useState<OpenDialog | null>(null);
+
+  // Only the user's own sessions; the book may be shared, and so may the device.
+  const sessions = allSessions.filter((session) => isSessionOf(session, userId));
 
   // The store lists sessions most recently started first. One whose recipe or version has been
   // deleted cannot be resumed, so it is left out.

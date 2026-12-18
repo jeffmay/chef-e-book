@@ -20,6 +20,7 @@ import {
   saveSessionReview,
   SectionItemId,
   setSessionArchived,
+  UserId,
   updateSessionItemState,
 } from "@recipe-book/shared";
 import { act, render, screen, within } from "@testing-library/react";
@@ -33,6 +34,11 @@ import { flushAsyncEffects } from "../../testUtils.ts";
 import { DashboardPage, HISTORY_PAGE_SIZE } from "../DashboardPage.tsx";
 
 const mockNavigate = vi.fn();
+const ADA = fixedId(UserId, "ada");
+const BOB = fixedId(UserId, "bob");
+let mockUserId: UserId | undefined;
+
+vi.mock("../../hooks/useSessionUserId.ts", () => ({ useSessionUserId: () => mockUserId }));
 
 vi.mock("react-router", async (importOriginal) => {
   const actual = await importOriginal();
@@ -61,6 +67,7 @@ let bookDoc: Y.Doc;
 
 beforeEach(() => {
   bookDoc = new Y.Doc();
+  mockUserId = undefined;
   mockNavigate.mockClear();
 });
 
@@ -390,5 +397,57 @@ describe("DashboardPage — sessions in progress", () => {
     expect(inProgress().getAllByRole("article")).toHaveLength(HISTORY_PAGE_SIZE);
     await user.click(screen.getByRole("button", { name: "Show more in progress" }));
     expect(inProgress().getAllByRole("article")).toHaveLength(HISTORY_PAGE_SIZE + 1);
+  });
+});
+
+describe("DashboardPage — whose sessions", () => {
+  /** A session started by `user`, completed or not. */
+  function seedFor(user: UserId | undefined, title: string, done: boolean) {
+    const { recipe, version } = seedRecipe(title);
+    const session = createSession(bookDoc, recipe.id, version.id, user);
+    if (done) completeSession(bookDoc, session.id, [ITEM_BUTTER, ITEM_FLOUR, ITEM_MIX]);
+    return session;
+  }
+
+  it("lists only the user's own sessions, in progress and completed", async () => {
+    seedFor(ADA, "Ada's pie", true);
+    seedFor(ADA, "Ada's soup", false);
+    seedFor(BOB, "Bob's pie", true);
+    seedFor(BOB, "Bob's soup", false);
+    mockUserId = ADA;
+    await setup();
+
+    expect(screen.getAllByRole("article").map((a) => a.getAttribute("aria-label"))).toEqual([
+      expect.stringMatching(/^Ada's soup, started/),
+      expect.stringMatching(/^Ada's pie, completed/),
+    ]);
+  });
+
+  it("lists sessions from before they named a user for everyone", async () => {
+    seedFor(undefined, "Old pie", true);
+    seedFor(BOB, "Bob's pie", true);
+    mockUserId = ADA;
+    await setup();
+
+    expect(screen.getByRole("article", { name: /^Old pie,/ })).toBeInTheDocument();
+    expect(screen.queryByRole("article", { name: /^Bob's pie,/ })).not.toBeInTheDocument();
+  });
+
+  it("counts only the user's own archived sessions", async () => {
+    setSessionArchived(bookDoc, seedFor(ADA, "Ada's pie", true).id, true);
+    setSessionArchived(bookDoc, seedFor(BOB, "Bob's pie", true).id, true);
+    mockUserId = ADA;
+    await setup();
+
+    expect(screen.getByRole("button", { name: "Show archived (1)" })).toBeInTheDocument();
+  });
+
+  it("lists the recipes of every user", async () => {
+    seedFor(BOB, "Bob's pie", true);
+    mockUserId = ADA;
+    await setup();
+
+    const recipes = within(screen.getByRole("region", { name: "Updated recipes" }));
+    expect(recipes.getByRole("link", { name: /Bob's pie/ })).toBeInTheDocument();
   });
 });

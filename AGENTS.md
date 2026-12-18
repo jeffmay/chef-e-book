@@ -781,6 +781,11 @@ An "active session" is a started recipe run. Stored in the `"sessions"` Yjs map 
 - `id`: `SessionId` (branded nanoid, 12 chars)
 - `recipe_id`: `RecipeId`
 - `recipe_version_id`: `RecipeVersionId`
+- `user_id?`: `UserId` — the user who started it (`useStartSession` records the one using the device,
+  and a user has the same id on every device that has their account). `Dashboard` lists only a
+  user's own sessions, plus those from before this field, which name no one and are listed for
+  everyone (`isSessionOf`). Advisory, like `book_meta`: anyone who can write the book can write any
+  session. A viewer's sessions are not sent to a server, as nothing they change is
 - `started_at`: timestamp
 - `completed_at?`: timestamp
 - `status`: `"active" | "completed"`
@@ -957,13 +962,13 @@ Recursive tree structure for organizing recipes. Stored flat in `"recipe_folders
 `DashboardPage` (`pages/DashboardPage.tsx`), reached from `/` and the nav menu's "Dashboard" item. It
 lists, `HISTORY_PAGE_SIZE` (10) at a time with "Show more":
 
-- **Sessions in progress**, most recently started first, as `ActiveSessionCard`s: recipe title
+- **Sessions in progress**, the user's own, most recently started first, as `ActiveSessionCard`s: recipe title
   (opens the session page in a new tab), start date, version, progress bar, percent complete and
   time left (`utils/sessionProgress.ts`, shared with the session page), and "Delete", which asks
   first. A session whose recipe or
   version was deleted cannot be resumed, so it is left out. A tab does not hear another tab's edits,
   so progress made there shows after a reload
-- **Completed sessions**, most recently completed first, as `SessionCard`s
+- **Completed sessions**, the user's own, most recently completed first, as `SessionCard`s
   (`components/session_history/`): the recipe title (a link to the session page), date, total time,
   version, a 1–5 star `StarRating` (`components/star_rating/`; pressing the chosen star again clears
   it), and "Save as new version", "Save as new recipe", "Archive" and "Delete". Archived sessions are

@@ -2,6 +2,7 @@ import { type } from "arktype";
 import type * as Y from "yjs";
 import { Companion } from "../types/companion.ts";
 import { loadId, randomId } from "../types/ids.ts";
+import { UserId } from "../types/recipeBook.ts";
 import type { Fraction } from "../types/measurement.ts";
 import type { ReadonlyDeep } from "type-fest";
 import { RecipeId, RecipeVersionId, SectionItemId } from "../types/recipe.ts";
@@ -43,6 +44,7 @@ const StoredSession = Companion(
   type({
     recipe_id: "string",
     recipe_version_id: "string",
+    "user_id?": "string",
     started_at: "number.epoch",
     "completed_at?": "number.epoch",
     status: SessionStatus.type,
@@ -95,6 +97,7 @@ function validateStored(
     id,
     recipe_id: loadId(RecipeId, result.recipe_id),
     recipe_version_id: loadId(RecipeVersionId, result.recipe_version_id),
+    ...(result.user_id !== undefined && { user_id: loadId(UserId, result.user_id) }),
     started_at: result.started_at,
     status: result.status,
     ...(result.completed_at !== undefined && { completed_at: result.completed_at }),
@@ -167,11 +170,13 @@ export function createSession(
   doc: Y.Doc,
   recipe_id: RecipeId,
   recipe_version_id: RecipeVersionId,
+  user_id?: UserId,
 ): Session {
   const session: Session = {
     id: randomId(SessionId),
     recipe_id,
     recipe_version_id,
+    ...(user_id !== undefined && { user_id }),
     started_at: Date.now(),
     status: "active",
     item_states: {},
@@ -181,6 +186,7 @@ export function createSession(
   getSessionYmap(doc).set(session.id, {
     recipe_id: session.recipe_id,
     recipe_version_id: session.recipe_version_id,
+    ...(session.user_id !== undefined && { user_id: session.user_id }),
     started_at: session.started_at,
     status: session.status,
   });
