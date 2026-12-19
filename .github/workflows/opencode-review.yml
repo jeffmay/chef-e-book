@@ -28,7 +28,6 @@ jobs:
       issues: write
       pull-requests: write
     env:
-      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v6
@@ -48,7 +47,9 @@ jobs:
           gh pr checkout "${{ github.event.inputs.pull_request }}" --repo "$GITHUB_REPOSITORY"
 
       - uses: Barmore-Genc/opencode-pr-reviewer@v1
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
         with:
-          model: openrouter/z-ai/glm-5.3:free
+          model: openrouter/nvidia/nemotron-3-ultra-550b-a55b:free
           pr-number: ${{ github.event.inputs.pull_request || github.event.pull_request.number || github.event.issue.number }}
           user-comment: ${{ github.event.inputs.pull_request && 'Manual review triggered via workflow_dispatch' || github.event.comment.body }}
