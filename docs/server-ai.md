@@ -17,6 +17,9 @@ ollama pull gemma4
 npm run server
 ```
 
+The server starts its database in Docker; see the [README](../README.md#development-database) to
+share it between clones or to run without Docker.
+
 Check that it is ready:
 
 ```bash
