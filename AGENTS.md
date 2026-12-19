@@ -59,6 +59,15 @@ npm run setup
 
 Each package has its own template, listing its variables and pointing at the code that holds the defaults: [`packages/web/.env.example`](packages/web/.env.example) (read by Vite from that folder, not the repository root) and [`packages/server/.env.example`](packages/server/.env.example) (read by the server's `dev` script with `--env-file-if-exists`; `start` takes the real environment only). Copy a template to `.env` beside it. A new variable goes in its template too; a test in each package checks that.
 
+### Development database (`compose.yaml`, `packages/server/src/dev/`)
+
+`npm run server`, `admin:setup` and `admin:reset-bootstrap` use Postgres in a Docker container unless `DATABASE_URL` is set. They load `src/scripts/preloadDevDatabase.ts` with `node --import`, which (through `setDatabaseUrl` and `startDevDatabase`) runs `docker compose up --no-recreate`, creates this clone's database if it is new and sets `DATABASE_URL`. `start`, the tests and the e2e servers are not affected: the server's own default is still PGlite. `npm run db:up` and `npm run db:down` work the container by hand.
+
+- **One server, a database per clone.** The compose project is named `chefe-dev`, so every clone and worktree on the machine shares one container and volume. Each has its own database, `<folder>_<6 hex>`, remembered in `packages/server/data/database_name`. Do not point two data folders at one database: TOTP secrets in it are sealed with the key in `data/server_keys`, and `migrate` refuses a database that a newer branch migrated.
+- **A container of its own:** set `COMPOSE_PROJECT_NAME` and `CHEFE_POSTGRES_PORT` (default 54329, bound to 127.0.0.1) in `packages/server/.env`. These are read by `compose.yaml`, not `ServerConfig` (`DEV_DATABASE_SETTINGS`).
+- **Changing `compose.yaml`** does not touch a container that already exists, so that one clone's branch cannot recreate it under another: `npm run db:down`, then start again (the volume is kept).
+- Without Docker, set `DATABASE_URL=pglite://./data/admin-db` in `packages/server/.env`.
+
 ## Common Development Tasks
 
 Run the following in order before every commit:
@@ -193,7 +202,8 @@ names.
 - **Database:** `Db` (`db/db.ts`: `query` with `$1` parameters, `exec` for scripts, `transaction`,
   `close`) has two adapters: `createPgDb` (`pg`, Postgres 15 or later) and `createPgliteDb` (PGlite,
   in a folder or in memory). `openDb(DATABASE_URL)` picks one: `postgres://…`, `pglite://<folder>`
-  (the default, `pglite://./data/admin-db`, so `npm run server` needs no database installed) or
+  (the default, `pglite://./data/admin-db`; `npm run server` uses the Postgres container instead,
+  see Development database) or
   `memory://`. `bigint` columns (epoch milliseconds, counts) read as numbers on both. Rows are
   `unknown` until checked with `readRows` / `readRow` (`db/rows.ts`) against a `Companion`.
 - **Migrations:** `migrate(db)` runs every `migrations/NNNN_name.sql` not yet in `schema_migrations`,
