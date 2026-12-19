@@ -80,6 +80,7 @@
 
 ## Completed
 
+- [x] Shared development database — `npm run server` and the admin commands keep the admin database in a Postgres container (`compose.yaml`) that every clone on the machine shares, with a database per clone; `DATABASE_URL` still picks another, and `COMPOSE_PROJECT_NAME` + `CHEFE_POSTGRES_PORT` give a clone its own container
 - [x] Dashboard history — the home page (now also in the nav menu) lists the user's own sessions in progress (progress and time left, opening in a new tab, deletable after confirming), completed sessions and recently updated recipes. A completed session's card rates 1–5 stars, saves as a new version or a new recipe, archives (and unarchives) or deletes after confirming. The completion page no longer saves to the recipe: "Done" keeps its review (kept and skipped items, time estimates) on the session and returns to the dashboard
 - [x] ~~Document separation~~ (superseded by the single-document book above): kitchenware and recipes were once separate Y.Doc instances (`useKitchenwareDoc` / `useRecipeBookDoc`)
 - [x] Branded `UserId`, `RecipeBookId`, `RecipeBookName` types in shared package; `snakeCaseName` unbranded arktype (trims + normalizes to snake_case via `string-ts` `snakeCase`, brandable for different types)

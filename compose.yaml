@@ -1,0 +1,28 @@
+# Postgres for local development, started by `npm run server` (or `npm run db:up`).
+#
+# The project name is fixed, so every clone of this repository on this machine uses the same
+# container and volume; each clone keeps its own database in it. For a container of your own, set
+# COMPOSE_PROJECT_NAME and CHEFE_POSTGRES_PORT (see README.md).
+name: chefe-dev
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: chefe
+      # A development password: the port is only reachable from this machine
+      POSTGRES_PASSWORD: chefe
+    ports:
+      - "127.0.0.1:${CHEFE_POSTGRES_PORT:-54329}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      # Over TCP: while the image initializes a new volume it only listens on its socket
+      test: ["CMD", "pg_isready", "--host=127.0.0.1", "--username=chefe"]
+      interval: 1s
+      timeout: 5s
+      retries: 60
+
+volumes:
+  postgres-data:

@@ -12,6 +12,8 @@
     "web": "npm run dev --workspace=packages/web",
     "admin:setup": "npm run admin:setup --workspace=packages/server",
     "admin:reset-bootstrap": "npm run admin:reset-bootstrap --workspace=packages/server",
+    "db:up": "npm run db:up --workspace=packages/server",
+    "db:down": "npm run db:down --workspace=packages/server",
     "typecheck": "tsc && npm run typecheck --workspaces --if-present",
     "test": "npm test --workspaces --if-present",
     "lint": "npm run lint --workspaces --if-present",
