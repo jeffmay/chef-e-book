@@ -25,10 +25,12 @@ function Options() {
       useAi
       organize
       interpret={false}
+      containers={false}
       canInterpret
       onUseAiChange={vi.fn()}
       onOrganizeChange={vi.fn()}
       onInterpretChange={vi.fn()}
+      onContainersChange={vi.fn()}
     />
   );
 }
@@ -43,7 +45,7 @@ describe("ImportAiOptions", () => {
     );
 
     const ids = [...container.querySelectorAll("input, select")].map((field) => field.id);
-    expect(ids).toHaveLength(8);
+    expect(ids).toHaveLength(10);
     expect(ids.every((id) => id !== "")).toBe(true);
     expect(new Set(ids).size).toBe(ids.length);
     // Each "Server" label names its own select
@@ -64,10 +66,12 @@ describe("ImportAiOptions", () => {
         useAi={false}
         organize={false}
         interpret={false}
+        containers={false}
         canInterpret={false}
         onUseAiChange={vi.fn()}
         onOrganizeChange={vi.fn()}
         onInterpretChange={vi.fn()}
+        onContainersChange={vi.fn()}
       />,
     );
 

@@ -2,6 +2,7 @@ import {
   addIngredient,
   AI_SKIPPED_NOTE,
   type AiStatusResponse,
+  COMMON_CONTAINERS,
   createBookUndoManager,
   createRecipe,
   ensureBookMeta,
@@ -851,6 +852,154 @@ describe("interpreting instructions", () => {
     expect(
       screen.queryByRole("checkbox", { name: "Interpret instructions" }),
     ).not.toBeInTheDocument();
+  });
+});
+
+describe("inferring containers", () => {
+  const FLOUR_ID = fixedId(IngredientId, "flour");
+  const SALT_ID = fixedId(IngredientId, "salt");
+  const MILK_ID = fixedId(IngredientId, "milk");
+
+  function pancakeFile(): File {
+    const source = new Y.Doc();
+    addIngredient(source, ingredient(FLOUR_ID, "Flour"));
+    addIngredient(source, ingredient(SALT_ID, "Salt"));
+    addIngredient(source, ingredient(MILK_ID, "Milk"));
+    const recipe = createRecipe(source, {
+      title: "Pancakes",
+      description: "v1",
+      sections: [
+        {
+          kind: "section",
+          id: fixedId(SectionItemId, "method"),
+          contents: [
+            { kind: "ingredient", id: fixedId(SectionItemId, "row-1"), ingredient_id: FLOUR_ID },
+            { kind: "ingredient", id: fixedId(SectionItemId, "row-2"), ingredient_id: MILK_ID },
+            { kind: "ingredient", id: fixedId(SectionItemId, "row-3"), ingredient_id: SALT_ID },
+            { kind: "text_block", id: BLOCK_ID, text: "Mix flour and salt. Add the milk." },
+          ],
+        },
+      ],
+    });
+    return new File(
+      [serializeRecipeBookExport(exportRecipes(source, [recipe.id]))],
+      "pancakes.json",
+      { type: "application/json" },
+    );
+  }
+
+  const BOWL = {
+    container_id: COMMON_CONTAINERS[0].id,
+    descriptor: "dry ingredients",
+    ingredient_ids: [FLOUR_ID, SALT_ID],
+  };
+  const MIX = {
+    id: BLOCK_ID,
+    steps: [{ instruction: "Mix", description: "Mix flour and salt.", ingredient_ids: [] }],
+  };
+
+  async function infer(...jobs: string[]) {
+    const user = await renderModal("recipes");
+    await toOptions(user, pancakeFile());
+    await user.click(screen.getByRole("checkbox", { name: "Use server AI" }));
+    for (const name of ["Infer containers", ...jobs]) {
+      await user.click(screen.getByRole("checkbox", { name }));
+    }
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    return user;
+  }
+
+  const importedContents = () => getRecipes(doc)[0]?.versions.at(-1)?.sections[0]?.contents;
+  const bowlChoice = () =>
+    screen.findByRole("checkbox", { name: "Pancakes: group in Bowl — dry ingredients" });
+
+  it("asks for steps and containers in one request, and imports both", async () => {
+    client.interpretInstructions.mockResolvedValue({
+      ok: true,
+      value: { blocks: [MIX], containers: [BOWL] },
+    });
+    const user = await infer("Interpret instructions");
+
+    expect(await bowlChoice()).toBeChecked();
+    expect(client.interpretInstructions).toHaveBeenCalledOnce();
+    const request = client.interpretInstructions.mock.calls[0]?.[0];
+    expect(request.containers).toContainEqual({ id: COMMON_CONTAINERS[0].id, name: "Bowl" });
+    expect(request).not.toHaveProperty("containers_only");
+    expect(client.startJob).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Import" }));
+
+    expect(importedContents()).toMatchObject([
+      {
+        kind: "container",
+        container_id: COMMON_CONTAINERS[0].id,
+        descriptor: "dry ingredients",
+        contents: [{ ingredient_id: FLOUR_ID }, { ingredient_id: SALT_ID }],
+      },
+      { kind: "ingredient", ingredient_id: MILK_ID },
+      { kind: "instruction", instruction: "Mix" },
+    ]);
+    // The app knows the container by itself, so nothing is said to be missing
+    expect(screen.queryByText(/uses a container/)).not.toBeInTheDocument();
+  });
+
+  it("leaves the text alone when only containers are asked for", async () => {
+    client.interpretInstructions.mockResolvedValue({
+      ok: true,
+      // As a server that does not know of containers_only would
+      value: { blocks: [MIX], containers: [BOWL] },
+    });
+    const user = await infer();
+
+    await bowlChoice();
+    expect(client.interpretInstructions).toHaveBeenCalledWith(
+      expect.objectContaining({ containers_only: true }),
+      expect.any(AbortSignal),
+    );
+    await user.click(screen.getByRole("button", { name: "Import" }));
+
+    expect(importedContents()?.map((item) => item.kind)).toEqual([
+      "container",
+      "ingredient",
+      "text_block",
+    ]);
+  });
+
+  it("keeps the ingredients loose when the suggestion is rejected", async () => {
+    client.interpretInstructions.mockResolvedValue({
+      ok: true,
+      value: { blocks: [], containers: [BOWL] },
+    });
+    const user = await infer();
+
+    await user.click(await bowlChoice());
+    await user.click(screen.getByRole("button", { name: "Import" }));
+
+    expect(importedContents()?.map((item) => item.kind)).toEqual([
+      "ingredient",
+      "ingredient",
+      "ingredient",
+      "text_block",
+    ]);
+  });
+
+  it.each([
+    ["the model could not answer", { blocks: [], containers: [], containers_skipped: true }],
+    ["the server is too old to infer them", { blocks: [] }],
+  ])("says so when %s", async (_why, value) => {
+    client.interpretInstructions.mockResolvedValue({ ok: true, value });
+    await infer();
+
+    const skipped = await screen.findByRole("group", { name: "Skipped by AI (1)" });
+    expect(skipped).toHaveTextContent("Pancakes: its ingredients were not grouped in containers");
+  });
+
+  it("says what is being read from the recipes", async () => {
+    client.interpretInstructions.mockReturnValue(new Promise(() => {}));
+    await infer("Interpret instructions");
+
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Interpreting instructions and inferring containers: 0 of 1 recipes",
+    );
   });
 });
 

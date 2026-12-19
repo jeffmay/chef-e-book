@@ -18,6 +18,8 @@ export type SkippedItems = {
   ingredients: string[];
   /** Blocks of recipe text. */
   blocks: { recipe_id: string; block_id: string }[];
+  /** Recipes whose containers it did not infer. */
+  containers?: string[];
 };
 
 /** One skipped thing, for a person to see and come back to. */
@@ -29,7 +31,9 @@ export type SkippedRow =
       /** False for one the book has and the import leaves alone. */
       tagged: boolean;
     }
-  | { kind: "block"; id: string; recipe_id: string; recipe_title: string; text: string };
+  | { kind: "block"; id: string; recipe_id: string; recipe_title: string; text: string }
+  /** Its ingredients are left ungrouped; nothing in the file is marked. */
+  | { kind: "containers"; id: string; recipe_id: string; recipe_title: string };
 
 export type TaggedSkipped = {
   bundle: ReadonlyDeep<RecipeBookExport>;
@@ -92,7 +96,16 @@ export function tagSkippedItems(
     );
   }
 
+  const ungrouped = new Set(skipped.containers);
   const recipes = changed.recipes.map((recipe) => {
+    if (ungrouped.has(recipe.id)) {
+      rows.push({
+        kind: "containers",
+        id: recipe.id,
+        recipe_id: recipe.id,
+        recipe_title: recipe.title,
+      });
+    }
     const ids = new Set(
       skipped.blocks.filter((b) => b.recipe_id === recipe.id).map((b) => b.block_id),
     );

@@ -225,6 +225,26 @@ describe("buildRecipeExport — references it cannot satisfy", () => {
   const MISSING_BOX = fixedId(ContainerId, "ghostbox");
   const MISSING_FOLDER = fixedId(RecipeFolderId, "ghostdir");
 
+  it("misses nothing for a container the app knows by itself", () => {
+    const r = recipe("st", "Stew", [
+      version("st1", fixedId(RecipeId, "st"), [
+        section("s", [
+          {
+            kind: "container",
+            id: itemId("c"),
+            container_id: fixedId(ContainerId, "slow_cooker"),
+            descriptor: "",
+            contents: [],
+          },
+        ]),
+      ]),
+    ]);
+    const result = buildRecipeExport(source({ recipes: [r], containers: [] }), [r.id], INFO);
+
+    expect(result.missing_references).toEqual([]);
+    expect(result.containers).toEqual([]);
+  });
+
   it("records a missing ingredient, container, and folder instead of failing", () => {
     const r = recipe(
       "gh",

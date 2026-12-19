@@ -32,7 +32,8 @@ export function ImportSkippedList({ rows, done }: ImportSkippedListProps) {
               </>
             ) : (
               <>
-                <strong>{row.recipe_title}</strong>: {row.text}
+                <strong>{row.recipe_title}</strong>:{" "}
+                {row.kind === "block" ? row.text : "its ingredients were not grouped in containers"}
               </>
             )}
           </li>

@@ -82,6 +82,7 @@ A request that times out, or answers unusably twice, does not stop the import:
 - **Ingredients** go ten to a prompt. When a prompt fails, its ingredients are asked about one by
   one, and only those that fail again are skipped.
 - **Recipe text** is one block to a prompt, so only that block is skipped.
+- **Containers** are one prompt to a recipe; when it fails, that recipe's ingredients stay ungrouped.
 
 The response lists their ids in `skipped`. The preview and result show them under "Skipped by AI".
 Skipped ingredients are imported with the label `ai-skipped` (unless the book already has the
@@ -140,6 +141,50 @@ taking the longer end of a range. The model's equipment is kept only when the st
 models attach tools to steps that use none; a tool a step only implies is left to add by hand. Blocks
 are sent one per prompt, because a small model given several skips some.
 
+## Infer containers
+
+With `containers` (the container types to pick from, `COMMON_CONTAINERS`), the same request also
+groups the recipe's ingredients by what they are combined in: "Bowl — dry ingredients",
+"Skillet — beef mixture". The app moves those ingredient rows into a container on the recipe. With
+`containers_only` as well, only the containers are inferred.
+
+When both are wanted, **one prompt reads the whole recipe** and answers with the containers first and
+then the steps. What it leaves out is asked the slower way: blocks with no steps one by one, and, when
+the prompt fails altogether, the containers by themselves and every block on its own.
+
+A step often acts on a whole container ("add the flour mixture"). The model tends to list only the
+flour, so the step's words are read for it (`mentionedContainers`) and the step gets everything in that
+container.
+
+### Why one prompt
+
+Measured on 2026-12-19 with `gemma4` on an Apple M4 Max with 48 GB of memory, over a 50-recipe sample.
+Grouping is scored on 33 recipes grouped by hand, as the F1 of the pairs of ingredients put together.
+"Mixtures" are 18 steps that name one, such as "add flour mixture", and count when the step has all its
+ingredients. These were prototypes, without the second asks and the reading of step words above:
+
+| Design                                    | Time  | Grouping | Mixtures | Steps |
+| ----------------------------------------- | ----- | -------- | -------- | ----- |
+| Steps only, a prompt per block            | 376 s | none     | 3 of 18  | 445   |
+| Steps, then containers from the steps     | 484 s | 0.75     | 7 of 18  | 445   |
+| Containers, then steps knowing them       | 429 s | 0.85     | 9 of 18  | 492   |
+| **Both in one prompt per recipe**         | 382 s | 0.91     | 10 of 18 | 422   |
+| Both in one prompt per block, carrying on | 439 s | 0.83     | 8 of 18  | 416   |
+
+As built:
+
+| Asked for            | Time  | Median | Slowest | Grouping | Mixtures | Steps |
+| -------------------- | ----- | ------ | ------- | -------- | -------- | ----- |
+| Steps                | 356 s | 6.9 s  | 14.4 s  | none     | 3 of 18  | 445   |
+| Steps and containers | 397 s | 8.0 s  | 14.8 s  | 0.87     | 16 of 18 | 436   |
+| Containers           | 89 s  | 1.6 s  | 3.6 s   | 0.86     | none     | none  |
+
+Asking for both takes 12% longer than the steps alone; asking separately would take 25% longer. The
+rule for mixtures was written with these 18 steps in view, so expect less on other recipes. Groups are
+rarely wrong but often incomplete: an ingredient stirred in later may be left loose. One prompt per
+recipe is longer than one per block, so a slow machine may need a higher `AI_TIMEOUT_MS`; a recipe that
+times out falls back to the smaller prompts.
+
 ## Licenses and jobs
 
 With `AI_REQUIRE_LICENSE` (the default) the server runs AI only for a logged-in book user whose
@@ -151,7 +196,7 @@ Prompts and answers are cleared after `AI_JOB_RETENTION_DAYS`; what a job used i
 license's monthly limits.
 
 The web app's import starts one job for each kind of work (organizing ingredients, interpreting
-instructions). While an admin has paused it, the import says so and asks again every 15 seconds; a
+instructions; inferring containers is part of the latter, as it reads the same text). While an admin has paused it, the import says so and asks again every 15 seconds; a
 stopped job, a missing license or a used-up limit ends the AI part of the import, which can still
 go on without it.
 

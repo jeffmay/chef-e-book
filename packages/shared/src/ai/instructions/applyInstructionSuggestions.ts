@@ -11,12 +11,14 @@ import {
   type TextBlock,
 } from "../../types/recipe.ts";
 import { type InterpretJob, interpretableBlocks } from "./collectInterpretableBlocks.ts";
-import type { InterpretedBlock, InterpretedStep } from "./interpretWire.ts";
+import type { InferredContainer, InterpretedBlock, InterpretedStep } from "./interpretWire.ts";
 
 /** What a model made of one recipe's text. */
 export type InterpretedRecipe = {
   recipe_id: string;
   blocks: InterpretedBlock[];
+  /** What its ingredients are combined in, when that was asked. */
+  containers?: InferredContainer[];
 };
 
 /** One block of text becoming steps, for a person to accept or reject. */

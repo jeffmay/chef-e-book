@@ -1,4 +1,5 @@
 import {
+  applyContainerSuggestions,
   applyInstructionSuggestions,
   applyParentSuggestions,
   buildIngredientExport,
@@ -111,7 +112,13 @@ export function ImportModal({ scope, onClose }: ImportModalProps) {
   const [useAi, setUseAi] = useState(false);
   const [organize, setOrganize] = useState(false);
   const [interpret, setInterpret] = useState(false);
-  const [aiWork, setAiWork] = useState<AiWork>({ organize: null, interpret: null });
+  const [inferContainers, setInferContainers] = useState(false);
+  const [aiWork, setAiWork] = useState<AiWork>({
+    organize: null,
+    interpret: null,
+    steps: false,
+    containers: false,
+  });
   /** The merges found without the model, which join its suggestions when it is done. */
   const [phraseMerges, setPhraseMerges] = useState<ParentSuggestion[]>([]);
   /** `null` when the AI was not asked. */
@@ -155,9 +162,15 @@ export function ImportModal({ scope, onClose }: ImportModalProps) {
         suggestions.instructions ?? [],
         { rejected },
       );
-      // After the steps, so that a merge also repoints the ingredients they use
+      const containers = applyContainerSuggestions(
+        instructions.bundle,
+        aiWork.interpret ?? [],
+        suggestions.instructions ?? [],
+        { rejected },
+      );
+      // After the steps and containers, so that a merge also repoints the ingredients they use
       const book = readExportSource(doc);
-      const parents = applyParentSuggestions(instructions.bundle, book, suggestions.parents ?? [], {
+      const parents = applyParentSuggestions(containers.bundle, book, suggestions.parents ?? [], {
         rejected,
         edits,
         overwrite: overwriteKitchenware,
@@ -167,7 +180,11 @@ export function ImportModal({ scope, onClose }: ImportModalProps) {
       });
       return {
         bundle: tagged.bundle,
-        rows: { parents: parents.rows, instructions: instructions.rows },
+        rows: {
+          parents: parents.rows,
+          instructions: instructions.rows,
+          containers: containers.rows,
+        },
         skipped: tagged.rows,
       };
     },
@@ -296,9 +313,11 @@ export function ImportModal({ scope, onClose }: ImportModalProps) {
     const work: AiWork = {
       organize: organizing && organizing.remaining,
       interpret:
-        book !== null && interpret && scope === "recipes"
+        book !== null && (interpret || inferContainers) && scope === "recipes"
           ? collectInterpretableBlocks(bundle, book, { skipPresent: onMatch !== "keep_both" })
           : null,
+      steps: interpret,
+      containers: inferContainers,
     };
     setAiWork(work);
     setPhraseMerges(organizing?.suggestions ?? []);
@@ -355,7 +374,9 @@ export function ImportModal({ scope, onClose }: ImportModalProps) {
         .filter((r) => r.entity === "recipe" && r.action === "skip")
         .map((r) => r.incoming_id),
     );
-    setAppliedSkipped(enhanced.skipped.filter((r) => r.kind !== "block" || !left.has(r.recipe_id)));
+    setAppliedSkipped(
+      enhanced.skipped.filter((r) => r.kind === "ingredient" || !left.has(r.recipe_id)),
+    );
     setApplied(result);
     setStep("done");
   }
@@ -421,10 +442,12 @@ export function ImportModal({ scope, onClose }: ImportModalProps) {
           useAi={useAi}
           organize={organize}
           interpret={interpret}
+          containers={inferContainers}
           canInterpret={scope === "recipes"}
           onUseAiChange={setUseAi}
           onOrganizeChange={setOrganize}
           onInterpretChange={setInterpret}
+          onContainersChange={setInferContainers}
           onRecheck={recheckAi}
         />
       </ImportOptionsStep>
@@ -465,6 +488,7 @@ export function ImportModal({ scope, onClose }: ImportModalProps) {
         overwriteKitchenware={overwriteKitchenware}
         suggestionRows={preview?.suggestionRows?.parents ?? null}
         instructionRows={preview?.suggestionRows?.instructions ?? []}
+        containerRows={preview?.suggestionRows?.containers ?? []}
         skippedRows={preview?.skippedRows ?? []}
         rejected={rejected}
         existingNames={preview?.existingNames ?? []}

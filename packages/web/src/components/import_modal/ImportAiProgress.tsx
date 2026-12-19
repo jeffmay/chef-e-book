@@ -1,7 +1,9 @@
 import {
   type AiJobKind,
   type StartAiJobResponse,
+  COMMON_CONTAINERS,
   COMMON_EQUIPMENT,
+  type InferredContainer,
   INTERPRET_BLOCK_LIMIT,
   type InterpretedBlock,
   type InterpretedRecipe,
@@ -21,7 +23,12 @@ import "./ImportAiProgress.css";
 /** What there is to ask the server; `null` for a job that was not ticked. */
 export type AiWork = {
   organize: ReadonlyDeep<OrganizeItem>[] | null;
+  /** The recipes whose text is read, for their steps, their containers, or both at once. */
   interpret: InterpretJob[] | null;
+  /** Whether reading that text turns it into steps. */
+  steps: boolean;
+  /** Whether reading that text groups the ingredients into containers. */
+  containers: boolean;
 };
 
 export type AiAnswers = {
@@ -54,6 +61,15 @@ export type ImportAiProgressProps = ReadonlyDeep<{
   /** Closes the import, from a button: see `keepOpen`. */
   onClose: () => void;
 }>;
+
+const countSkipped = ({ ingredients, blocks, containers }: ReadonlyDeep<SkippedItems>) =>
+  ingredients.length + blocks.length + (containers?.length ?? 0);
+
+/** What is being done with the recipes' text. */
+function readingText({ steps, containers }: ReadonlyDeep<AiWork>): string {
+  if (!containers) return "Interpreting instructions";
+  return steps ? "Interpreting instructions and inferring containers" : "Inferring containers";
+}
 
 /**
  * Asks the server about the ingredients a batch at a time, then about each recipe, saying how far
@@ -98,13 +114,13 @@ export function ImportAiProgress({
     interpreted: number;
     parents: ParentSuggestion[];
     instructions: InterpretedRecipe[];
-    skipped: SkippedItems;
+    skipped: Required<SkippedItems>;
   }>({
     organized: 0,
     interpreted: 0,
     parents: [],
     instructions: [],
-    skipped: { ingredients: [], blocks: [] },
+    skipped: { ingredients: [], blocks: [], containers: [] },
   });
 
   // The effect must not restart just because the parent made a new callback
@@ -210,7 +226,7 @@ export function ImportAiProgress({
         }
         answered.parents.push(...result.value.suggestions);
         answered.skipped.ingredients.push(...(result.value.skipped ?? []));
-        setSkippedCount(answered.skipped.ingredients.length + answered.skipped.blocks.length);
+        setSkippedCount(countSkipped(answered.skipped));
         answered.organized = start + batch.length;
         setOrganized(answered.organized);
       }
@@ -226,13 +242,17 @@ export function ImportAiProgress({
         const jobId = await jobFor("interpret_instructions");
         if (jobId === null) return;
         const blocks: InterpretedBlock[] = [];
+        const containers: InferredContainer[] = [];
         const skippedBlocks: SkippedItems["blocks"] = [];
+        let containersSkipped = false;
         for (let start = 0; start < recipe.blocks.length; start += INTERPRET_BLOCK_LIMIT) {
           const result = await ai.interpretInstructions(
             {
               ingredients: recipe.ingredients,
               equipment: [...COMMON_EQUIPMENT],
               blocks: recipe.blocks.slice(start, start + INTERPRET_BLOCK_LIMIT),
+              ...(work.containers && { containers: [...COMMON_CONTAINERS] }),
+              ...(work.containers && !work.steps && { containers_only: true }),
               ...(jobId !== undefined && { job_id: jobId }),
             },
             signal,
@@ -242,16 +262,29 @@ export function ImportAiProgress({
             fail(result, "interpret_instructions");
             return;
           }
+          if (work.containers) {
+            containers.push(...(result.value.containers ?? []));
+            // A server too old to know of containers sends none, and does not say it skipped them
+            containersSkipped ||=
+              result.value.containers_skipped === true || result.value.containers === undefined;
+          }
+          // Such a server sends steps whether or not they were asked for
+          if (!work.steps) continue;
           blocks.push(...result.value.blocks);
           for (const blockId of result.value.skipped ?? []) {
             skippedBlocks.push({ recipe_id: recipe.recipe_id, block_id: blockId });
           }
         }
-        answered.instructions.push({ recipe_id: recipe.recipe_id, blocks });
+        answered.instructions.push({
+          recipe_id: recipe.recipe_id,
+          blocks,
+          ...(work.containers && { containers }),
+        });
+        if (containersSkipped) answered.skipped.containers.push(recipe.recipe_id);
         answered.skipped.blocks.push(...skippedBlocks);
         answered.interpreted++;
         setInterpreted(answered.interpreted);
-        setSkippedCount(answered.skipped.ingredients.length + answered.skipped.blocks.length);
+        setSkippedCount(countSkipped(answered.skipped));
       }
 
       finish("interpret_instructions");
@@ -310,7 +343,7 @@ export function ImportAiProgress({
           )}
           {work.interpret !== null && (
             <p>
-              Interpreting instructions: {interpreted} of {work.interpret.length} recipes
+              {readingText(work)}: {interpreted} of {work.interpret.length} recipes
             </p>
           )}
           {skippedCount > 0 && <p>Skipped so far: {skippedCount}</p>}

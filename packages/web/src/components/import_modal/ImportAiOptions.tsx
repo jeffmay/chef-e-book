@@ -13,13 +13,15 @@ export type ImportAiOptionsProps = ReadonlyDeep<{
   useAi: boolean;
   organize: boolean;
   interpret: boolean;
-  /** Whether what is being imported has recipes, whose text could be interpreted. */
+  containers: boolean;
+  /** Whether what is being imported has recipes, whose text could be read. */
   canInterpret: boolean;
   onUseAiChange: (useAi: boolean) => void;
   onOrganizeChange: (organize: boolean) => void;
   /** Asks the server again. Absent when there is none to ask. */
   onRecheck?: (() => void) | undefined;
   onInterpretChange: (interpret: boolean) => void;
+  onContainersChange: (containers: boolean) => void;
 }>;
 
 /**
@@ -33,11 +35,13 @@ export function ImportAiOptions({
   useAi,
   organize,
   interpret,
+  containers,
   canInterpret,
   onUseAiChange,
   onOrganizeChange,
   onRecheck,
   onInterpretChange,
+  onContainersChange,
 }: ImportAiOptionsProps) {
   const available = server !== null;
   const ready = choices.filter((choice) => choice.state === "ready");
@@ -135,6 +139,19 @@ export function ImportAiOptions({
                 Interpret instructions
               </label>
               <small>Turns each recipe's written method into steps. You review them too.</small>
+              <label className="import-ai-options-choice">
+                <input
+                  type="checkbox"
+                  id={`${uid}-containers`}
+                  checked={containers}
+                  onChange={(e) => onContainersChange(e.target.checked)}
+                />
+                Infer containers
+              </label>
+              <small>
+                Groups each recipe's ingredients by what they are combined in, such as a bowl of dry
+                ingredients. You review them too.
+              </small>
             </>
           )}
         </div>

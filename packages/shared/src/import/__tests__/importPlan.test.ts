@@ -17,7 +17,12 @@ import {
 import type { ExportSource } from "../../export/buildExport.ts";
 import { ingredientNameKey } from "../../names/nameKey.ts";
 import { fixedId } from "../../types/ids.ts";
-import { EquipmentId, IngredientId, KitchenwareLabelId } from "../../types/kitchenware.ts";
+import {
+  ContainerId,
+  EquipmentId,
+  IngredientId,
+  KitchenwareLabelId,
+} from "../../types/kitchenware.ts";
 import { RecipeId } from "../../types/recipe.ts";
 import { RecipeFolderId } from "../../types/recipeFolder.ts";
 import { type ImportRow, isEmptyImportPlan, planImport } from "../importPlan.ts";
@@ -619,6 +624,28 @@ describe("planImport — recipes", () => {
       expect(result.warnings).toEqual([
         '"Ghosts" uses an ingredient that is not in the file or in this book.',
       ]);
+    });
+
+    it.each([
+      ["ghostbox", ['"Stew" uses a container that is not in the file or in this book.']],
+      // One the app knows by itself
+      ["slow_cooker", []],
+    ])("warns about the container %s as %j", (containerId, warnings) => {
+      const r = recipe("st", "Stew", [
+        version("st1", fixedId(RecipeId, "st"), [
+          section("s", [
+            {
+              kind: "container",
+              id: itemId("c"),
+              container_id: fixedId(ContainerId, containerId),
+              descriptor: "",
+              contents: [],
+            },
+          ]),
+        ]),
+      ]);
+      const result = planImport(target(), makeBundle({ recipes: [r] }), makeOptions());
+      expect(result.warnings).toEqual(warnings);
     });
 
     it("does not warn about an ingredient only the book has", () => {
