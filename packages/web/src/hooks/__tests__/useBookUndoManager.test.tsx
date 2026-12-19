@@ -161,6 +161,142 @@ describe("useBookUndoManager", () => {
   });
 });
 
+describe("useBookUndoManager redo", () => {
+  /** Adds an edit that is its own step, never merged into the one before. */
+  function addStep(
+    doc: Y.Doc,
+    result: { current: ReturnType<typeof useBookUndoManager> },
+    ingredientToAdd: Ingredient,
+  ) {
+    act(() => result.current.stopCapturing());
+    act(() => addIngredient(doc, ingredientToAdd));
+  }
+
+  it("does nothing when there is nothing to redo", () => {
+    const doc = new Y.Doc();
+    const { result } = renderHook(() => useBookUndoManager(doc));
+    act(() => addIngredient(doc, BUTTER));
+    expect(() => act(() => result.current.redo())).not.toThrow();
+    expect(names(doc)).toEqual(["Butter"]);
+    expect(result.current.canRedo).toBe(false);
+  });
+
+  it("redoes several undone steps in the order they were made", () => {
+    const doc = new Y.Doc();
+    const { result } = renderHook(() => useBookUndoManager(doc));
+    addStep(doc, result, BUTTER);
+    addStep(doc, result, FLOUR);
+    addStep(doc, result, SUGAR);
+
+    act(() => result.current.undo());
+    act(() => result.current.undo());
+    act(() => result.current.undo());
+    expect(names(doc)).toEqual([]);
+    expect(result.current.canUndo).toBe(false);
+
+    act(() => result.current.redo());
+    expect(names(doc)).toEqual(["Butter"]);
+    expect(result.current.canRedo).toBe(true);
+    act(() => result.current.redo());
+    expect(names(doc).sort()).toEqual(["Butter", "Flour"]);
+    act(() => result.current.redo());
+    expect(names(doc).sort()).toEqual(["Butter", "Flour", "Sugar"]);
+    expect(result.current.canRedo).toBe(false);
+    expect(result.current.canUndo).toBe(true);
+  });
+
+  it("can undo and redo the same step again and again", () => {
+    const doc = new Y.Doc();
+    const { result } = renderHook(() => useBookUndoManager(doc));
+    act(() => addIngredient(doc, BUTTER));
+    for (let round = 0; round < 3; round += 1) {
+      act(() => result.current.undo());
+      expect(names(doc)).toEqual([]);
+      act(() => result.current.redo());
+      expect(names(doc)).toEqual(["Butter"]);
+    }
+  });
+
+  it("drops what could be redone when a new edit is made", () => {
+    const doc = new Y.Doc();
+    const { result } = renderHook(() => useBookUndoManager(doc));
+    addStep(doc, result, BUTTER);
+    addStep(doc, result, FLOUR);
+    act(() => result.current.undo());
+    expect(result.current.canRedo).toBe(true);
+
+    addStep(doc, result, SUGAR);
+    expect(result.current.canRedo).toBe(false);
+    act(() => result.current.redo());
+    expect(names(doc).sort()).toEqual(["Butter", "Sugar"]);
+  });
+
+  it("keeps what could be redone when an edit arrives from elsewhere", () => {
+    const doc = new Y.Doc();
+    const { result } = renderHook(() => useBookUndoManager(doc));
+    act(() => addIngredient(doc, BUTTER));
+    act(() => result.current.undo());
+
+    const remote = new Y.Doc();
+    addIngredient(remote, EGG);
+    act(() => Y.applyUpdate(doc, Y.encodeStateAsUpdate(remote), "remote"));
+    expect(result.current.canRedo).toBe(true);
+
+    act(() => result.current.redo());
+    expect(names(doc).sort()).toEqual(["Butter", "Egg"]);
+  });
+
+  it("redoes a runAsStep, such as an import, in one go", () => {
+    const doc = new Y.Doc();
+    const { result } = renderHook(() => useBookUndoManager(doc));
+    act(() => addIngredient(doc, BUTTER));
+    act(() => {
+      result.current.runAsStep(() => {
+        addIngredient(doc, FLOUR);
+        addIngredient(doc, SUGAR);
+      });
+    });
+
+    act(() => result.current.undo());
+    expect(names(doc)).toEqual(["Butter"]);
+    act(() => result.current.redo());
+    expect(names(doc).sort()).toEqual(["Butter", "Flour", "Sugar"]);
+    expect(result.current.canRedo).toBe(false);
+  });
+
+  it("redoes the same entry it undid, with the same id", () => {
+    const doc = new Y.Doc();
+    const { result } = renderHook(() => useBookUndoManager(doc));
+    act(() => addIngredient(doc, BUTTER));
+    act(() => result.current.undo());
+    act(() => result.current.redo());
+    expect(getIngredients(doc).map((i) => i.id)).toEqual([BUTTER.id]);
+  });
+
+  it("starts a different book with nothing to redo", () => {
+    const first = new Y.Doc();
+    const { result, rerender } = renderHook(({ doc }) => useBookUndoManager(doc), {
+      initialProps: { doc: first },
+    });
+    act(() => addIngredient(first, BUTTER));
+    act(() => result.current.undo());
+    expect(result.current.canRedo).toBe(true);
+
+    rerender({ doc: new Y.Doc() });
+    expect(result.current.canRedo).toBe(false);
+    expect(() => act(() => result.current.redo())).not.toThrow();
+  });
+
+  it("works under StrictMode", () => {
+    const doc = new Y.Doc();
+    const { result } = renderHook(() => useBookUndoManager(doc), { wrapper: StrictMode });
+    act(() => addIngredient(doc, BUTTER));
+    act(() => result.current.undo());
+    act(() => result.current.redo());
+    expect(names(doc)).toEqual(["Butter"]);
+  });
+});
+
 describe("useBookUndo", () => {
   it("throws outside a provider", () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => undefined);

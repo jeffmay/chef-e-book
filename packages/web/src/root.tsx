@@ -17,6 +17,7 @@ import { useRekeyBookNames } from "./hooks/useRekeyBookNames.ts";
 import { BookDocContext } from "./contexts/docContext.ts";
 import { BookUndoContext } from "./contexts/undoContext.ts";
 import { useBookUndoManager } from "./hooks/useBookUndoManager.ts";
+import { useUndoShortcuts } from "./hooks/useUndoShortcuts.ts";
 import { NavMenu } from "./components/NavMenu.tsx";
 import { SelectBookPage } from "./pages/SelectBookPage.tsx";
 import { SelectUserPage } from "./pages/SelectUserPage.tsx";
@@ -97,6 +98,7 @@ function AuthenticatedShell({
   useSyncBookName(bookDoc, book, onBookNameChange);
   // One history for the whole book; it lives here so it survives page navigation.
   const bookUndo = useBookUndoManager(bookDoc.doc);
+  useUndoShortcuts(bookUndo);
   const navigate = useNavigate();
   const { user, account, switchUser, servers } = useCurrentUser();
   const bookServers = useBookServerSync(
@@ -124,14 +126,24 @@ function AuthenticatedShell({
         <BookUndoContext.Provider value={bookUndo}>
           <div className="app">
             <header className="top-nav">
-              <button
-                className="undo-btn"
-                aria-label="Undo"
-                onClick={bookUndo.undo}
-                disabled={!bookUndo.canUndo}
-              >
-                {bookUndo.canUndo ? "↩ Undo" : "✕ Undo"}
-              </button>
+              <div className="history-buttons">
+                <button
+                  className="undo-btn"
+                  aria-label="Undo"
+                  onClick={bookUndo.undo}
+                  disabled={!bookUndo.canUndo}
+                >
+                  {bookUndo.canUndo ? "↩ Undo" : "✕ Undo"}
+                </button>
+                <button
+                  className="undo-btn redo-btn"
+                  aria-label="Redo"
+                  onClick={bookUndo.redo}
+                  disabled={!bookUndo.canRedo}
+                >
+                  {bookUndo.canRedo ? "↪ Redo" : "✕ Redo"}
+                </button>
+              </div>
               <h1 className="book-name">{book.name}</h1>
               <div className="nav-right">
                 <NavMenu
