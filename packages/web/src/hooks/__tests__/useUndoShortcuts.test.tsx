@@ -108,6 +108,19 @@ describe("useUndoShortcuts", () => {
     expect(undo.undo).not.toHaveBeenCalled();
   });
 
+  it("waits while a modal is open even if the focus has fallen to the page", () => {
+    const undo = makeUndo();
+    render(
+      <Harness undo={undo}>
+        <div role="dialog" aria-modal="true" />
+      </Harness>,
+    );
+    expect(press(document.body, { key: "z", ctrlKey: true })).toBe(true);
+    expect(press(document.body, { key: "y", ctrlKey: true })).toBe(true);
+    expect(undo.undo).not.toHaveBeenCalled();
+    expect(undo.redo).not.toHaveBeenCalled();
+  });
+
   it("ignores a key something else already handled", () => {
     const undo = makeUndo();
     const { getByRole } = render(

@@ -70,9 +70,11 @@ export function hasOwnTextHistory(target: EventTarget | null): boolean {
 }
 
 /**
- * Whether the target is inside an open modal. Undo behind a dialog would change the book out from
- * under it (an import preview, a delete confirmation), so the shortcut waits until it is closed.
+ * Whether a modal is open. Undo behind a dialog would change the book out from under it (an import
+ * preview, a delete confirmation), so the shortcut waits until it is closed. The page is asked, not
+ * the event's target: focus can fall to the body while a modal is still up, for example when the
+ * focused button becomes disabled.
  */
-export function isInsideModal(target: EventTarget | null): boolean {
-  return target instanceof Element && target.closest('[aria-modal="true"]') !== null;
+export function isModalOpen(): boolean {
+  return document.querySelector('[aria-modal="true"]') !== null;
 }
