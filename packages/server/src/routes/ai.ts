@@ -23,7 +23,7 @@ import { Router, type Request, type Response } from "express";
 import type { ReadonlyDeep } from "type-fest";
 import { type AiJobRegistry, tracedRunner } from "../ai/aiJobs.ts";
 import { AiRunnerError, type AiRunner } from "../ai/aiRunner.ts";
-import { interpretInstructions } from "../ai/prompts/interpretInstructions.ts";
+import { interpretRecipe } from "../ai/prompts/interpretRecipe.ts";
 import { organizeIngredients } from "../ai/prompts/organizeIngredients.ts";
 import {
   authOf,
@@ -240,7 +240,7 @@ export function createAiRouter(runner: AiRunner, jobs?: AiJobOptions): Router {
     }
     const run = await runnerFor(req, res, body.job_id);
     if (run === undefined) return;
-    await answer(res, (signal) => interpretInstructions(run, body, signal));
+    await answer(res, (signal) => interpretRecipe(run, body, signal));
   });
 
   return router;

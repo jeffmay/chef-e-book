@@ -6,6 +6,7 @@ import {
   type InterpretInstructionsRequest,
 } from "@recipe-book/shared";
 import { type } from "arktype";
+import type { ReadonlyDeep } from "type-fest";
 import type { AiRunner } from "../aiRunner.ts";
 import { isSkippable } from "../skippable.ts";
 import { mentionsEquipment } from "./mentionsEquipment.ts";
@@ -33,16 +34,20 @@ const InterpretModelOutput = Companion(
 );
 type InterpretModelOutput = typeof InterpretModelOutput.type.infer;
 
+/** What every prompt that asks for steps says about them. */
+export const STEP_RULES = `- "action": one verb, such as Mix, Bake, Chop or Simmer.
+- "text": the part of the block this step is, copied exactly. The steps of a block, in order, cover its text.
+- "ingredients": numbers from the ingredient list that the step acts on.
+- "equipment": a number from the equipment list, only when the step uses it.`;
+export const STEP_ADVICE = `Make a separate step for each action, including those joined by "and" or "then".
+Any sentence telling the cook to do something is a step, however short. Only a block with nothing to do (a description, who it serves) has an empty list of steps. Never invent anything the text does not say.`;
+
 const SYSTEM = `You read the method of a recipe and turn each numbered block of text into cooking steps.
 
 For each step give:
-- "action": one verb, such as Mix, Bake, Chop or Simmer.
-- "text": the part of the block this step is, copied exactly. The steps of a block, in order, cover its text.
-- "ingredients": numbers from the ingredient list that the step acts on.
-- "equipment": a number from the equipment list, only when the step uses it.
+${STEP_RULES}
 
-Make a separate step for each action, including those joined by "and" or "then".
-Any sentence telling the cook to do something is a step, however short. Only a block with nothing to do (a description, who it serves) has an empty list of steps. Never invent anything the text does not say.
+${STEP_ADVICE}
 
 Examples, with ingredients 1 "flour", 2 "egg" and equipment 1 "Oven":
 Block "Preheat the oven to 200 C." -> {"blocks":[{"block":1,"steps":[{"action":"Preheat","text":"Preheat the oven to 200 C.","equipment":1}]}]}
@@ -50,12 +55,14 @@ Block "Beat the eggs into the flour. Bake until golden." -> {"blocks":[{"block":
 Block "Drain and serve." -> {"blocks":[{"block":1,"steps":[{"action":"Drain","text":"Drain and serve."}]}]}
 Block "A family favourite." -> {"blocks":[{"block":1,"steps":[]}]}`;
 
-const numbered = (entries: readonly { name: string }[]) =>
+/** Names as the model is shown them: it answers with the numbers. */
+export const numbered = (entries: readonly { name: string }[]) =>
   entries.map((e, i) => `${i + 1} "${e.name}"`).join(", ") || "none";
 
-function toStep(
-  request: InterpretInstructionsRequest,
-  step: InterpretModelOutput["blocks"][number]["steps"][number],
+/** The model's numbered step, as one about the request's own ingredients and equipment. */
+export function toStep(
+  request: ReadonlyDeep<InterpretInstructionsRequest>,
+  step: ReadonlyDeep<InterpretModelOutput["blocks"][number]["steps"][number]>,
 ): InterpretedStep | undefined {
   const instruction = step.action.trim();
   if (instruction === "") return undefined;
@@ -73,8 +80,8 @@ function toStep(
 
 /** The model's answers as steps, keeping only those about blocks it was actually given. */
 function toBlocks(
-  request: InterpretInstructionsRequest,
-  batch: readonly InterpretBlock[],
+  request: ReadonlyDeep<InterpretInstructionsRequest>,
+  batch: ReadonlyDeep<InterpretBlock[]>,
   output: InterpretModelOutput,
 ): InterpretedBlock[] {
   const found = new Map<string, InterpretedBlock>();
@@ -87,9 +94,10 @@ function toBlocks(
   return [...found.values()];
 }
 
+/** Turns blocks of a recipe's text into steps, a block to a prompt. */
 export async function interpretInstructions(
   runner: AiRunner,
-  request: InterpretInstructionsRequest,
+  request: ReadonlyDeep<InterpretInstructionsRequest>,
   signal?: AbortSignal,
 ): Promise<{ blocks: InterpretedBlock[]; skipped: string[] }> {
   const context = `Ingredients: ${numbered(request.ingredients)}\nEquipment: ${numbered(request.equipment)}`;

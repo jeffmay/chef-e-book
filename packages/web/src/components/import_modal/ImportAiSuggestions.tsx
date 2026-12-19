@@ -1,4 +1,9 @@
-import type { InstructionChangeRow, OrganizeRow, SuggestionEdit } from "@recipe-book/shared";
+import type {
+  ContainerChangeRow,
+  InstructionChangeRow,
+  OrganizeRow,
+  SuggestionEdit,
+} from "@recipe-book/shared";
 import type { ReadonlyDeep } from "type-fest";
 import { humanizeSeconds } from "../duration/humanizeSeconds.ts";
 import { EditButton } from "../row_actions/EditButton.tsx";
@@ -8,6 +13,7 @@ import "./ImportAiSuggestions.css";
 export type ImportAiSuggestionsProps = ReadonlyDeep<{
   rows: OrganizeRow[];
   instructionRows: InstructionChangeRow[];
+  containerRows: ContainerChangeRow[];
   /** The `suggestion_id`s turned down. */
   rejected: ReadonlySet<string>;
   /** The ingredients the book or the file already has. */
@@ -36,6 +42,7 @@ function stepSummary(step: ReadonlyDeep<InstructionChangeRow["steps"][number]>):
 export function ImportAiSuggestions({
   rows,
   instructionRows,
+  containerRows,
   rejected,
   existingNames,
   hasRecipes,
@@ -44,7 +51,7 @@ export function ImportAiSuggestions({
   onToggle,
   onEdit,
 }: ImportAiSuggestionsProps) {
-  if (rows.length === 0 && instructionRows.length === 0) {
+  if (rows.length === 0 && instructionRows.length === 0 && containerRows.length === 0) {
     return <p>The AI had no suggestions.</p>;
   }
   const proposedNames = rows.filter((row) => row.new_target).map((row) => row.target_name);
@@ -95,6 +102,31 @@ export function ImportAiSuggestions({
                 {row.reason !== undefined && <small>{row.reason}</small>}
               </>
             )}
+          </li>
+        ))}
+        {containerRows.map((row) => (
+          <li key={row.suggestion_id} className="import-ai-suggestions-row">
+            <label className="import-ai-suggestions-choice">
+              <input
+                type="checkbox"
+                id={`import-ai-suggestion-${row.suggestion_id}`}
+                checked={!rejected.has(row.suggestion_id)}
+                onChange={() => onToggle(row.suggestion_id)}
+              />
+              <span>
+                <strong>{row.recipe_title}</strong>: group in{" "}
+                <strong>
+                  {row.descriptor === ""
+                    ? row.container_name
+                    : `${row.container_name} — ${row.descriptor}`}
+                </strong>
+              </span>
+            </label>
+            <ul className="import-ai-suggestions-steps">
+              {row.ingredient_names.map((name, i) => (
+                <li key={i}>{name}</li>
+              ))}
+            </ul>
           </li>
         ))}
         {instructionRows.map((row) => (

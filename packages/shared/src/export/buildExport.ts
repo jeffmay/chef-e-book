@@ -1,3 +1,4 @@
+import { isCommonContainer } from "../kitchenware/commonContainers.ts";
 import type { ReadonlyDeep } from "type-fest";
 import {
   type Container,
@@ -329,7 +330,11 @@ export function buildRecipeExport(
     if (version === undefined) continue;
     const referrer: Referrer = { kind: "recipe", id: recipe.id };
     for (const id of collectIngredientIds(version)) ingredientRefs.push([id, referrer]);
-    for (const id of collectContainerIds(version)) containerRefs.push([id, referrer]);
+    for (const id of collectContainerIds(version)) {
+      // One the app knows by itself is only exported when the book has an entry of its own for it
+      if (isCommonContainer(id) && !source.containers.some((c) => c.id === id)) continue;
+      containerRefs.push([id, referrer]);
+    }
   }
   const kitchenware = gatherKitchenware(
     source,

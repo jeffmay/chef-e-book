@@ -1,6 +1,7 @@
 import type { ReadonlyDeep } from "type-fest";
 import type { ExportSource } from "../export/buildExport.ts";
 import { collectContainerIds, collectIngredientIds } from "../export/buildExport.ts";
+import { isCommonContainer } from "../kitchenware/commonContainers.ts";
 import type { RecipeBookExport } from "../export/recipeBookExport.ts";
 import { buildNameIndex, findNameClash } from "../names/nameIndex.ts";
 import { ingredientNameKey, labelNameKey } from "../names/nameKey.ts";
@@ -786,7 +787,9 @@ export function planImport(
     if (collectIngredientIds(result).some((id) => !knownIngredientIds.has(id))) {
       warn(`"${recipe.title}" uses an ingredient that is not in the file or in this book.`);
     }
-    if (collectContainerIds(result).some((id) => !knownContainerIds.has(id))) {
+    if (
+      collectContainerIds(result).some((id) => !knownContainerIds.has(id) && !isCommonContainer(id))
+    ) {
       warn(`"${recipe.title}" uses a container that is not in the file or in this book.`);
     }
     return result;

@@ -271,3 +271,160 @@ describe("POST /ai/interpret-instructions", () => {
     expect(response.status).toBe(400);
   });
 });
+
+describe("POST /ai/interpret-instructions with containers", () => {
+  const body = {
+    ingredients: [
+      { id: "butter", name: "Butter" },
+      { id: "sugar", name: "Sugar" },
+      { id: "flour", name: "Flour" },
+      { id: "salt", name: "Salt" },
+    ],
+    equipment: [{ id: "oven", name: "Oven" }],
+    containers: [
+      { id: "bowl", name: "Bowl" },
+      { id: "pot", name: "Pot" },
+    ],
+    blocks: [
+      { id: "one", text: "Cream butter and sugar. Combine flour and salt." },
+      { id: "two", text: "Add flour mixture." },
+    ],
+  };
+  const CREAMED = { type: 1, name: "creamed butter", ingredients: [1, 2] };
+  const DRY = { type: 1, name: "dry ingredients", ingredients: [3, 4, 4, 9] };
+  const CONTAINERS = [
+    { container_id: "bowl", descriptor: "creamed butter", ingredient_ids: ["butter", "sugar"] },
+    { container_id: "bowl", descriptor: "dry ingredients", ingredient_ids: ["flour", "salt"] },
+  ];
+  const FIRST = {
+    block: 1,
+    steps: [
+      { action: "Cream", text: "Cream butter and sugar.", ingredients: [1, 2] },
+      { action: "Combine", text: "Combine flour and salt.", ingredients: [3, 4] },
+    ],
+  };
+  const send = (runner: AiRunner, extra: object = {}) =>
+    request(createTestApp(runner))
+      .post("/ai/interpret-instructions")
+      .send({ ...body, ...extra });
+
+  it("reads the whole recipe in one prompt, and steps on a mixture get all that is in it", async () => {
+    const { runner, prompts } = fakeRunner(() => ({
+      containers: [CREAMED, DRY],
+      method: [
+        FIRST,
+        { block: 2, steps: [{ action: "Add", text: "Add flour mixture.", ingredients: [3] }] },
+      ],
+    }));
+
+    const response = await send(runner);
+
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toContain('Container types: 1 "Bowl", 2 "Pot"');
+    expect(response.body.containers).toEqual(CONTAINERS);
+    expect(response.body).not.toHaveProperty("containers_skipped");
+    expect(response.body.blocks).toMatchObject([
+      { id: "one" },
+      { id: "two", steps: [{ instruction: "Add", ingredient_ids: ["flour", "salt"] }] },
+    ]);
+  });
+
+  it("keeps the numbers steps use when a container before theirs is left out", async () => {
+    const { runner } = fakeRunner(() => ({
+      containers: [
+        { type: 1, name: "lone salt", ingredients: [4] },
+        { type: 7, name: "no such type", ingredients: [1, 2] },
+        { type: 2, name: "Pot contents", ingredients: [1, 2] },
+      ],
+      method: [FIRST, { block: 2, steps: [{ action: "Heat", text: "Add", containers: [3, 1] }] }],
+    }));
+
+    const response = await send(runner);
+
+    // A name that only repeats the type says nothing
+    expect(response.body.containers).toEqual([
+      { container_id: "pot", descriptor: "", ingredient_ids: ["butter", "sugar"] },
+    ]);
+    expect(response.body.blocks[1].steps[0].ingredient_ids).toEqual(["butter", "sugar"]);
+  });
+
+  it("asks again about only the blocks it was given no steps for", async () => {
+    const { runner, prompts } = fakeRunner((prompt) =>
+      prompt.includes("Container types")
+        ? { containers: [CREAMED, DRY], method: [FIRST, { block: 2, steps: [] }] }
+        : { blocks: [{ block: 1, steps: [{ action: "Add", text: "Add flour mixture." }] }] },
+    );
+
+    const response = await send(runner);
+
+    expect(prompts).toHaveLength(2);
+    expect(prompts[1]).not.toContain("Cream butter");
+    expect(response.body.blocks).toMatchObject([
+      { id: "one" },
+      { id: "two", steps: [{ ingredient_ids: ["flour", "salt"] }] },
+    ]);
+  });
+
+  it("asks about the containers and each block by themselves when that prompt fails", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { runner, prompts } = fakeRunner((prompt) => {
+      if (prompt.includes("Method:")) return { containers: [DRY] };
+      if (prompt.includes("Container types")) throw new AiRunnerError("timeout", "stuck");
+      return { blocks: [{ block: 1, steps: [{ action: "Add", text: "Add flour mixture." }] }] };
+    });
+
+    const response = await send(runner);
+
+    expect(prompts).toHaveLength(4);
+    expect(response.body.containers).toEqual([CONTAINERS[1]]);
+    expect(response.body.blocks).toHaveLength(2);
+    expect(response.body.skipped).toEqual([]);
+  });
+
+  it("says the containers were skipped when the model cannot answer about them", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { runner } = fakeRunner((prompt) => {
+      if (prompt.includes("Container types")) throw new AiRunnerError("invalid_output", "stuck");
+      return { blocks: [FIRST] };
+    });
+
+    const response = await send(runner);
+
+    expect(response.status).toBe(200);
+    expect(response.body).toMatchObject({ containers: [], containers_skipped: true, skipped: [] });
+    expect(response.body.blocks).toHaveLength(2);
+  });
+
+  it("does not carry on when the model cannot be reached", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { runner, prompts } = fakeRunner(() => {
+      throw new AiRunnerError("unavailable", "gone");
+    });
+
+    const response = await send(runner);
+
+    expect(response.status).toBe(503);
+    expect(prompts).toHaveLength(1);
+  });
+
+  it("only infers containers when told to", async () => {
+    const { runner, prompts } = fakeRunner(() => ({ containers: [CREAMED, DRY] }));
+
+    const response = await send(runner, { containers_only: true });
+
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).not.toContain("Equipment");
+    expect(response.body).toEqual({ blocks: [], containers: CONTAINERS });
+  });
+
+  it("says so when containers alone cannot be inferred", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { runner } = fakeRunner(() => {
+      throw new AiRunnerError("timeout", "stuck");
+    });
+
+    const response = await send(runner, { containers_only: true });
+
+    expect(response.body).toEqual({ blocks: [], containers: [], containers_skipped: true });
+  });
+});

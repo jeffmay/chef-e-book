@@ -189,4 +189,30 @@ describe("tagSkippedItems", () => {
       "notes",
     );
   });
+
+  it("lists a recipe whose containers were not inferred, and marks nothing", () => {
+    const bundle = makeBundle({
+      recipes: [
+        recipe([{ kind: "text_block", id: fixedId(SectionItemId, "boil"), text: "Boil." }]),
+      ],
+    });
+
+    const result = tagSkippedItems(
+      bundle,
+      bundle,
+      book(),
+      { ...none, containers: [bundle.recipes[0]?.id ?? ""] },
+      { overwrite: false },
+    );
+
+    expect(result.rows).toEqual([
+      {
+        kind: "containers",
+        id: bundle.recipes[0]?.id,
+        recipe_id: bundle.recipes[0]?.id,
+        recipe_title: bundle.recipes[0]?.title,
+      },
+    ]);
+    expect(result.bundle.recipes).toEqual(bundle.recipes);
+  });
 });

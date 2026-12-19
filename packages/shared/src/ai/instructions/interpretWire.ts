@@ -20,6 +20,10 @@ export const InterpretInstructionsRequest = Companion(
     ingredients: Named.array(),
     equipment: Named.array(),
     blocks: InterpretBlock.type.array().atMostLength(INTERPRET_BLOCK_LIMIT),
+    /** Container types to pick from. When given, the containers ingredients go in are inferred too. */
+    "containers?": Named.array(),
+    /** Infer the containers without reading the text into steps. */
+    "containers_only?": "boolean",
     /** The job this step belongs to (`POST /ai/jobs`); servers that need a license require it. */
     "job_id?": "string > 0",
   }),
@@ -46,6 +50,18 @@ export const InterpretedBlock = Companion(
 );
 export type InterpretedBlock = typeof InterpretedBlock.type.infer;
 
+export const InferredContainer = Companion(
+  "InferredContainer",
+  type({
+    /** One of the request's container types. */
+    container_id: "string",
+    /** What it holds, such as "dry ingredients"; may be empty. */
+    descriptor: "string",
+    ingredient_ids: type("string[]").atLeastLength(2),
+  }),
+);
+export type InferredContainer = typeof InferredContainer.type.infer;
+
 /** Only the blocks that are steps: text that is not one is left out. */
 export const InterpretInstructionsResponse = Companion(
   "InterpretInstructionsResponse",
@@ -53,6 +69,10 @@ export const InterpretInstructionsResponse = Companion(
     blocks: InterpretedBlock.type.array(),
     /** The ids of the blocks the model could not answer about in time, or at all. */
     "skipped?": "string[]",
+    /** Absent when they were not asked for (or by a server too old to know of them). */
+    "containers?": InferredContainer.type.array(),
+    /** Set when they were asked for and the model could not answer about them. */
+    "containers_skipped?": "boolean",
   }),
 );
 export type InterpretInstructionsResponse = typeof InterpretInstructionsResponse.type.infer;
