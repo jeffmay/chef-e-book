@@ -342,6 +342,83 @@ describe("Root — book already stored", () => {
     });
   });
 
+  describe("redo", () => {
+    it("has nothing to redo in a freshly opened book", async () => {
+      render(makeStub());
+      await flushAsyncEffects();
+      expect(screen.getByRole("button", { name: "Redo" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Redo" })).toHaveTextContent("✕ Redo");
+    });
+
+    it("has nothing to redo after an edit, until it is undone", async () => {
+      render(makeStub(["/add"]));
+      await flushAsyncEffects();
+      await userEvent.click(screen.getByRole("button", { name: "Add ingredient" }));
+      expect(screen.getByRole("button", { name: "Redo" })).toBeDisabled();
+
+      await userEvent.click(screen.getByRole("button", { name: "Undo" }));
+      expect(screen.getByRole("button", { name: "Redo" })).toBeEnabled();
+      expect(screen.getByRole("button", { name: "Redo" })).toHaveTextContent("↪ Redo");
+    });
+
+    it("redoes an undone edit, which makes it undoable again", async () => {
+      render(makeStub(["/add"]));
+      await flushAsyncEffects();
+      await userEvent.click(screen.getByRole("button", { name: "Add ingredient" }));
+      await userEvent.click(screen.getByRole("button", { name: "Undo" }));
+      expect(screen.getByRole("button", { name: "Undo" })).toBeDisabled();
+
+      await userEvent.click(screen.getByRole("button", { name: "Redo" }));
+      expect(screen.getByRole("button", { name: "Undo" })).toBeEnabled();
+      expect(screen.getByRole("button", { name: "Redo" })).toBeDisabled();
+    });
+
+    it("keeps what can be redone when navigating to another page", async () => {
+      render(makeStub(["/add"]));
+      await flushAsyncEffects();
+      await userEvent.click(screen.getByRole("button", { name: "Add ingredient" }));
+      await userEvent.click(screen.getByRole("button", { name: "Undo" }));
+
+      await userEvent.click(screen.getByLabelText("Navigation menu"));
+      await userEvent.click(screen.getByRole("link", { name: "Ingredients" }));
+
+      expect(screen.getByRole("heading", { name: "Ingredients" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Redo" })).toBeEnabled();
+    });
+
+    it("starts a book with nothing to redo each time it is opened", async () => {
+      render(makeStub(["/add"]));
+      await flushAsyncEffects();
+      await userEvent.click(screen.getByRole("button", { name: "Add ingredient" }));
+      await userEvent.click(screen.getByRole("button", { name: "Undo" }));
+      expect(screen.getByRole("button", { name: "Redo" })).toBeEnabled();
+
+      await switchToPicker();
+      await userEvent.click(screen.getByRole("button", { name: "Open book Bob" }));
+      await flushAsyncEffects();
+
+      expect(screen.getByRole("button", { name: "Redo" })).toBeDisabled();
+    });
+
+    it("undoes and redoes from the keyboard", async () => {
+      render(makeStub(["/add"]));
+      await flushAsyncEffects();
+      await userEvent.click(screen.getByRole("button", { name: "Add ingredient" }));
+
+      await userEvent.keyboard("{Control>}z{/Control}");
+      expect(screen.getByRole("button", { name: "Undo" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Redo" })).toBeEnabled();
+
+      await userEvent.keyboard("{Control>}{Shift>}z{/Shift}{/Control}");
+      expect(screen.getByRole("button", { name: "Undo" })).toBeEnabled();
+      expect(screen.getByRole("button", { name: "Redo" })).toBeDisabled();
+
+      await userEvent.keyboard("{Control>}z{/Control}");
+      await userEvent.keyboard("{Control>}y{/Control}");
+      expect(screen.getByRole("button", { name: "Undo" })).toBeEnabled();
+    });
+  });
+
   describe("switching books", () => {
     it("has no separate Books button in the header any more", () => {
       render(makeStub());

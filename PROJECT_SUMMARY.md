@@ -16,7 +16,7 @@
 - [x] Interpret instructions on import — with "Use server AI", the server's model reads each recipe's written method into instructions (verb, ingredients, equipment, duration), keeping the original words as their descriptions. Each block is reviewed before anything is written
 - [x] The import window closes only from its buttons — Escape and clicks outside it are ignored, so a stray press never loses a part-finished import
 - [x] User selection (first-load page, localStorage persistence, per-user Yjs doc via y-indexeddb)
-- [x] Top nav bar: hamburger NavMenu, Undo button, UserMenu with profile settings link
+- [x] Top nav bar: hamburger NavMenu, Undo and Redo buttons (with ⌘Z / Ctrl+Z, ⇧⌘Z / Ctrl+Shift+Z and Ctrl+Y shortcuts that leave text fields, modals and a disabled button alone), UserMenu with profile settings link
 - [x] ProfileSettingsPage (rename user, persists to localStorage)
 - [x] Book settings page (`/settings`): rename the open book, delete it from this device behind a confirmation modal, then return to the book picker
 - [x] Yjs ingredient CRUD store (`shared`) — init from defaults, add/remove labels, set type/parent, rename, set labels

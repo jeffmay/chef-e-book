@@ -243,6 +243,12 @@ svg.p-checkbox-icon > path {
   gap: var(--spacing-xs);
 }
 
+.history-buttons {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+}
+
 .nav-menu-btn,
 .undo-btn {
   border: none;
@@ -250,7 +256,7 @@ svg.p-checkbox-icon > path {
   padding: var(--spacing-xs);
 }
 
-/* Text stays full black on e-ink, so an unavailable Undo greys its background (dithered on the
+/* Text stays full black on e-ink, so an unavailable Undo or Redo greys its background (dithered on the
    tablet) and swaps its glyph to "✕" instead of greying the text. */
 .undo-btn:disabled {
   background: var(--color-checked);
