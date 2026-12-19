@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { hasOwnTextHistory, isInsideModal, undoShortcutOf } from "../undoShortcuts.ts";
+import { beforeEach, describe, expect, it } from "vitest";
+import { hasOwnTextHistory, isModalOpen, undoShortcutOf } from "../undoShortcuts.ts";
 
 const NO_MODIFIERS = {
   ctrlKey: false,
@@ -76,16 +76,19 @@ describe("hasOwnTextHistory", () => {
   });
 });
 
-describe("isInsideModal", () => {
-  it("is true for the dialog and anything in it", () => {
-    const dialog = element("div", "<button>Cancel</button>");
-    dialog.setAttribute("aria-modal", "true");
-    expect(isInsideModal(dialog)).toBe(true);
-    expect(isInsideModal(dialog.querySelector("button"))).toBe(true);
+describe("isModalOpen", () => {
+  beforeEach(() => {
+    document.body.innerHTML = "";
   });
 
-  it("is false elsewhere", () => {
-    expect(isInsideModal(element("button"))).toBe(false);
-    expect(isInsideModal(null)).toBe(false);
+  it("is true while a modal is on the page, wherever the focus is", () => {
+    const dialog = element("div", "<button>Cancel</button>");
+    dialog.setAttribute("aria-modal", "true");
+    expect(isModalOpen()).toBe(true);
+  });
+
+  it("is false with no modal", () => {
+    element("button");
+    expect(isModalOpen()).toBe(false);
   });
 });
