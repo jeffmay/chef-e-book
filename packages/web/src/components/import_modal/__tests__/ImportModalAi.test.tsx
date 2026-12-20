@@ -50,12 +50,23 @@ const fakes = vi.hoisted(() => {
     [other.server, other],
   ]);
   const aiFor = (server: string) => byServer.get(server);
+  const reportFailure = vi.fn<(server: string, message: string) => void>();
+  /** What `useAiServers` answers with `servers` linked, AI requests going to `active`. */
+  const linked = (servers: string[], active: string | undefined = servers[0]) => ({
+    servers,
+    active,
+    reconnections: 0,
+    aiFor,
+    reportFailure,
+  });
   return {
     main,
     other,
     aiFor,
-    /** What `useAiServers` answers: the same object until a test replaces it, as the hook's is. */
-    current: { servers: [main.server], aiFor },
+    reportFailure,
+    linked,
+    /** The same object until a test replaces it, as the hook's is. */
+    current: linked([main.server]),
   };
 });
 vi.mock("../../../hooks/useAiServers.ts", () => ({ useAiServers: () => fakes.current }));
@@ -182,7 +193,8 @@ beforeEach(() => {
   ensureBookMeta(doc, { id: fixedId(RecipeBookId, "active-book"), name: "Active" });
   addIngredient(doc, ingredient(CHEESE_ID, "Cheese"));
   undoManager = createBookUndoManager(doc);
-  fakes.current = { servers: [fakes.main.server], aiFor: fakes.aiFor };
+  fakes.current = fakes.linked([fakes.main.server]);
+  fakes.reportFailure.mockReset();
   for (const fake of [fakes.main, fakes.other]) {
     fake.status.mockReset().mockResolvedValue({ available: true, engine: "ollama" });
     fake.serverUser.mockReset().mockResolvedValue({ ok: true, value: LICENSED });
@@ -196,6 +208,9 @@ beforeEach(() => {
 afterEach(() => {
   undoManager.destroy();
 });
+
+/** Draws the dialog again, so it sees a new `fakes.current`. */
+let rerenderModal: () => Promise<void>;
 
 async function renderModal(
   scope: "recipes" | "ingredients" = "ingredients",
@@ -216,10 +231,12 @@ async function renderModal(
     </BookDocContext.Provider>
   );
   const { strict, ...props } = options;
-  render(<ImportModal scope={scope} onClose={onClose} {...props} />, {
-    wrapper,
-    reactStrictMode: strict === true,
-  });
+  const modal = () => <ImportModal scope={scope} onClose={onClose} {...props} />;
+  const view = render(modal(), { wrapper, reactStrictMode: strict === true });
+  rerenderModal = async () => {
+    view.rerender(modal());
+    await flushAsyncEffects();
+  };
   await flushAsyncEffects();
   return userEvent.setup();
 }
@@ -248,7 +265,7 @@ const suggestion = (name: string) =>
   screen.getByRole("checkbox", { name: `Put ${name} under Cheese` });
 
 describe("server AI options", () => {
-  it("are disabled with the reason when the server cannot run them", async () => {
+  it("show why the server cannot run them, and report it when AI is asked for", async () => {
     client.status.mockResolvedValue({
       available: false,
       engine: "ollama",
@@ -257,10 +274,18 @@ describe("server AI options", () => {
     const user = await renderModal();
     await toOptions(user);
 
-    expect(screen.getByRole("checkbox", { name: "Use server AI" })).toBeDisabled();
     expect(
       screen.getByText("https://main.example.com: Ollama is not reachable from the server."),
     ).toBeInTheDocument();
+    expect(fakes.reportFailure).not.toHaveBeenCalled();
+    const useAi = screen.getByRole("checkbox", { name: "Use server AI" });
+    await user.click(useAi);
+
+    expect(fakes.reportFailure).toHaveBeenCalledExactlyOnceWith(
+      "https://main.example.com",
+      "Ollama is not reachable from the server.",
+    );
+    expect(useAi).not.toBeChecked();
     await user.click(screen.getByRole("button", { name: "Next" }));
 
     expect(screen.getByRole("button", { name: "Import" })).toBeInTheDocument();
@@ -294,7 +319,7 @@ describe("server AI options", () => {
 
     await user.click(screen.getByRole("button", { name: "Check again" }));
 
-    expect(screen.getByRole("status")).toHaveTextContent("Checking your servers…");
+    expect(screen.getByRole("status")).toHaveTextContent("Checking https://main.example.com…");
     expect(screen.getByRole("button", { name: "Check again" })).toHaveFocus();
   });
 
@@ -390,6 +415,10 @@ describe("organizing ingredients", () => {
     await organize(user);
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Ollama did not answer.");
+    expect(fakes.reportFailure).toHaveBeenCalledExactlyOnceWith(
+      "https://main.example.com",
+      "Ollama did not answer.",
+    );
     expect(screen.getByRole("button", { name: "Continue without AI" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Retry" }));
 
@@ -1007,28 +1036,79 @@ describe("inferring containers", () => {
   });
 });
 
-describe("choosing a server", () => {
-  it("offers a choice of the servers that can run AI, and asks the one chosen", async () => {
-    fakes.current = { servers: [fakes.main.server, fakes.other.server], aiFor: fakes.aiFor };
+describe("the server AI requests go to", () => {
+  const BOTH_LINKED = ["https://main.example.com", "https://other.example.com"];
+  const DOWN = {
+    ok: false,
+    reason: "unavailable",
+    message: "https://main.example.com could not be reached: Failed to fetch",
+  } as const;
+
+  it("is the only one asked", async () => {
+    fakes.current = fakes.linked(BOTH_LINKED, "https://other.example.com");
     fakes.main.status.mockResolvedValue(WITH_JOBS);
     const user = await renderModal();
-    await toOptions(user);
-
-    const select = screen.getByRole("combobox", { name: "Server" });
-    expect(select).toHaveValue("https://main.example.com");
-    expect(
-      screen.getByRole("option", { name: "https://main.example.com (unlimited (ada))" }),
-    ).toBeInTheDocument();
-    await user.selectOptions(select, "https://other.example.com");
-    await user.click(screen.getByRole("checkbox", { name: "Use server AI" }));
-    await user.click(screen.getByRole("checkbox", { name: "Organize ingredients" }));
-    await user.click(screen.getByRole("button", { name: "Next" }));
+    await organize(user);
 
     await screen.findByRole("group", { name: "AI suggestions" });
     expect(fakes.other.organizeIngredients).toHaveBeenCalledOnce();
+    expect(fakes.main.status).not.toHaveBeenCalled();
     expect(fakes.main.organizeIngredients).not.toHaveBeenCalled();
     // That server runs no jobs
     expect(fakes.other.startJob).not.toHaveBeenCalled();
+    expect(screen.queryByRole("combobox", { name: "Server" })).not.toBeInTheDocument();
+  });
+
+  it("takes over a run that failed, once another is chosen", async () => {
+    fakes.current = fakes.linked(BOTH_LINKED);
+    fakes.main.status.mockResolvedValue(WITH_JOBS);
+    fakes.other.status.mockResolvedValue(WITH_JOBS);
+    fakes.other.startJob.mockResolvedValue({
+      ok: true,
+      value: { job_id: "-------job-2", group_name: "ada", license_name: "unlimited" },
+    });
+    fakes.main.organizeIngredients.mockResolvedValue(DOWN);
+    const user = await renderModal();
+    await organize(user);
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(fakes.reportFailure).toHaveBeenCalledExactlyOnceWith(
+      "https://main.example.com",
+      "It could not be reached.",
+    );
+
+    fakes.current = fakes.linked(BOTH_LINKED, "https://other.example.com");
+    await rerenderModal();
+
+    await screen.findByRole("group", { name: "AI suggestions" });
+    // The first server's job is over, and the second runs one of its own
+    expect(fakes.main.finishJob).toHaveBeenCalledExactlyOnceWith("-------job-1", true);
+    expect(fakes.other.organizeIngredients).toHaveBeenCalledWith(
+      expect.objectContaining({ job_id: "-------job-2" }),
+      expect.any(AbortSignal),
+    );
+    expect(fakes.other.finishJob).toHaveBeenCalledExactlyOnceWith("-------job-2", false);
+  });
+
+  it("says why, when the one chosen during a run cannot run it", async () => {
+    fakes.current = fakes.linked(BOTH_LINKED);
+    fakes.other.status.mockResolvedValue({
+      available: false,
+      engine: "none",
+      reason: "Its model is off.",
+    });
+    fakes.main.organizeIngredients.mockResolvedValue(DOWN);
+    const user = await renderModal();
+    await organize(user);
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+
+    fakes.current = fakes.linked(BOTH_LINKED, "https://other.example.com");
+    await rerenderModal();
+
+    expect(fakes.reportFailure).toHaveBeenLastCalledWith(
+      "https://other.example.com",
+      "Its model is off.",
+    );
+    expect(fakes.other.organizeIngredients).not.toHaveBeenCalled();
   });
 
   it("says why a server without a license cannot be used", async () => {
@@ -1037,20 +1117,33 @@ describe("choosing a server", () => {
     const user = await renderModal();
     await toOptions(user);
 
-    expect(screen.getByRole("checkbox", { name: "Use server AI" })).toBeDisabled();
     expect(
       screen.getByText(
-        "https://main.example.com: You have no Server AI license there. Ask for one on your profile.",
+        "https://main.example.com: You have no Server AI license there. Ask for one on the Servers page.",
       ),
     ).toBeInTheDocument();
   });
 
+  it("can be none, which the options say", async () => {
+    fakes.current = { ...fakes.linked(BOTH_LINKED), active: undefined };
+    const user = await renderModal();
+    await toOptions(user);
+
+    expect(
+      screen.getByText("No server is chosen for AI. Choose one in the Servers menu."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "Use server AI" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Check again" })).not.toBeInTheDocument();
+  });
+
   it("says to link a server when there is none", async () => {
-    fakes.current = { servers: [], aiFor: fakes.aiFor };
+    fakes.current = fakes.linked([]);
     const user = await renderModal("recipes");
     await toOptions(user, recipeFile());
 
-    expect(screen.getByText("Link a server on your profile to use its AI.")).toBeInTheDocument();
+    expect(
+      screen.getByText("Link a server from the Servers menu to use its AI."),
+    ).toBeInTheDocument();
     expect(screen.getByRole("checkbox", { name: "Use server AI" })).toBeDisabled();
     expect(screen.queryByRole("button", { name: "Check again" })).not.toBeInTheDocument();
   });
@@ -1123,6 +1216,8 @@ describe("server jobs", () => {
       ),
     ).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    // A pause is not a failure
+    expect(fakes.reportFailure).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
 
     await act(() => vi.advanceTimersByTimeAsync(PAUSED_RETRY_MS));
@@ -1287,7 +1382,7 @@ describe("an import that starts with a recipe already here", () => {
   });
 
   it("imports into the given folder and opens the recipe it made", async () => {
-    fakes.current = { servers: [], aiFor: fakes.aiFor };
+    fakes.current = fakes.linked([]);
     const folder = createRecipeFolder(doc, "Snacks");
     const onOpenRecipe = vi.fn();
     const user = await renderModal("recipes", () => {}, {
@@ -1304,7 +1399,7 @@ describe("an import that starts with a recipe already here", () => {
   });
 
   it("does not offer to open a recipe when nobody can", async () => {
-    fakes.current = { servers: [], aiFor: fakes.aiFor };
+    fakes.current = fakes.linked([]);
     const user = await renderModal("recipes", () => {}, { start: START });
     await user.click(screen.getByRole("button", { name: "Next" }));
     await user.click(screen.getByRole("button", { name: "Import" }));

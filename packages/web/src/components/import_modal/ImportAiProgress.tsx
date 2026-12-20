@@ -11,6 +11,7 @@ import {
   ORGANIZE_BATCH_SIZE,
   type OrganizeItem,
   type ParentSuggestion,
+  type ServerUrl,
   type SkippedItems,
 } from "@recipe-book/shared";
 import { useEffect, useRef, useState } from "react";
@@ -47,13 +48,15 @@ const FINAL: ReadonlySet<ServerAiFailure> = new Set(["stopped", "unlicensed", "o
 export type ImportAiProgressProps = ReadonlyDeep<{
   title: string;
   work: AiWork;
-  /** The server to ask. */
+  /** The server to ask. Changing it carries on with the other one. */
   ai: ServerAi;
   /** Whether that server runs requests as jobs (one per kind of work). */
   jobs: boolean;
   /** The book being imported into, which the server's jobs are for. */
   book: { id: string; name?: string | undefined };
   onDone: (answers: AiAnswers) => void;
+  /** The server could not be used (a pause is not a failure). */
+  onFailure: (message: string) => void;
   /** Go back to the options without finishing. */
   onBack: () => void;
   /** Carry on to the preview without any suggestions. */
@@ -85,6 +88,7 @@ export function ImportAiProgress({
   jobs,
   book,
   onDone,
+  onFailure,
   onBack,
   onSkip,
   onClose,
@@ -92,20 +96,27 @@ export function ImportAiProgress({
   const [organized, setOrganized] = useState(0);
   const [interpreted, setInterpreted] = useState(0);
   const [skippedCount, setSkippedCount] = useState(0);
-  const [error, setError] = useState<string | null>(null);
-  /** Whether the error ends the run, so Retry would only be refused again. */
-  const [final, setFinal] = useState(false);
-  const [paused, setPaused] = useState(false);
+  /** Why the run stopped, and on which server: another one starts afresh. */
+  const [failure, setFailure] = useState<{
+    server: ServerUrl;
+    message: string;
+    /** Whether it ends the run, so Retry would only be refused again. */
+    final: boolean;
+  } | null>(null);
+  const error = failure?.server === ai.server ? failure.message : null;
+  const final = failure?.server === ai.server && failure.final;
+  const [pausedOn, setPausedOn] = useState<ServerUrl | null>(null);
+  const paused = pausedOn === ai.server;
   const [attempt, setAttempt] = useState(0);
   /** The jobs started and not yet finished, by kind. */
   const jobsRef = useRef<Partial<Record<AiJobKind, string>>>({});
   /**
-   * Jobs being started, by kind, shared by every run of the effect: StrictMode runs it twice, and
-   * both must use one job.
+   * Jobs being started, by server and kind, shared by every run of the effect: StrictMode runs it
+   * twice, and both must use one job.
    */
-  const startingRef = useRef<Partial<Record<AiJobKind, Promise<ServerResult<StartAiJobResponse>>>>>(
-    {},
-  );
+  const startingRef = useRef(new Map<string, Promise<ServerResult<StartAiJobResponse>>>());
+  /** The server `jobsRef` holds jobs of. */
+  const serverRef = useRef(ai.server);
   const failedRef = useRef(false);
   const mountedRef = useRef(true);
   // Answers so far, kept across retries
@@ -125,8 +136,10 @@ export function ImportAiProgress({
 
   // The effect must not restart just because the parent made a new callback
   const onDoneRef = useRef(onDone);
+  const onFailureRef = useRef(onFailure);
   useEffect(() => {
     onDoneRef.current = onDone;
+    onFailureRef.current = onFailure;
   });
 
   // Jobs still open when the dialog moves on are finished: failed when the person leaves on an
@@ -137,6 +150,8 @@ export function ImportAiProgress({
     const failed = failedRef;
     const mounted = mountedRef;
     mounted.current = true;
+    serverRef.current = ai.server;
+    failed.current = false;
     return () => {
       mounted.current = false;
       for (const jobId of Object.values(open.current)) void ai.finishJob(jobId, failed.current);
@@ -152,16 +167,14 @@ export function ImportAiProgress({
     /** Shows why a request failed; `true` so callers can `return fail(...)`. */
     function fail(result: { reason: ServerAiFailure; message: string }, kind?: AiJobKind) {
       if (result.reason === "paused") {
-        setPaused(true);
+        setPausedOn(ai.server);
         return true;
       }
       failedRef.current = true;
-      if (FINAL.has(result.reason)) {
-        setFinal(true);
-        // An ended job takes no more steps; nothing is left to finish
-        if (kind !== undefined && result.reason === "stopped") delete jobsRef.current[kind];
-      }
-      setError(result.message);
+      // An ended job takes no more steps; nothing is left to finish
+      if (kind !== undefined && result.reason === "stopped") delete jobsRef.current[kind];
+      setFailure({ server: ai.server, message: result.message, final: FINAL.has(result.reason) });
+      onFailureRef.current(result.message);
       return true;
     }
 
@@ -173,7 +186,8 @@ export function ImportAiProgress({
       if (!jobs) return undefined;
       const existing = jobsRef.current[kind];
       if (existing !== undefined) return existing;
-      let starting = startingRef.current[kind];
+      const key = `${ai.server} ${kind}`;
+      let starting = startingRef.current.get(key);
       if (starting === undefined) {
         // Not aborted with the run: a job the server starts is always learned of, so it is finished
         starting = ai.startJob({
@@ -181,17 +195,17 @@ export function ImportAiProgress({
           book_id: book.id,
           ...(book.name !== undefined && { book_name: book.name }),
         });
-        startingRef.current[kind] = starting;
+        startingRef.current.set(key, starting);
       }
       const started = await starting;
       if (!started.ok) {
-        delete startingRef.current[kind];
+        startingRef.current.delete(key);
         if (!signal.aborted) fail(started);
         return null;
       }
-      if (!mountedRef.current) {
-        // The dialog moved on while it started: nobody will use it
-        delete startingRef.current[kind];
+      if (!mountedRef.current || serverRef.current !== ai.server) {
+        // The dialog moved on (or to another server) while it started: nobody will use it
+        startingRef.current.delete(key);
         void ai.finishJob(started.value.job_id, false);
         return null;
       }
@@ -204,7 +218,7 @@ export function ImportAiProgress({
       const jobId = jobsRef.current[kind];
       if (jobId === undefined) return;
       delete jobsRef.current[kind];
-      delete startingRef.current[kind];
+      startingRef.current.delete(`${ai.server} ${kind}`);
       void ai.finishJob(jobId, false);
     }
 
@@ -298,8 +312,8 @@ export function ImportAiProgress({
   }, [work, attempt, ai, jobs, book.id, book.name]);
 
   function retry() {
-    setError(null);
-    setPaused(false);
+    setFailure(null);
+    setPausedOn(null);
     failedRef.current = false;
     setAttempt((n) => n + 1);
   }
@@ -308,7 +322,7 @@ export function ImportAiProgress({
   useEffect(() => {
     if (!paused) return;
     const timer = setTimeout(() => {
-      setPaused(false);
+      setPausedOn(null);
       setAttempt((n) => n + 1);
     }, PAUSED_RETRY_MS);
     return () => clearTimeout(timer);

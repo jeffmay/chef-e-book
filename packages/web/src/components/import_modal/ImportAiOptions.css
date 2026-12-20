@@ -24,17 +24,6 @@
   align-self: flex-start;
 }
 
-.import-ai-options-server {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--spacing-xs);
-}
-
-.import-ai-options-server select {
-  max-width: 100%;
-}
-
 .import-ai-options-problem {
   overflow-wrap: anywhere;
 }

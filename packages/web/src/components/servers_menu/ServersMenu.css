@@ -1,0 +1,105 @@
+/* Wraps the "Servers" item with its list, anchoring the flyout to the item's top edge. */
+.servers-menu {
+  position: relative;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.servers-menu:last-child {
+  border-bottom: none;
+}
+
+/* Label on the left, arrow on the right. */
+.servers-menu-parent {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-md);
+}
+
+.servers-menu-parent:last-child,
+.servers-menu-parent {
+  border-bottom: none;
+}
+
+.servers-menu-arrow {
+  display: none;
+}
+
+/* The servers under "Servers". Where there is no hover (touch) the list stays open, with a grey
+   bar (the list's own background, dithered on the tablet) down its left so the rows read as
+   children of the item above. */
+.servers-menu-list {
+  border-top: 1px solid var(--color-border);
+  padding-left: var(--spacing-lg);
+  background: var(--color-checked);
+  max-height: min(90vw, calc(100dvh - var(--nav-height)));
+  overflow-y: auto;
+  text-align: left;
+}
+
+.servers-menu-servers {
+  list-style: none;
+}
+
+.servers-menu-server {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+  padding: var(--spacing-sm) var(--spacing-md);
+  background: var(--color-bg);
+  border-bottom: 1px solid var(--color-border);
+  overflow-wrap: anywhere;
+}
+
+.servers-menu-address {
+  font-weight: bold;
+}
+
+.servers-menu-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-sm);
+}
+
+.servers-menu-actions button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.servers-menu-add {
+  background: var(--color-bg);
+}
+
+/* Hover (a mouse, or the Wacom EMR pen): the list floats to the left of "Servers" (the menu is at
+   the right of the header), and a "◂" says there is more to see. It also shows while the menu was
+   opened to show what went wrong. */
+@media (hover: hover) and (min-width: 601px) {
+  .servers-menu-arrow {
+    display: block;
+  }
+
+  .servers-menu-list {
+    display: none;
+    position: absolute;
+    top: 0;
+    right: 100%;
+    width: max-content;
+    min-width: 25vw;
+    max-width: 60vw;
+    /* Its own box, not a branch under the item, so no grey bar. */
+    padding-left: 0;
+    background: var(--color-bg);
+    border: var(--border-width) solid var(--color-border);
+    z-index: 21;
+  }
+
+  .servers-menu:hover > .servers-menu-list,
+  .servers-menu:focus-within > .servers-menu-list,
+  .user-menu[data-showing-servers] .servers-menu-list {
+    display: block;
+  }
+
+  .servers-menu:hover > .servers-menu-parent {
+    background: var(--color-checked);
+  }
+}

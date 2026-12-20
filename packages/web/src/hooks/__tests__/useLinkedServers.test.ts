@@ -7,6 +7,7 @@ import {
   fakeUserServer,
   FAKE_PASSKEY,
 } from "../../server/__tests__/fakeUserServer.ts";
+import { readAiServerChoice } from "../../storage/aiServerChoice.ts";
 import { createDeviceUser, signAccountChanges } from "../../storage/userDatabases.ts";
 import type { UserRegistryEntry } from "../../storage/userRegistry.ts";
 import { licensedOn, useLinkedServers, type LinkedServersDeps } from "../useLinkedServers.ts";
@@ -16,6 +17,7 @@ const SERVER = ServerUrl.type.assert("https://sync.example.com");
 const TABLET = testDevice("tablet", 9, 5_000);
 
 beforeEach(() => {
+  localStorage.clear();
   globalThis.indexedDB = new IDBFactory();
   globalThis.IDBKeyRange = IDBKeyRange;
 });
@@ -290,5 +292,78 @@ describe("licensedOn", () => {
     expect(licensedOn([server({ licensed: true }), server()])).toBe(true);
     expect(licensedOn([server(null), server({ licensed: false })])).toBe(false);
     expect(licensedOn([server(null), server()])).toBeUndefined();
+  });
+});
+
+describe("useLinkedServers and the server AI requests go to", () => {
+  it("is the one linked, unless linking it was asked not to use it", async () => {
+    const { result, entry } = await setUpLinked();
+    expect(result.current.servers.aiServer).toBe(SERVER);
+    expect(readAiServerChoice(entry.id)).toEqual({ server: SERVER });
+  });
+
+  it("is none when the first server is linked without it, until one is chosen", async () => {
+    const { result, entry } = await setUp();
+    await act(async () => {
+      await result.current.servers.linkServer(SERVER, "ada", { forAi: false });
+    });
+    await waitFor(() => expect(result.current.servers.servers).toHaveLength(1));
+
+    expect(result.current.servers.aiServer).toBeUndefined();
+    expect(readAiServerChoice(entry.id)).toEqual({ server: null });
+
+    act(() => result.current.servers.setAiServer(SERVER));
+    expect(result.current.servers.aiServer).toBe(SERVER);
+    expect(readAiServerChoice(entry.id)).toEqual({ server: SERVER });
+  });
+
+  it("asks to log in again as Connect, and counts the server coming back", async () => {
+    const { result, fake } = await setUpLinked();
+    const before = result.current.servers.reconnections;
+    await act(() => result.current.servers.logOut(SERVER));
+    fake.state.session = null;
+
+    await act(() => result.current.servers.connect(SERVER));
+
+    expect(result.current.servers.servers[0]?.status.state).toBe("synced");
+    expect(fake.state.session).not.toBeNull();
+    expect(result.current.servers.reconnections).toBe(before + 1);
+  });
+
+  it("keeps why a server could not be reached until cleared, and Connect tries again", async () => {
+    const { result, fake } = await setUpLinked();
+    fake.state.reachable = false;
+    await act(() => result.current.servers.connect(SERVER));
+    expect(result.current.servers.servers[0]?.error).toBe(`${SERVER} could not be reached.`);
+
+    act(() => result.current.servers.clearErrors());
+    expect(result.current.servers.servers[0]).not.toHaveProperty("error");
+
+    await act(() => result.current.servers.connect(SERVER));
+    expect(result.current.servers.servers[0]?.error).toBe(`${SERVER} could not be reached.`);
+    fake.state.reachable = true;
+    await act(() => result.current.servers.connect(SERVER));
+    expect(result.current.servers.servers[0]).not.toHaveProperty("error");
+    expect(result.current.servers.servers[0]?.status.state).toBe("synced");
+  });
+
+  it("keeps why its AI failed through a sync, and asks for the menu", async () => {
+    const { result, fake } = await setUpLinked();
+    expect(result.current.servers.menuRequests).toBe(0);
+    fake.state.session = null;
+
+    act(() => result.current.servers.reportAiFailure(SERVER, "Log in to it again."));
+
+    expect(result.current.servers.menuRequests).toBe(1);
+    expect(result.current.servers.servers[0]?.ai_error).toBe("Log in to it again.");
+    // It also finds out whether the server is still connected
+    await waitFor(() =>
+      expect(result.current.servers.servers[0]?.status).toEqual({ state: "logged_out" }),
+    );
+    expect(result.current.servers.servers[0]?.ai_error).toBe("Log in to it again.");
+    expect(result.current.servers.servers[0]?.last_status).toEqual({ state: "logged_out" });
+
+    act(() => result.current.servers.clearErrors());
+    expect(result.current.servers.servers[0]).not.toHaveProperty("ai_error");
   });
 });

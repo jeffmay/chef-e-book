@@ -64,7 +64,48 @@ describe("LinkedServers", () => {
     await userEvent.clear(screen.getByLabelText("Username"));
     await userEvent.type(screen.getByLabelText("Username"), "ada.l");
     await userEvent.click(screen.getByRole("button", { name: "Link with a passkey" }));
-    expect(props.onLink).toHaveBeenCalledWith("https://sync.example.com", "ada.l");
+    expect(props.onLink).toHaveBeenCalledWith("https://sync.example.com", "ada.l", true);
+  });
+
+  it("uses the server it links for AI unless unticked", async () => {
+    const props = renderSection({ username: "ada" });
+    const useAi = screen.getByRole("checkbox", { name: "Use this server for AI" });
+    expect(useAi).toBeChecked();
+
+    await userEvent.click(useAi);
+    await userEvent.click(screen.getByRole("button", { name: "Link with a passkey" }));
+
+    expect(props.onLink).toHaveBeenCalledWith("https://sync.example.com", "ada", false);
+  });
+
+  it("focuses the server address when asked to, once for each time", async () => {
+    const props = {
+      servers: NO_SERVERS,
+      syncFailures: NO_FAILURES,
+      username: undefined,
+      defaultAddress: "",
+      onSyncNow: vi.fn(),
+      onLink: vi.fn(),
+      onLogIn: vi.fn(),
+      onLogOut: vi.fn(),
+      onUnlink: vi.fn(),
+      onApprove: vi.fn(),
+      onDecline: vi.fn(),
+      onDismissFailure: vi.fn(),
+    };
+    // The form is not there while the account loads
+    const { rerender } = render(
+      <LinkedServers {...props} deviceOnAccount={undefined} focusLinkRequest="first" />,
+    );
+    rerender(<LinkedServers {...props} deviceOnAccount focusLinkRequest="first" />);
+    const address = screen.getByLabelText("Server address");
+    expect(address).toHaveFocus();
+
+    address.blur();
+    rerender(<LinkedServers {...props} deviceOnAccount focusLinkRequest="first" />);
+    expect(address).not.toHaveFocus();
+    rerender(<LinkedServers {...props} deviceOnAccount focusLinkRequest="second" />);
+    expect(address).toHaveFocus();
   });
 
   it("shows why a link failed", async () => {

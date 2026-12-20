@@ -1,0 +1,25 @@
+.servers-page {
+  padding: var(--spacing-lg) var(--spacing-md);
+  max-width: 60vw;
+  width: 100%;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-lg);
+}
+
+/* The page's gap already spaces the title from the section. */
+.servers-page .page-title {
+  margin-bottom: 0;
+}
+
+.servers-page__actions {
+  display: flex;
+  gap: var(--spacing-sm);
+}
+
+@media (max-width: 600px) {
+  .servers-page {
+    max-width: 90vw;
+  }
+}

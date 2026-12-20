@@ -26,6 +26,12 @@ import type { ReadonlyDeep } from "type-fest";
 import type * as Y from "yjs";
 import { browserPasskeys, discoverServer, userServerApi } from "../server/userServerClient.ts";
 import { signAccountChanges } from "../storage/userDatabases.ts";
+import {
+  aiServerOf,
+  type AiServerChoice,
+  readAiServerChoice,
+  writeAiServerChoice,
+} from "../storage/aiServerChoice.ts";
 
 /** Where this device stands with one linked server. */
 export type ServerStatus =
@@ -50,6 +56,8 @@ export type DeviceRequestView = {
 export type LinkedServer = {
   server: ServerUrl;
   status: ServerStatus;
+  /** How the last sync (or logging out) left it, which still holds while it is syncing again. */
+  last_status?: ServerStatus;
   /** New devices waiting for approval (only listed on a device that can approve them). */
   device_requests: DeviceRequestView[];
   /**
@@ -63,6 +71,13 @@ export type LinkedServer = {
    * if it still held, until a check works.
    */
   server_user_error?: string;
+  /**
+   * Why the server could not be synced with or logged in to, for the Servers menu to show until it
+   * is closed. A sync that works clears it too.
+   */
+  error?: string;
+  /** Why its AI could not be used, for the Servers menu to show until it is closed. */
+  ai_error?: string;
 };
 
 /** What the last request for a server's server user found. */
@@ -74,6 +89,23 @@ export type ServerActionError = { step: FlowStep | "address"; message: string };
 
 export interface LinkedServersStore {
   servers: LinkedServer[];
+  /**
+   * The server AI requests go to (every server is synced with). `undefined` with no linked server,
+   * or once the user chose none.
+   */
+  aiServer: ServerUrl | undefined;
+  /** Sends AI requests to `server` from now on, on this device. */
+  setAiServer: (server: ServerUrl) => void;
+  /** Logs in to a server with no session, and otherwise syncs with it again. */
+  connect: (server: ServerUrl) => Promise<void>;
+  /** Goes up whenever a server that was logged out or unreachable syncs again. */
+  reconnections: number;
+  /** Records why a server's AI could not be used, and asks for the Servers menu to show it. */
+  reportAiFailure: (server: ServerUrl, message: string) => void;
+  /** Goes up each time the Servers menu is asked to open. */
+  menuRequests: number;
+  /** Forgets the errors the Servers menu shows. */
+  clearErrors: () => void;
   /** The API of a server, acting for this user (one per server, so its session is shared). */
   apiFor: (server: ServerUrl) => UserServerApi;
   /**
@@ -85,11 +117,14 @@ export interface LinkedServersStore {
   refreshServerUser: (server: ServerUrl) => Promise<void>;
   /** Syncs the account with every linked server now (it also syncs on every change and on focus). */
   syncNow: () => void;
-  /** Joins the server at `address` with a username and a new passkey, and links it. */
+  /**
+   * Joins the server at `address` with a username and a new passkey, and links it. `forAi` (the
+   * default) sends AI requests to it from then on.
+   */
   linkServer: (
     address: string,
     username: string,
-    passkeyName?: string,
+    options?: { forAi?: boolean; passkeyName?: string },
   ) => Promise<ServerActionError | null>;
   logIn: (server: ServerUrl) => Promise<ServerActionError | null>;
   logOut: (server: ServerUrl) => Promise<void>;
@@ -148,6 +183,16 @@ export function useLinkedServers(
     new Map(),
   );
   const apis = useRef(new Map<ServerUrl, UserServerApi>());
+  const [aiChoice, setAiChoice] = useState<AiServerChoice | undefined>(() =>
+    readAiServerChoice(userId),
+  );
+  const [lastStatuses, setLastStatuses] = useState<ReadonlyMap<ServerUrl, ServerStatus>>(new Map());
+  const [errors, setErrors] = useState<ReadonlyMap<ServerUrl, string>>(new Map());
+  const [aiErrors, setAiErrors] = useState<ReadonlyMap<ServerUrl, string>>(new Map());
+  const [menuRequests, setMenuRequests] = useState(0);
+  const [reconnections, setReconnections] = useState(0);
+  /** The servers this device could not sync with last time: logged out, or unreachable. */
+  const disconnected = useRef(new Set<ServerUrl>());
   const linked = account?.servers;
   const linkedKey = (linked ?? []).join(" ");
   const loaded = account !== undefined;
@@ -170,6 +215,18 @@ export function useLinkedServers(
 
   const setStatus = useCallback((server: ServerUrl, status: ServerStatus) => {
     setStatuses((prev) => new Map(prev).set(server, status));
+    if (status.state !== "idle" && status.state !== "syncing") {
+      setLastStatuses((prev) => new Map(prev).set(server, status));
+    }
+    if (status.state === "logged_out" || status.state === "unavailable") {
+      disconnected.current.add(server);
+    } else if (status.state === "synced" && disconnected.current.delete(server)) {
+      setReconnections((n) => n + 1);
+    }
+  }, []);
+
+  const setError = useCallback((server: ServerUrl, message: string | undefined) => {
+    setErrors((prev) => withError(prev, server, message));
   }, []);
 
   const refreshRequests = useCallback(
@@ -222,13 +279,19 @@ export function useLinkedServers(
             ? { state: "logged_out" }
             : { state: outcome.status, message: outcome.message },
       );
+      // A refusal or a bad copy is an answer, so the server is there: its message is all to show
+      if (outcome.status === "synced" || outcome.status === "logged_out") {
+        setError(server, undefined);
+      } else {
+        setError(server, outcome.message);
+      }
       if (outcome.status === "synced") {
         await refreshRequests(server);
         await refreshServerUser(server);
       }
       return outcome;
     },
-    [apiFor, doc, userId, setStatus, refreshRequests, refreshServerUser],
+    [apiFor, doc, userId, setStatus, setError, refreshRequests, refreshServerUser],
   );
 
   // One pass at a time; a request made during a pass runs one more pass after it.
@@ -300,10 +363,25 @@ export function useLinkedServers(
     [doc, userId],
   );
 
+  const chooseAiServer = useCallback(
+    (server: ServerUrl | null) => {
+      const choice = { server };
+      writeAiServerChoice(userId, choice);
+      setAiChoice(choice);
+    },
+    [userId],
+  );
+  const setAiServer = useCallback((server: ServerUrl) => chooseAiServer(server), [chooseAiServer]);
+
   const linkServer = useCallback(
-    async (address: string, username: string, passkeyName?: string) => {
+    async (
+      address: string,
+      username: string,
+      { forAi = true, passkeyName }: { forAi?: boolean; passkeyName?: string } = {},
+    ) => {
       const found = await depsRef.current.discover(address);
       if (!found.ok) return { step: "address" as const, message: found.message };
+      const before = aiServerOf(readAiServerChoice(userId), readServers(doc, userId));
       const result = await linkServerFlow({
         api: apiFor(found.server),
         authenticator: depsRef.current.authenticator,
@@ -314,12 +392,15 @@ export function useLinkedServers(
         ...(passkeyName !== undefined && { passkey_name: passkeyName }),
       });
       if (!result.ok) return { step: result.step, message: result.message };
+      // Left unticked, AI stays where it was: on no server, if it was on none or on this one
+      chooseAiServer(forAi ? found.server : before === found.server ? null : (before ?? null));
+      setError(found.server, undefined);
       setStatus(found.server, { state: "synced", at: depsRef.current.now() });
       // Linking changed the account: tell the other servers.
       void syncAll();
       return null;
     },
-    [apiFor, sign, doc, userId, setStatus, syncAll],
+    [apiFor, sign, doc, userId, setStatus, setError, chooseAiServer, syncAll],
   );
 
   const logIn = useCallback(
@@ -329,19 +410,47 @@ export function useLinkedServers(
         authenticator: depsRef.current.authenticator,
         ...(account?.username !== undefined && { username: account.username }),
       });
-      if (!result.ok) return { step: result.step, message: result.message };
+      if (!result.ok) {
+        setError(server, result.message);
+        return { step: result.step, message: result.message };
+      }
       if (result.user_id !== userId) {
         await apiFor(server).logout();
-        return {
-          step: "passkey" as const,
-          message: "That passkey belongs to another user. Use this user's passkey.",
-        };
+        const message = "That passkey belongs to another user. Use this user's passkey.";
+        setError(server, message);
+        return { step: "passkey" as const, message };
       }
       await syncOne(server);
       return null;
     },
-    [apiFor, account?.username, userId, syncOne],
+    [apiFor, account?.username, userId, syncOne, setError],
   );
+
+  const connect = useCallback(
+    async (server: ServerUrl) => {
+      setError(server, undefined);
+      // Logging in asks for the passkey, which the browser only allows straight from a press. The
+      // last status is what the menu shows while a sync is under way.
+      if (lastStatuses.get(server)?.state === "logged_out") await logIn(server);
+      else await syncOne(server);
+    },
+    [lastStatuses, logIn, syncOne, setError],
+  );
+
+  const reportAiFailure = useCallback(
+    (server: ServerUrl, message: string) => {
+      setAiErrors((prev) => withError(prev, server, message));
+      setMenuRequests((n) => n + 1);
+      // The menu says whether the server is connected, so find out: its session may have ended
+      void syncOne(server);
+    },
+    [syncOne],
+  );
+
+  const clearErrors = useCallback(() => {
+    setErrors(new Map());
+    setAiErrors(new Map());
+  }, []);
 
   const logOut = useCallback(
     async (server: ServerUrl) => {
@@ -408,14 +517,23 @@ export function useLinkedServers(
       (linked ?? []).map((server): LinkedServer => ({
         server,
         status: statuses.get(server) ?? { state: "idle" },
+        ...lastStatusField(lastStatuses.get(server)),
         device_requests: deviceOnAccount ? (requests.get(server) ?? []) : [],
         ...serverUserFields(serverUsers.get(server)),
+        ...errorFields(errors.get(server), aiErrors.get(server)),
       })),
-    [linked, statuses, requests, deviceOnAccount, serverUsers],
+    [linked, statuses, lastStatuses, requests, deviceOnAccount, serverUsers, errors, aiErrors],
   );
 
   return {
     servers,
+    aiServer: aiServerOf(aiChoice, linked ?? []),
+    setAiServer,
+    connect,
+    reconnections,
+    reportAiFailure,
+    menuRequests,
+    clearErrors,
     licensed: licensedOn(servers),
     refreshServerUser,
     apiFor,
@@ -426,6 +544,32 @@ export function useLinkedServers(
     unlinkServer,
     approveDevice,
     declineDevice,
+  };
+}
+
+function withError(
+  errors: ReadonlyMap<ServerUrl, string>,
+  server: ServerUrl,
+  message: string | undefined,
+): ReadonlyMap<ServerUrl, string> {
+  if (errors.get(server) === message) return errors;
+  const next = new Map(errors);
+  if (message === undefined) next.delete(server);
+  else next.set(server, message);
+  return next;
+}
+
+function lastStatusField(last: ServerStatus | undefined): Pick<LinkedServer, "last_status"> {
+  return last === undefined ? {} : { last_status: last };
+}
+
+function errorFields(
+  error: string | undefined,
+  aiError: string | undefined,
+): Pick<LinkedServer, "error" | "ai_error"> {
+  return {
+    ...(error !== undefined && { error }),
+    ...(aiError !== undefined && { ai_error: aiError }),
   };
 }
 

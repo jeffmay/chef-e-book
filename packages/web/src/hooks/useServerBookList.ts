@@ -74,7 +74,7 @@ export function useServerBookList(
             server,
             message:
               reply.status === 401
-                ? "Log in to it on your profile to see your books there."
+                ? "Log in to it on the Servers page to see your books there."
                 : reply.error,
           });
           continue;

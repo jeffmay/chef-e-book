@@ -1,23 +1,33 @@
 import type { ServerUrl } from "@recipe-book/shared";
-import { useMemo } from "react";
+import { useCallback, useMemo } from "react";
 import { useOptionalCurrentUser } from "../contexts/userContext.ts";
 import { type ServerAi, serverAi } from "../server/serverAiClient.ts";
 
 /** The servers the user links, and their AI. */
 export type AiServers = {
   servers: readonly ServerUrl[];
+  /** The one of `servers` AI requests go to; `undefined` with none linked or none chosen. */
+  active: ServerUrl | undefined;
+  /** Goes up when a server comes back (logged in, or reachable again), so it is asked again. */
+  reconnections: number;
   /** Server AI on one of `servers`, acting for the user. */
   aiFor: (server: ServerUrl) => ServerAi;
+  /** Records why AI could not be used on a server, and opens the Servers menu to show it. */
+  reportFailure: (server: ServerUrl, message: string) => void;
 };
 
 /**
  * The user's linked servers, which are where server AI runs. None outside a signed-in shell. The
- * list only changes when the linked servers do, not when one of them syncs.
+ * answer only changes when the linked servers or the chosen one do, or one comes back, not on every
+ * sync.
  */
 export function useAiServers(): AiServers {
   const user = useOptionalCurrentUser();
   const linked = user?.servers.servers;
   const apiFor = user?.servers.apiFor;
+  const active = user?.servers.aiServer;
+  const reconnections = user?.servers.reconnections ?? 0;
+  const report = user?.servers.reportAiFailure;
   const key = (linked ?? []).map((entry) => entry.server).join(" ");
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `key` names exactly these servers
   const servers = useMemo(() => (linked ?? []).map((entry) => entry.server), [key]);
@@ -34,5 +44,12 @@ export function useAiServers(): AiServers {
       return ai;
     };
   }, [apiFor]);
-  return useMemo(() => ({ servers, aiFor }), [servers, aiFor]);
+  const reportFailure = useCallback(
+    (server: ServerUrl, message: string) => report?.(server, message),
+    [report],
+  );
+  return useMemo(
+    () => ({ servers, active, reconnections, aiFor, reportFailure }),
+    [servers, active, reconnections, aiFor, reportFailure],
+  );
 }

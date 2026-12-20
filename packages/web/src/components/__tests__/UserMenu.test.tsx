@@ -1,6 +1,8 @@
-import { render, screen, fireEvent } from "@testing-library/react";
+import { ServerUrl } from "@recipe-book/shared";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, it, expect, vi } from "vitest";
+import { linkedServer } from "../../server/__tests__/linkedServer.ts";
 import { UserMenu } from "../UserMenu.tsx";
 
 function renderMenu(onProfile = vi.fn()) {
@@ -76,5 +78,98 @@ describe("UserMenu's licensed badge", () => {
     render(<UserMenu userName="Alice" onProfile={vi.fn()} />);
 
     expect(screen.queryByTitle(/Server AI license/)).not.toBeInTheDocument();
+  });
+});
+
+const SERVER = ServerUrl.type.assert("https://home.example.com");
+
+function serversProps() {
+  return {
+    servers: [linkedServer(SERVER, "logged_out")],
+    aiServer: SERVER,
+    onOpen: vi.fn(),
+    onConnectNew: vi.fn(),
+    onUseForAi: vi.fn(),
+    onConnect: vi.fn().mockResolvedValue(undefined),
+  };
+}
+
+describe("UserMenu's servers", () => {
+  const trigger = () => screen.getByLabelText("User menu for Alice");
+  const menu = () => {
+    const details = trigger().closest("details");
+    if (details === null) throw new Error("No details element");
+    return details;
+  };
+
+  function renderWithServers() {
+    const servers = serversProps();
+    const onClose = vi.fn();
+    const view = (requests: number) => (
+      <>
+        <UserMenu
+          userName="Alice"
+          onProfile={vi.fn()}
+          servers={servers}
+          serversRequests={requests}
+          onClose={onClose}
+        />
+        <button>Outside</button>
+      </>
+    );
+    const { rerender } = render(view(0));
+    return { servers, onClose, request: (count: number) => rerender(view(count)) };
+  }
+
+  it("closes and opens the Servers page from its item", async () => {
+    const { servers } = renderWithServers();
+    await userEvent.click(trigger());
+
+    await userEvent.click(screen.getByRole("menuitem", { name: "Servers" }));
+
+    expect(servers.onOpen).toHaveBeenCalledOnce();
+    expect(menu()).not.toHaveAttribute("open");
+    await userEvent.click(trigger());
+    await userEvent.click(screen.getByRole("button", { name: "🔌 Connect to Server" }));
+    expect(servers.onConnectNew).toHaveBeenCalledOnce();
+    expect(menu()).not.toHaveAttribute("open");
+  });
+
+  it("opens itself to show the servers when asked, and Escape gives the focus back", async () => {
+    const { request, onClose } = renderWithServers();
+    const outside = screen.getByRole("button", { name: "Outside" });
+    outside.focus();
+    expect(menu()).not.toHaveAttribute("open");
+
+    request(1);
+
+    expect(menu()).toHaveAttribute("open");
+    expect(menu()).toHaveAttribute("data-showing-servers", "true");
+    expect(screen.getByRole("menu")).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    expect(menu()).not.toHaveAttribute("open");
+    expect(outside).toHaveFocus();
+    await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+    expect(menu()).not.toHaveAttribute("data-showing-servers");
+  });
+
+  it("closes on a press outside, saying it closed", async () => {
+    const { onClose } = renderWithServers();
+    await userEvent.click(trigger());
+
+    await userEvent.click(screen.getByRole("button", { name: "Outside" }));
+
+    expect(menu()).not.toHaveAttribute("open");
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+  });
+
+  it("stays open while its own buttons are pressed", async () => {
+    const { servers } = renderWithServers();
+    await userEvent.click(trigger());
+
+    await userEvent.click(screen.getByRole("button", { name: `Connect ${SERVER}` }));
+
+    expect(servers.onConnect).toHaveBeenCalledExactlyOnceWith(SERVER);
+    expect(menu()).toHaveAttribute("open");
   });
 });
