@@ -14,6 +14,7 @@ import type { AiRunner } from "./ai/aiRunner.ts";
 import { createApp } from "./app.ts";
 import { loadSigningKeys, signingKeyOptions } from "./auth/signingKeys.ts";
 import type { ServerConfig } from "./config.ts";
+import type { RecipeExtractor } from "./recipes/recipeExtractor.ts";
 import { createDocumentStore } from "./storage/index.ts";
 
 const KEY_REFRESH_MS = 60 * 60 * 1000;
@@ -23,6 +24,8 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 export type StartServerOptions = {
   config: ServerConfig;
   aiRunner: AiRunner;
+  /** Reads recipes from web pages. Without it, JustTheRecipe does. */
+  recipeExtractor?: RecipeExtractor;
   /** Whether a first start may ask at the terminal for the bootstrap admin. */
   interactive: boolean;
   /**
@@ -39,7 +42,7 @@ export type StartServerOptions = {
  * and answers past `AI_JOB_RETENTION_DAYS`.
  */
 export async function startServer(options: StartServerOptions): Promise<void> {
-  const { config, aiRunner } = options;
+  const { config, aiRunner, recipeExtractor } = options;
   const adminDb = await openAdminDb(config.DATABASE_URL).catch(exitOnStartupFailure);
 
   const keyStore = createDocumentStore(undefined, "server_keys");
@@ -77,6 +80,7 @@ export async function startServer(options: StartServerOptions): Promise<void> {
     },
     ring: () => signingKeys,
     aiRunner,
+    ...(recipeExtractor !== undefined && { recipeExtractor }),
     adminDb,
   });
 

@@ -46,23 +46,31 @@ export const introSectionStep: SectionStep = {
 export const ingredientsSectionStep: SectionStep = {
   info: {
     id: "ingredients_section",
-    summary: 'An "Ingredients" section holding the normalized ingredient rows.',
+    summary:
+      'An "Ingredients" section holding the normalized ingredient rows, with a sub-section for each ingredient group.',
     cost: "free",
     deterministic: true,
   },
-  build: ({ items, seed }) => (items.length > 0 ? buildIngredientsSection(items, seed) : undefined),
+  build: ({ candidate, items, seed }) => {
+    if (items.length === 0) return undefined;
+    // Groups count the source's lines, so they only fit rows made one for one
+    const fits = items.length === candidate.ingredient_lines.length;
+    return buildIngredientsSection(items, seed, fits ? candidate.ingredient_groups : undefined);
+  },
 };
 
 export const directionsSectionStep: SectionStep = {
   info: {
     id: "directions_section",
     summary:
-      'A "Directions" section with one plain text block per step (not `Instruction`s: turning a sentence into one needs a sentence parser).',
+      'A "Directions" section with one plain text block per step, and a sub-section for each step group (not `Instruction`s: turning a sentence into one needs a sentence parser).',
     cost: "free",
     deterministic: true,
   },
   build: ({ candidate, seed }) =>
-    candidate.steps.length > 0 ? buildDirectionsSection(candidate.steps, seed) : undefined,
+    candidate.steps.length > 0
+      ? buildDirectionsSection(candidate.steps, seed, candidate.step_groups)
+      : undefined,
 };
 
 /** The steps the sections stage runs, in the order their sections appear. */

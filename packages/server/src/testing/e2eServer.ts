@@ -4,11 +4,14 @@ import { type } from "arktype";
 import config from "../config.ts";
 import { startServer } from "../startServer.ts";
 import { fakeRunner, organizeEveryItem } from "./fakeAiRunner.ts";
+import { fakeRecipeExtractor } from "./fakeRecipeExtractor.ts";
 
 /**
- * The server the end-to-end tests run (`packages/web/e2e/ServerAdmin.spec.ts`): the real server,
- * with a bootstrap admin made from test credentials before the console opens, and a fake model
- * that puts every ingredient it is asked about under its first candidate (`organizeEveryItem`).
+ * The server the end-to-end tests run (`ServerAdmin` and `WebRecipe` in `packages/web/e2e/`): the
+ * real server, with a bootstrap admin made from test credentials before the console opens, a fake
+ * model that puts every ingredient it is asked about under its first candidate
+ * (`organizeEveryItem`), and a fake reader that finds the same recipe on every web page
+ * (`fakeRecipeExtractor`).
  * Never for real use.
  */
 export const E2eAdminSettings = Companion(
@@ -26,6 +29,7 @@ const settings = E2eAdminSettings.type.assert(process.env);
 await startServer({
   config,
   aiRunner: fakeRunner(organizeEveryItem).runner,
+  recipeExtractor: fakeRecipeExtractor().extractor,
   interactive: false,
   async seed(db, box) {
     if ((await getBootstrapAdmin(db)) !== undefined) return;

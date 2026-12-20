@@ -14,6 +14,7 @@ export default [
   route("ingredients", "routes/ingredients.tsx"),
   route("recipes", "routes/recipes.tsx"),
   route("recipes/new", "routes/recipes.new.tsx"),
+  route("recipes/new/blank", "routes/recipes.new.blank.tsx"),
   route("recipes/:recipe_id", "routes/recipes.$recipe_id.tsx"),
   route("recipes/:recipe_id/v/:version_id", "routes/recipes.$recipe_id.v.$version_id.tsx"),
   route("settings", "routes/settings.tsx"),

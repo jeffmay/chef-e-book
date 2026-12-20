@@ -127,6 +127,13 @@ describe("DashboardPage — history", () => {
     expect(screen.getByText("No recipes yet.")).toBeInTheDocument();
   });
 
+  it("starts a new recipe from the recipes section", async () => {
+    await setup();
+    await userEvent.click(screen.getByRole("button", { name: "New Recipe" }));
+
+    expect(mockNavigate).toHaveBeenCalledWith("/recipes/new");
+  });
+
   it("lists completed sessions and updated recipes with links", async () => {
     const { recipe, session } = seedCompletedSession();
     const other = seedRecipe("Soup");

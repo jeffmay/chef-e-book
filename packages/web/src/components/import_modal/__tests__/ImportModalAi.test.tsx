@@ -4,7 +4,9 @@ import {
   type AiStatusResponse,
   COMMON_CONTAINERS,
   createBookUndoManager,
+  buildWebRecipeExport,
   createRecipe,
+  createRecipeFolder,
   ensureBookMeta,
   exportIngredients,
   exportRecipes,
@@ -61,6 +63,7 @@ const client = fakes.main;
 vi.mock("../../../storage/bookSource.ts", () => ({ loadBookSource: vi.fn() }));
 
 const { ImportModal } = await import("../ImportModal.tsx");
+type ImportModalProps = Parameters<typeof ImportModal>[0];
 const { PAUSED_RETRY_MS } = await import("../ImportAiProgress.tsx");
 
 type OrganizeResult = ServerResult<OrganizeIngredientsResponse>;
@@ -197,7 +200,7 @@ afterEach(() => {
 async function renderModal(
   scope: "recipes" | "ingredients" = "ingredients",
   onClose: () => void = () => {},
-  options: { strict?: boolean } = {},
+  options: { strict?: boolean } & Pick<ImportModalProps, "start" | "onOpenRecipe"> = {},
 ) {
   const undo: BookUndo = {
     undo: () => undoManager.undo(),
@@ -212,9 +215,10 @@ async function renderModal(
       <BookUndoContext.Provider value={undo}>{children}</BookUndoContext.Provider>
     </BookDocContext.Provider>
   );
-  render(<ImportModal scope={scope} onClose={onClose} />, {
+  const { strict, ...props } = options;
+  render(<ImportModal scope={scope} onClose={onClose} {...props} />, {
     wrapper,
-    reactStrictMode: options.strict === true,
+    reactStrictMode: strict === true,
   });
   await flushAsyncEffects();
   return userEvent.setup();
@@ -1211,5 +1215,92 @@ describe("server jobs", () => {
     await user.click(screen.getByRole("button", { name: "Back" }));
 
     expect(client.finishJob).toHaveBeenCalledExactlyOnceWith("-------job-1", false);
+  });
+});
+
+describe("an import that starts with a recipe already here", () => {
+  const { export: bundle } = buildWebRecipeExport(
+    {
+      title: "Toast",
+      source_url: "https://example.com/toast",
+      ingredient_lines: [{ raw: "1 cup cheddar cheese", quantity: 1, unit: "cup" }],
+      steps: ["Grate the cheese. Bake for 10 minutes."],
+      labels: [],
+    },
+    1_797_000_000_000,
+  );
+  const START = { label: "example.com", bundle } as const;
+
+  it("starts at the options, with every AI task ticked", async () => {
+    await renderModal("recipes", () => {}, { start: START });
+
+    expect(screen.getByRole("dialog", { name: "Import from example.com" })).toBeInTheDocument();
+    expect(screen.queryByLabelText("Export file")).not.toBeInTheDocument();
+    for (const name of [
+      "Use server AI",
+      "Organize ingredients",
+      "Interpret instructions",
+      "Infer containers",
+    ]) {
+      expect(screen.getByRole("checkbox", { name })).toBeChecked();
+    }
+  });
+
+  it("waits for the servers to answer before going on without their AI", async () => {
+    let answer: (status: AiStatusResponse) => void = () => {};
+    client.status.mockReturnValue(
+      new Promise<AiStatusResponse>((resolve) => {
+        answer = resolve;
+      }),
+    );
+    await renderModal("recipes", () => {}, { start: START });
+
+    expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
+    await act(async () => answer({ available: true, engine: "ollama" }));
+    expect(screen.getByRole("button", { name: "Next" })).toBeEnabled();
+  });
+
+  it("goes on without AI when no server can run it", async () => {
+    client.status.mockResolvedValue({ available: false, engine: "none", reason: "Turned off." });
+    const user = await renderModal("recipes", () => {}, { start: START });
+    await user.click(screen.getByRole("button", { name: "Next" }));
+
+    expect(screen.getByRole("button", { name: "Import" })).toBeInTheDocument();
+    expect(client.interpretInstructions).not.toHaveBeenCalled();
+  });
+
+  it("goes back by closing, since there is no source to choose", async () => {
+    const onClose = vi.fn();
+    const user = await renderModal("recipes", onClose, { start: START });
+    await user.click(screen.getByRole("button", { name: /Back/ }));
+
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("imports into the given folder and opens the recipe it made", async () => {
+    fakes.current = { servers: [], aiFor: fakes.aiFor };
+    const folder = createRecipeFolder(doc, "Snacks");
+    const onOpenRecipe = vi.fn();
+    const user = await renderModal("recipes", () => {}, {
+      start: { ...START, folderId: folder.id },
+      onOpenRecipe,
+    });
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    await user.click(screen.getByRole("button", { name: "Import" }));
+    await user.click(await screen.findByRole("button", { name: "Open the recipe" }));
+
+    const [recipe] = getRecipes(doc);
+    expect(recipe).toMatchObject({ title: "Toast", parent_folder_id: folder.id });
+    expect(onOpenRecipe).toHaveBeenCalledWith(recipe?.id);
+  });
+
+  it("does not offer to open a recipe when nobody can", async () => {
+    fakes.current = { servers: [], aiFor: fakes.aiFor };
+    const user = await renderModal("recipes", () => {}, { start: START });
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    await user.click(screen.getByRole("button", { name: "Import" }));
+
+    expect(await screen.findByRole("button", { name: "Close" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Open the recipe" })).not.toBeInTheDocument();
   });
 });

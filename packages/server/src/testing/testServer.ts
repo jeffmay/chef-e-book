@@ -27,6 +27,7 @@ import type { AuthServices } from "../auth/services.ts";
 import type { BookService } from "../books/bookService.ts";
 import { SigningKeyRing } from "../auth/signingKeys.ts";
 import { parseServerConfig } from "../config.ts";
+import type { RecipeExtractor } from "../recipes/recipeExtractor.ts";
 import { LocalMemoryStore } from "../storage/localMemory.ts";
 import { SoftAuthenticator } from "./softAuthenticator.ts";
 
@@ -61,7 +62,12 @@ export type TestServer = {
  */
 export function createTestServer(
   env: Record<string, string> = {},
-  options: { adminDb?: Db; contactDelivery?: ContactDelivery; aiRunner?: AiRunner } = {},
+  options: {
+    adminDb?: Db;
+    contactDelivery?: ContactDelivery;
+    aiRunner?: AiRunner;
+    recipeExtractor?: RecipeExtractor;
+  } = {},
 ): TestServer {
   const config = parseServerConfig({
     PUBLIC_URL: ISSUER,

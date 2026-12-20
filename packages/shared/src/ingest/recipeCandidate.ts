@@ -17,6 +17,8 @@ export const RawIngredientLine = Companion(
     "name?": "string",
     /** The unit of the source's own metric conversion; settles ambiguous words like `ounce`. */
     "metric_unit?": "string",
+    /** Text the source already set apart from the name: another amount (`170 g`), a package size. */
+    "notes?": "string[]",
   }),
 );
 export type RawIngredientLine = typeof RawIngredientLine.type.infer;
@@ -25,8 +27,20 @@ export type RawIngredientLine = typeof RawIngredientLine.type.infer;
 export const LabelPair = Companion("LabelPair", type({ key: "string", value: "string" }));
 export type LabelPair = typeof LabelPair.type.infer;
 
+/** A run of ingredient lines or steps under a heading of their own, such as "For the sauce". */
+export const LineGroup = Companion(
+  "LineGroup",
+  type({
+    name: "string > 0",
+    /** The index of its first line. */
+    start: "number.integer >= 0",
+    count: "number.integer >= 1",
+  }),
+);
+export type LineGroup = typeof LineGroup.type.infer;
+
 /**
- * What every recipe source produces: the dataset reader today, a by-URL scraper later. Everything
+ * What every recipe source produces: the dataset reader and the web page reader. Everything
  * downstream (ingredient normalizing, labels, ids, the export file) works from this and knows
  * nothing about where it came from.
  */
@@ -37,8 +51,12 @@ export const RecipeCandidate = Companion(
     "source_url?": "string",
     "description?": "string",
     ingredient_lines: RawIngredientLine.type.array(),
+    /** Headings over parts of `ingredient_lines`; lines in no group come first, under none. */
+    "ingredient_groups?": LineGroup.type.array(),
     /** The directions, one entry per step, in order. */
     steps: "string[]",
+    /** Headings over parts of `steps`. */
+    "step_groups?": LineGroup.type.array(),
     labels: LabelPair.type.array(),
     "total_seconds?": "number >= 0",
     /** Epoch milliseconds. */

@@ -21,6 +21,14 @@ const draft = (changes: Partial<IngredientDraft> = {}): IngredientDraft => ({
   ...changes,
 });
 
+describe("startIngredientDraft", () => {
+  it("starts with the notes the source set apart, which the steps add to", () => {
+    const line = { raw: "2 15oz. cans beans", unit: "cans", name: "beans", notes: ["15oz."] };
+    expect(startIngredientDraft(line).notes).toEqual(["15oz."]);
+    expect(createIngredientNormalizer()(line).note).toBe("15oz.; cans");
+  });
+});
+
 describe("each default ingredient step does one job", () => {
   it("decode_entities decodes and trims the line and the name", () => {
     const out = decodeEntitiesStep.apply(
