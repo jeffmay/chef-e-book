@@ -1,5 +1,5 @@
 import { shortPasswordProblem } from "@recipe-book/shared";
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { ReadonlyDeep } from "type-fest";
 import "./ProfileSettingsPage.css";
 
@@ -22,10 +22,7 @@ type ProfileSettingsPageProps = ReadonlyDeep<{
   ) => Promise<void>;
   /** Leaves the page. */
   onDone: () => void;
-}> & {
-  /** The servers section, drawn between the short password and "Done". */
-  servers?: ReactNode;
-};
+}>;
 
 function messageOf(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -39,7 +36,6 @@ export function ProfileSettingsPage({
   onRename,
   onSetShortPassword,
   onDone,
-  servers,
 }: ProfileSettingsPageProps) {
   const [name, setName] = useState(currentName);
   const [nameStatus, setNameStatus] = useState<string | null>(null);
@@ -215,8 +211,6 @@ export function ProfileSettingsPage({
           </form>
         </>
       )}
-
-      {servers}
 
       <div className="profile-settings-page__actions">
         <button type="button" onClick={onDone}>

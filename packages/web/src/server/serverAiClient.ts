@@ -57,7 +57,7 @@ export function toServerResult<T>(server: ServerUrl, result: ApiResult<T>): Serv
     return {
       ok: false,
       reason: "logged_out",
-      message: `Log in to ${server} again on your profile to use its AI.`,
+      message: `Log in to ${server} again from the Servers menu to use its AI.`,
     };
   }
   // A 2xx the app could not read: the answer, not the server, is at fault

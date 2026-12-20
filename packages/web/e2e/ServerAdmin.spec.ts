@@ -85,7 +85,7 @@ test("a book user asks for a license, an admin approves it, and their AI import 
   await app.fill("#select-book-name", "Family");
   await app.click('button:has-text("Create book")');
   await expect(app.getByRole("button", { name: /Undo/ })).toBeVisible();
-  await app.goto("/profile");
+  await app.goto("/servers");
   await app.fill("#linked-servers-address", ADMIN_E2E.server);
   await app.fill("#linked-servers-username", username);
   await app.click('button:has-text("Link with a passkey")');

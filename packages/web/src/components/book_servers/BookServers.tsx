@@ -232,7 +232,7 @@ export function BookServers({
       </h2>
       {servers.length === 0 ? (
         <p className="book-servers__note">
-          This book is only on this device. Link a server on your profile to share it.
+          This book is only on this device. Link a server on the Servers page to share it.
         </p>
       ) : (
         <ul className="book-servers__list">
@@ -260,7 +260,7 @@ export function BookServers({
                   </>
                 ) : status.state === "logged_out" ? (
                   <p className="book-servers__note">
-                    Log in to this server on your profile to sync this book.
+                    Log in to this server on the Servers page to sync this book.
                   </p>
                 ) : status.state === "unavailable" || status.state === "refused" ? (
                   <p className="book-servers__note">{status.message}</p>

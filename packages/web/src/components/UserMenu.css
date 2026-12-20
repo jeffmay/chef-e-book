@@ -41,6 +41,9 @@
   border: var(--border-width) solid var(--color-border);
   /* At least as wide as the button, so the button's right edge always lands on the dropdown's. */
   min-width: max(14vw, 100%);
+  /* Wide enough for the servers listed beneath their item where there is no hover. */
+  width: max-content;
+  max-width: 90vw;
   z-index: 20;
   display: flex;
   flex-direction: column;
@@ -56,6 +59,17 @@
 
 .user-menu-item:last-child {
   border-bottom: none;
+}
+
+/* A modal covers the header. The menu only opens over one to show why the servers failed it, and
+   then the header rises above it, with the rest of the header out of reach. */
+body:has([aria-modal="true"]) .top-nav:has(.user-menu[open]) {
+  z-index: 1002;
+}
+
+body:has([aria-modal="true"]) .top-nav:has(.user-menu[open]) .history-buttons,
+body:has([aria-modal="true"]) .top-nav:has(.user-menu[open]) .nav-menu {
+  visibility: hidden;
 }
 
 /* Hover and keyboard focus: the row goes grey (dithered on the tablet), text stays full black. */

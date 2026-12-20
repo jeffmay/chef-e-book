@@ -258,7 +258,7 @@ export function useBookServerSync(
         case "no_role":
           return "This book is already on that server, and you have no role on it there.";
         case "logged_out":
-          return "Log in to that server first (on your profile).";
+          return "Log in to that server first (on the Servers page).";
         default:
           return outcome.message;
       }

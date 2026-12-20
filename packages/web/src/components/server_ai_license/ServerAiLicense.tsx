@@ -406,8 +406,8 @@ function LinkWithCode({ uid, api, busy, run, onChanged }: PartProps) {
     <form className="server-ai-license__form" onSubmit={(e) => void link(e)}>
       <h5 className="server-ai-license__subheading">Share another book user&apos;s license</h5>
       <p className="server-ai-license__note">
-        If another of your book users has a license here, make a link code on its profile and enter
-        it here. Both then share one server user, with its licenses.
+        If another of your book users has a license here, make a link code on its Servers page and
+        enter it here. Both then share one server user, with its licenses.
       </p>
       <label htmlFor={`${uid}-link-code`}>Link code</label>
       <input

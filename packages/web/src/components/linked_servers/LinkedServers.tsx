@@ -26,7 +26,8 @@ export type LinkedServersProps = ReadonlyDeep<{
   /** The address the link form starts with (the build's server, if any). */
   defaultAddress: string;
   onSyncNow: () => void;
-  onLink: (address: string, username: string) => Promise<ServerActionError | null>;
+  /** `forAi`: whether AI requests should go to the server once linked. */
+  onLink: (address: string, username: string, forAi: boolean) => Promise<ServerActionError | null>;
   onLogIn: (server: ServerUrl) => Promise<ServerActionError | null>;
   onLogOut: (server: ServerUrl) => Promise<void>;
   onUnlink: (server: ServerUrl) => Promise<ServerActionError | null>;
@@ -40,6 +41,8 @@ export type LinkedServersProps = ReadonlyDeep<{
   apiFor?: (server: ServerUrl) => UserServerApi;
   /** Asks a server again for the user's server user. */
   onRefreshServerUser?: (server: ServerUrl) => Promise<void>;
+  /** A new value moves the focus to the link form's address, once that form is there. */
+  focusLinkRequest?: string | undefined;
 }>;
 
 /** What a server's status says to the user. */
@@ -82,9 +85,22 @@ export function LinkedServers({
   onDismissFailure,
   apiFor,
   onRefreshServerUser,
+  focusLinkRequest,
 }: LinkedServersProps) {
   const [address, setAddress] = useState(defaultAddress);
   const [name, setName] = useState(username ?? "");
+  const [forAi, setForAi] = useState(true);
+  const addressRef = useRef<HTMLInputElement>(null);
+  const focused = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    const input = addressRef.current;
+    // The form is only there once this device may link servers
+    if (focusLinkRequest === undefined || focused.current === focusLinkRequest) return;
+    if (input === null) return;
+    focused.current = focusLinkRequest;
+    input.scrollIntoView?.({ block: "center" });
+    input.focus({ preventScroll: true });
+  }, [focusLinkRequest, deviceOnAccount]);
   const [linking, setLinking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [unlinking, setUnlinking] = useState<ServerUrl | null>(null);
@@ -112,7 +128,7 @@ export function LinkedServers({
     e.preventDefault();
     setLinking(true);
     setError(null);
-    const failure = await onLink(address, name);
+    const failure = await onLink(address, name, forAi);
     if (!mounted.current) return;
     setLinking(false);
     if (failure !== null) setError(failure.message);
@@ -121,7 +137,7 @@ export function LinkedServers({
   return (
     <section className="linked-servers" aria-labelledby="linked-servers-heading">
       <h2 id="linked-servers-heading" className="linked-servers__heading">
-        Servers
+        Your servers
       </h2>
       {deviceOnAccount === false && (
         <p className="linked-servers__waiting" role="status">
@@ -256,6 +272,7 @@ export function LinkedServers({
             Server address
           </label>
           <input
+            ref={addressRef}
             id="linked-servers-address"
             className="linked-servers__input"
             type="url"
@@ -275,6 +292,15 @@ export function LinkedServers({
             autoComplete="username"
             autoCapitalize="none"
           />
+          <label className="linked-servers__choice" htmlFor="linked-servers-use-ai">
+            <input
+              id="linked-servers-use-ai"
+              type="checkbox"
+              checked={forAi}
+              onChange={(e) => setForAi(e.target.checked)}
+            />
+            Use this server for AI
+          </label>
           {linking && <p role="status">Waiting for the passkey…</p>}
           <div className="linked-servers__actions">
             <button type="submit" disabled={linking || address.trim() === "" || name.trim() === ""}>

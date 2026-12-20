@@ -76,7 +76,7 @@ describe("BookServers", () => {
     const props = renderSection([
       server({ on_server: false, access: undefined, role: undefined, status: { state: "idle" } }),
     ]);
-    props.onShare.mockResolvedValue("Log in to that server first (on your profile).");
+    props.onShare.mockResolvedValue("Log in to that server first (on the Servers page).");
     await userEvent.click(screen.getByRole("button", { name: `Put this book on ${SERVER}` }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Log in to that server first");
   });
@@ -118,7 +118,7 @@ describe("BookServers", () => {
 
   it("says to log in when the session has ended, and syncs on request", async () => {
     const props = renderSection([server({ status: { state: "logged_out" } })]);
-    expect(screen.getByText(/Log in to this server on your profile/)).toBeInTheDocument();
+    expect(screen.getByText(/Log in to this server on the Servers page/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Sync now" }));
     expect(props.onSyncNow).toHaveBeenCalled();
   });

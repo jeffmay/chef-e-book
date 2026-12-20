@@ -1,15 +1,15 @@
-import type { ServerUrl } from "@recipe-book/shared";
 import { useEffect, useId, useRef, useState } from "react";
 import type { ReadonlyDeep } from "type-fest";
 import type { AiServerChoice } from "../../hooks/useServerAiStatus.ts";
 import "./ImportAiOptions.css";
 
 export type ImportAiOptionsProps = ReadonlyDeep<{
-  /** Each linked server, and whether it can run AI for the user. */
-  choices: AiServerChoice[];
-  /** The server the AI would run on: one of the ready `choices`, or `null` when none is. */
-  server: ServerUrl | null;
-  onServerChange: (server: ServerUrl) => void;
+  /** Whether the user links any server. */
+  linked: boolean;
+  /** The server AI requests go to, and whether it can run AI; `null` when there is none. */
+  choice: AiServerChoice | null;
+  /** AI was asked for and cannot be used, with why. */
+  onFailure: (failure: { server: AiServerChoice["server"]; reason: string }) => void;
   useAi: boolean;
   organize: boolean;
   interpret: boolean;
@@ -25,13 +25,14 @@ export type ImportAiOptionsProps = ReadonlyDeep<{
 }>;
 
 /**
- * Whether to have a server's model tidy up what is imported, which of the user's linked servers to
- * ask (when more than one can), and which jobs to give it.
+ * Whether to have the chosen server's model tidy up what is imported, and which jobs to give it.
+ * The server is chosen in the header's Servers menu, which opens when AI is asked of one that
+ * cannot run it.
  */
 export function ImportAiOptions({
-  choices,
-  server,
-  onServerChange,
+  linked,
+  choice,
+  onFailure,
   useAi,
   organize,
   interpret,
@@ -43,9 +44,8 @@ export function ImportAiOptions({
   onInterpretChange,
   onContainersChange,
 }: ImportAiOptionsProps) {
-  const available = server !== null;
-  const ready = choices.filter((choice) => choice.state === "ready");
-  const checking = choices.some((choice) => choice.state === "checking");
+  const available = choice?.state === "ready";
+  const checking = choice?.state === "checking";
   const uid = useId();
   const useAiRef = useRef<HTMLInputElement>(null);
   const [askedAgain, setAskedAgain] = useState(false);
@@ -57,50 +57,42 @@ export function ImportAiOptions({
     <fieldset className="import-ai-options">
       <legend>Server AI</legend>
       <label className="import-ai-options-choice">
+        {/* A server that cannot run AI leaves this pressable, so that pressing it shows why */}
         <input
           ref={useAiRef}
           type="checkbox"
           id={`${uid}-use-ai`}
           checked={useAi && available}
-          disabled={!available}
-          onChange={(e) => onUseAiChange(e.target.checked)}
+          disabled={choice === null || checking}
+          onChange={(e) => {
+            if (choice?.state === "unusable") {
+              onFailure({ server: choice.server, reason: choice.reason });
+              return;
+            }
+            onUseAiChange(e.target.checked);
+          }}
         />
         Use server AI
       </label>
-      {choices.length === 0 && <small>Link a server on your profile to use its AI.</small>}
-      {ready.length === 0 && checking && <small role="status">Checking your servers…</small>}
-      {ready.length === 0 &&
-        choices.map((choice) =>
-          choice.state === "unusable" ? (
-            <small key={choice.server} className="import-ai-options-problem">
-              {choice.server}: {choice.reason}
-            </small>
-          ) : null,
-        )}
-      {ready.length === 1 && ready[0] !== undefined && (
-        <small>
-          On {ready[0].server}
-          {ready[0].license === null ? "" : `, licensed: ${ready[0].license}`}
+      {!linked && <small>Link a server from the Servers menu to use its AI.</small>}
+      {linked && choice === null && (
+        <small>No server is chosen for AI. Choose one in the Servers menu.</small>
+      )}
+      {choice?.state === "checking" && (
+        <small role="status" className="import-ai-options-problem">
+          Checking {choice.server}…
         </small>
       )}
-      {ready.length > 1 && (
-        <div className="import-ai-options-server">
-          <label htmlFor={`${uid}-server`}>Server</label>
-          <select
-            id={`${uid}-server`}
-            value={server ?? ""}
-            onChange={(e) => {
-              const picked = ready.find((choice) => choice.server === e.target.value);
-              if (picked !== undefined) onServerChange(picked.server);
-            }}
-          >
-            {ready.map((choice) => (
-              <option key={choice.server} value={choice.server}>
-                {choice.license === null ? choice.server : `${choice.server} (${choice.license})`}
-              </option>
-            ))}
-          </select>
-        </div>
+      {choice?.state === "unusable" && (
+        <small className="import-ai-options-problem">
+          {choice.server}: {choice.reason}
+        </small>
+      )}
+      {choice?.state === "ready" && (
+        <small className="import-ai-options-problem">
+          On {choice.server}
+          {choice.license === null ? "" : `, licensed: ${choice.license}`}
+        </small>
       )}
       {/* Stays while it is asking, so the button that was pressed keeps the focus */}
       {onRecheck !== undefined && !available && (!checking || askedAgain) && (

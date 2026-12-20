@@ -20,7 +20,7 @@ async function virtualAuthenticator(page: Page) {
 }
 
 async function linkServer(page: Page, username: string) {
-  await page.goto("/profile");
+  await page.goto("/servers");
   await page.fill("#linked-servers-address", SERVER);
   await page.fill("#linked-servers-username", username);
   await page.click('button:has-text("Link with a passkey")');
@@ -29,7 +29,7 @@ async function linkServer(page: Page, username: string) {
 
 /** Everyone on a browser shares its cookies, so a user coming back logs in to the server again. */
 async function logInAgain(page: Page) {
-  await page.goto("/profile");
+  await page.goto("/servers");
   await page.click('button:has-text("Log in")');
   await expect(page.getByText(/^Synced at /)).toBeVisible();
 }

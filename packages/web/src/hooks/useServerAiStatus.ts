@@ -4,7 +4,7 @@ import type { ReadonlyDeep } from "type-fest";
 import type { ServerAi } from "../server/serverAiClient.ts";
 import type { AiServers } from "./useAiServers.ts";
 
-/** Whether one linked server can run AI for the user now. */
+/** Whether a linked server can run AI for the user now. */
 export type AiServerChoice =
   | { server: ServerUrl; state: "checking" }
   | {
@@ -18,9 +18,9 @@ export type AiServerChoice =
   | { server: ServerUrl; state: "unusable"; reason: string };
 
 export type ServerAiStatus = {
-  /** One per linked server, in the account's order. */
-  choices: AiServerChoice[];
-  /** Asks again. Absent when no server is linked, as there is nothing to ask. */
+  /** The server AI requests go to, and whether it can run AI now; `null` when there is none. */
+  choice: AiServerChoice | null;
+  /** Asks again. Absent when there is no server to ask. */
   recheck?: () => void;
 };
 
@@ -51,7 +51,11 @@ async function checkServer(ai: ServerAi, signal: AbortSignal): Promise<AiServerC
   const mine = await ai.serverUser();
   if (!mine.ok) {
     return mine.reason === "logged_out"
-      ? { server, state: "unusable", reason: "Log in to it again on your profile to use its AI." }
+      ? {
+          server,
+          state: "unusable",
+          reason: "Log in to it again from the Servers menu to use its AI.",
+        }
       : unusable(server, mine.message);
   }
   const user = mine.value.server_user;
@@ -59,7 +63,7 @@ async function checkServer(ai: ServerAi, signal: AbortSignal): Promise<AiServerC
     return {
       server,
       state: "unusable",
-      reason: "You have no Server AI license there. Ask for one on your profile.",
+      reason: "You have no Server AI license there. Ask for one on the Servers page.",
     };
   }
   const license = user.licenses
@@ -76,33 +80,36 @@ function unusable(server: ServerUrl, message: string): AiServerChoice {
 }
 
 /**
- * Whether each linked server can run AI for the user, asked when mounted and again on `recheck`.
- * Each server's answer shows as soon as it comes.
+ * Whether the server AI requests go to can run AI for the user, asked when mounted, when that
+ * server changes or comes back, and on `recheck`.
  */
 export function useServerAiStatus(aiServers: ReadonlyDeep<AiServers>): ServerAiStatus {
-  const { servers, aiFor } = aiServers;
-  const [answers, setAnswers] = useState<ReadonlyMap<ServerUrl, AiServerChoice>>(new Map());
+  const { active, aiFor, reconnections } = aiServers;
+  const [answer, setAnswer] = useState<AiServerChoice | null>(null);
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
+    if (active === undefined) return;
     const controller = new AbortController();
-    for (const server of servers) {
-      void checkServer(aiFor(server), controller.signal).then((choice) => {
-        if (!controller.signal.aborted) setAnswers((prev) => new Map(prev).set(server, choice));
-      });
-    }
+    void checkServer(aiFor(active), controller.signal).then((choice) => {
+      if (!controller.signal.aborted) setAnswer(choice);
+    });
     return () => controller.abort();
-  }, [servers, aiFor, attempt]);
+  }, [active, aiFor, reconnections, attempt]);
 
   const recheck = useCallback(() => {
-    setAnswers(new Map());
+    setAnswer(null);
     setAttempt((previous) => previous + 1);
   }, []);
 
-  const choices = useMemo(
-    () =>
-      servers.map((server): AiServerChoice => answers.get(server) ?? { server, state: "checking" }),
-    [servers, answers],
+  const choice = useMemo(
+    (): AiServerChoice | null =>
+      active === undefined
+        ? null
+        : answer?.server === active
+          ? answer
+          : { server: active, state: "checking" },
+    [active, answer],
   );
-  return { choices, ...(servers.length > 0 && { recheck }) };
+  return { choice, ...(active !== undefined && { recheck }) };
 }

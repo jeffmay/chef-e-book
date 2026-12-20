@@ -45,7 +45,7 @@ test("links a server from one device and approves a second", async ({ browser })
   const laptop = await newPage(laptopContext);
   const laptopKeys = await virtualAuthenticator(laptop);
   await addUserAndBook(laptop, "Ada");
-  await laptop.goto("/profile");
+  await laptop.goto("/servers");
   await laptop.fill("#linked-servers-address", SERVER);
   await laptop.fill("#linked-servers-username", username);
   await laptop.click('button:has-text("Link with a passkey")');
@@ -73,11 +73,10 @@ test("links a server from one device and approves a second", async ({ browser })
   // The account came over: the tablet opens as Ada, at the book picker.
   await tablet.fill("#select-book-name", "Kitchen");
   await tablet.click('button:has-text("Create book")');
-  await tablet.goto("/profile");
+  await tablet.goto("/servers");
   await expect(
     tablet.getByText("This device is waiting for approval.", { exact: false }),
   ).toBeVisible();
-  await expect(tablet.locator("#profile-name-input")).toHaveValue("Ada");
 
   // Back on the laptop, the tablet asks to join; approving it lets the tablet change the account.
   await laptop.click('button:has-text("Sync now")');
@@ -90,6 +89,8 @@ test("links a server from one device and approves a second", async ({ browser })
   await expect(
     tablet.getByText("This device is waiting for approval.", { exact: false }),
   ).toBeHidden();
+  await tablet.goto("/profile");
+  await expect(tablet.locator("#profile-name-input")).toHaveValue("Ada");
   await tablet.fill("#profile-name-input", "Ada L.");
   await tablet.click('button:has-text("Save name")');
   await expect(tablet.getByText("Name saved.")).toBeVisible();

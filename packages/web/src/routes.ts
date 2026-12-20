@@ -20,5 +20,6 @@ export default [
   route("settings", "routes/settings.tsx"),
   route("sessions/:session_id", "routes/sessions.$session_id.tsx"),
   route("profile", "routes/profile.tsx"),
+  route("servers", "routes/servers.tsx"),
   ...ignoreDevToolsRoutes,
 ] satisfies RouteConfig;

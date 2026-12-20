@@ -25,6 +25,7 @@ import { UserMenu } from "./components/UserMenu.tsx";
 import { UserContext, useCurrentUser, type UserContextValue } from "./contexts/userContext.ts";
 import { useDeviceUsers, type DeviceUsersStore } from "./hooks/useDeviceUsers.ts";
 import { SERVER_URL } from "./config.ts";
+import type { ServersState } from "./routes/serversState.ts";
 import { BookServersContext } from "./contexts/bookServersContext.ts";
 import { useBookServerSync } from "./hooks/useBookServerSync.ts";
 import { useServerBookList } from "./hooks/useServerBookList.ts";
@@ -158,6 +159,19 @@ function AuthenticatedShell({
                   licensed={servers.licensed ?? user.licensed === true}
                   onProfile={() => void navigate("/profile")}
                   onSwitchUser={switchUser}
+                  servers={{
+                    servers: servers.servers,
+                    aiServer: servers.aiServer,
+                    onOpen: () => void navigate("/servers"),
+                    onConnectNew: () =>
+                      void navigate("/servers", {
+                        state: { linkServer: true } satisfies ServersState,
+                      }),
+                    onUseForAi: servers.setAiServer,
+                    onConnect: servers.connect,
+                  }}
+                  serversRequests={servers.menuRequests}
+                  onClose={servers.clearErrors}
                 />
               </div>
             </header>

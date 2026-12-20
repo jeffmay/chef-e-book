@@ -12,10 +12,23 @@ const ADA = fixedId(UserId, "ada");
 const ONE = ServerUrl.type.assert("https://one.example.com");
 const TWO = ServerUrl.type.assert("https://two.example.com");
 
+const reportAiFailure = vi.fn<(server: ServerUrl, message: string) => void>();
+
 /** A signed-in user linking `servers`, whose APIs are fake servers. */
-function userWith(servers: LinkedServer[], apiFor: (server: ServerUrl) => UserServerApi) {
+function userWith(
+  servers: LinkedServer[],
+  apiFor: (server: ServerUrl) => UserServerApi,
+  changes: Partial<LinkedServersStore> = {},
+) {
   const store: LinkedServersStore = {
     servers,
+    aiServer: servers[0]?.server,
+    setAiServer: () => {},
+    connect: async () => {},
+    reconnections: 0,
+    reportAiFailure,
+    menuRequests: 0,
+    clearErrors: () => {},
     licensed: undefined,
     refreshServerUser: async () => {},
     apiFor,
@@ -26,6 +39,7 @@ function userWith(servers: LinkedServer[], apiFor: (server: ServerUrl) => UserSe
     unlinkServer: async () => null,
     approveDevice: async () => null,
     declineDevice: async () => null,
+    ...changes,
   };
   const value: UserContextValue = {
     user: {
@@ -61,6 +75,26 @@ describe("useAiServers", () => {
 
     expect(result.current.servers).toEqual([]);
     expect(() => result.current.aiFor(ONE)).toThrow("There is no user to run server AI for.");
+  });
+
+  it("says which server AI goes to and when one comes back, and reports failures", () => {
+    const apiFor = (server: ServerUrl) => fakeUserServer(server).api;
+    let value = userWith([linked(ONE, 1), linked(TWO, 1)], apiFor, { aiServer: TWO });
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <UserContext.Provider value={value}>{children}</UserContext.Provider>
+    );
+    const { result, rerender } = renderHook(() => useAiServers(), { wrapper });
+
+    expect(result.current).toMatchObject({ active: TWO, reconnections: 0 });
+    result.current.reportFailure(TWO, "Its model is off.");
+    expect(reportAiFailure).toHaveBeenCalledExactlyOnceWith(TWO, "Its model is off.");
+
+    value = userWith([linked(ONE, 1), linked(TWO, 1)], apiFor, {
+      aiServer: ONE,
+      reconnections: 1,
+    });
+    rerender();
+    expect(result.current).toMatchObject({ active: ONE, reconnections: 1 });
   });
 
   it("lists the user's linked servers, and keeps one AI for each", async () => {

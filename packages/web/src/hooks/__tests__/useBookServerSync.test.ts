@@ -159,7 +159,7 @@ describe("useBookServerSync", () => {
     const { result } = render(doc, ADA.user_id, deps);
     await waitFor(() => expect(result.current.servers[0]?.status).toEqual({ state: "logged_out" }));
     expect(await result.current.shareTo(SERVER)).toBe(
-      "Log in to that server first (on your profile).",
+      "Log in to that server first (on the Servers page).",
     );
   });
 

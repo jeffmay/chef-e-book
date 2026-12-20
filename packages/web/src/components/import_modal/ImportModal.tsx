@@ -29,13 +29,13 @@ import {
   getRecipeFoldersFlat,
   type ServerUrl,
 } from "@recipe-book/shared";
-import { useCallback, useMemo, useState, type ChangeEvent } from "react";
+import { useCallback, useEffect, useMemo, useState, type ChangeEvent } from "react";
 import type { ReadonlyDeep } from "type-fest";
 import { useBookDoc } from "../../contexts/docContext.ts";
 import { useOptionalBookUndo } from "../../contexts/undoContext.ts";
 import { useBookImport } from "../../hooks/useBookImport.ts";
 import { useAiServers } from "../../hooks/useAiServers.ts";
-import { useServerAiStatus } from "../../hooks/useServerAiStatus.ts";
+import { besideServerName, useServerAiStatus } from "../../hooks/useServerAiStatus.ts";
 import {
   type BookRegistryEntry,
   readBookRegistry,
@@ -125,12 +125,9 @@ export function ImportModal({ scope, onClose, start, onOpenRecipe }: ImportModal
   /** What the AI skipped, among what was imported. */
   const [appliedSkipped, setAppliedSkipped] = useState<SkippedRow[]>([]);
   const aiServers = useAiServers();
-  const { choices: aiChoices, recheck: recheckAi } = useServerAiStatus(aiServers);
-  /** The server picked from several that can run AI; the first ready one otherwise. */
-  const [aiServerPick, setAiServerPick] = useState<ServerUrl | null>(null);
-  const readyAi = aiChoices.flatMap((choice) => (choice.state === "ready" ? [choice] : []));
-  const aiChoice = readyAi.find((choice) => choice.server === aiServerPick) ?? readyAi[0] ?? null;
-  /** The server the AI step runs on, and whether it runs jobs, as chosen when it started. */
+  const { choice: aiChoice, recheck: recheckAi } = useServerAiStatus(aiServers);
+  const readyAi = aiChoice?.state === "ready" ? aiChoice : null;
+  /** The server the AI step runs on, and whether it runs jobs. */
   const [aiRun, setAiRun] = useState<{ server: ServerUrl; jobs: boolean } | null>(null);
   // Always asked for, never assumed. For a recipe from the web all the tasks apply, so they come
   // ticked under the box that turns the AI on.
@@ -155,7 +152,25 @@ export function ImportModal({ scope, onClose, start, onOpenRecipe }: ImportModal
    * Whether to stop at the options for the AI's sake: whenever the user links a server, so that
    * one which cannot run AI for them can say why and be asked again.
    */
-  const offerAi = recheckAi !== undefined;
+  const offerAi = aiServers.servers.length > 0;
+  const { reportFailure } = aiServers;
+  const reportAiFailure = useCallback(
+    (server: ServerUrl, message: string) =>
+      reportFailure(server, besideServerName(server, message)),
+    [reportFailure],
+  );
+  // A run follows the server AI requests go to, once that one is ready
+  if (step === "ai" && readyAi !== null && aiRun !== null && readyAi.server !== aiRun.server) {
+    setAiRun({ server: readyAi.server, jobs: readyAi.status.jobs === true });
+  }
+  // Another server chosen during a run, which cannot run it, says why
+  const otherUnusable =
+    step === "ai" && aiChoice?.state === "unusable" && aiChoice.server !== aiRun?.server
+      ? aiChoice
+      : null;
+  useEffect(() => {
+    if (otherUnusable !== null) reportFailure(otherUnusable.server, otherUnusable.reason);
+  }, [otherUnusable, reportFailure]);
 
   const books = useMemo<BookRegistryEntry[]>(() => {
     const activeId = getBookMeta(doc)?.id;
@@ -336,9 +351,9 @@ export function ImportModal({ scope, onClose, start, onOpenRecipe }: ImportModal
     setRejected(new Set());
     setEdits({});
     setSuggestions(null);
-    const asking = useAi && aiChoice !== null;
+    const asking = useAi && readyAi !== null;
     setAiRun(
-      aiChoice === null ? null : { server: aiChoice.server, jobs: aiChoice.status.jobs === true },
+      readyAi === null ? null : { server: readyAi.server, jobs: readyAi.status.jobs === true },
     );
     const book = asking ? readExportSource(doc) : null;
     const organizing =
@@ -488,9 +503,9 @@ export function ImportModal({ scope, onClose, start, onOpenRecipe }: ImportModal
         onClose={onClose}
       >
         <ImportAiOptions
-          choices={aiChoices}
-          server={aiChoice?.server ?? null}
-          onServerChange={setAiServerPick}
+          linked={offerAi}
+          choice={aiChoice}
+          onFailure={({ server, reason }) => reportFailure(server, reason)}
           useAi={useAi}
           organize={organize}
           interpret={interpret}
@@ -514,6 +529,7 @@ export function ImportModal({ scope, onClose, start, onOpenRecipe }: ImportModal
         work={aiWork}
         ai={aiServers.aiFor(aiRun.server)}
         jobs={aiRun.jobs}
+        onFailure={(message) => reportAiFailure(aiRun.server, message)}
         book={{ id: meta?.id ?? "", ...(meta?.name !== undefined && { name: meta.name }) }}
         onDone={(found) => {
           setSuggestions({

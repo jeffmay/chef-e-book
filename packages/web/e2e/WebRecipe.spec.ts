@@ -92,7 +92,7 @@ test("a linked server reads the page when the app's own host does not forward to
     },
   });
   await openBook(page);
-  await page.goto("/profile");
+  await page.goto("/servers");
   await page.fill("#linked-servers-address", ADMIN_E2E.server);
   await page.fill("#linked-servers-username", `ada-${Date.now().toString(36)}`);
   await page.click('button:has-text("Link with a passkey")');

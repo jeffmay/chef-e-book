@@ -145,6 +145,7 @@ recipe-book/
 │   │           ├── recipes.$recipe_id.v.$version_id.tsx   # /recipes/:recipe_id/v/:version_id
 │   │           ├── sessions.$session_id.tsx               # /sessions/:session_id
 │           ├── settings.tsx                           # /settings (book settings)
+│   │           ├── servers.tsx                            # /servers (linked servers; see Servers menu and page)
 │   │           └── profile.tsx                            # /profile (user name, short password)
 │   ├── server/        # Node.js sync server (Yjs document store per user) + Ollama AI endpoints
 │   └── admin/         # Admin database (Postgres/PGlite): server users, grants, groups, licenses, AI jobs
@@ -183,7 +184,27 @@ The sync server runs a local language model through Ollama (`packages/server/src
 - `middleware/cors.ts` allows only the `CORS_ORIGINS` web origins. It is not authentication (see Server Authentication).
 - The request and response shapes both sides validate live in `packages/shared/src/ai/`.
 - **The web app runs AI on one of the user's linked servers**, through that server's `UserServerApi` (its session cookies, `X-Chefe-User`, one refresh on 401; `aiStatus`, `startAiJob`, `finishAiJob`, `organizeIngredients`, `interpretInstructions`, each taking an `AbortSignal`). `serverAi(api)` (`server/serverAiClient.ts`) wraps it as a `ServerAi` whose calls never reject: each returns a `ServerResult` whose failure carries the server's `AiFailureReason` (or `logged_out` for a 401, `invalid_output` for an answer it cannot read). `useAiServers()` gives the linked servers and `aiFor(server)` (none outside a signed-in shell; `LinkedServersStore.apiFor` underneath). `useServerAiStatus(aiServers)` gives one `AiServerChoice` per server (`checking | ready | unusable` with the reason, which the import dialog shows after the server's name, so `besideServerName` turns this app's own "<server> could not be reached: …" or "<server> answered 502." into "It …" and logs the detail): `/ai/status` (which says `jobs` and `license_required`) and, when a license is required, the server user's licenses; `recheck` asks again and is absent with no linked server. `VITE_SERVER_URL` is now only the default address in the link form.
-- **The import dialog** stops at its options whenever the user links a server, so a server that cannot run AI says why ("Check again" asks again). Several ready servers give a "Server" `<select>`; one says which it is. `ImportAiProgress` starts one job per kind of work on a server with `jobs` (for the book's id and name), names it on every step, and finishes it when that work is done or the dialog moves on (failed after an error). A `paused` answer shows "Paused on <server>" and asks again every `PAUSED_RETRY_MS` (15 s); `stopped`, `unlicensed` and `over_limit` end the run (Retry disabled; Skip and Back still work). Tests mock `hooks/useAiServers.ts` (`ImportModalAi.test.tsx`), or use `fakeUserServer`'s `ai` (`server/__tests__/fakeServerAi.ts`: `settings`, `pause`/`resume`/`stop`, `grantLicense` on the fake server).
+- **AI requests go to one linked server** (every server is still synced with). The choice is
+  device-local, per user (`storage/aiServerChoice.ts`, `chefe_ai_server_<user_id>`,
+  `{ server: ServerUrl | null }`): before any choice, or once the chosen server is unlinked, it is
+  the first linked one; `null` means none was wanted. It is set by "Use this server for AI" (ticked
+  by default) when linking, and by "Use for AI" in the Servers menu. `useLinkedServers` gives it as
+  `aiServer` / `setAiServer`, and `useAiServers()` as `active`. `useServerAiStatus(aiServers)` asks
+  only that server, giving its `AiServerChoice` (`checking | ready | unusable`, or `null` with no AI
+  server), and asks again when the server changes or comes back (`reconnections`) and on `recheck`.
+- **The import dialog** stops at its options whenever the user links a server, saying which server
+  would run the AI, or why it cannot ("Check again" asks again). "Use server AI" stays pressable for
+  a server that cannot run it, and pressing it opens the Servers menu with the reason (so does any
+  failure during a run; a pause is not one): `reportFailure` on `useAiServers`, which is
+  `reportAiFailure` on the store. `ImportAiProgress` starts one job per kind of work on a server with
+  `jobs` (for the book's id and name), names it on every step, and finishes it when that work is done
+  or the dialog moves on (failed after an error). A `paused` answer shows "Paused on <server>" and
+  asks again every `PAUSED_RETRY_MS` (15 s); `stopped`, `unlicensed` and `over_limit` end the run
+  (Retry disabled; Skip and Back still work). Choosing another server in the menu during the run
+  carries on there (the failed server's job is finished as failed), keeping the answers so far.
+  Tests mock `hooks/useAiServers.ts` (`ImportModalAi.test.tsx`), or use `fakeUserServer`'s `ai`
+  (`server/__tests__/fakeServerAi.ts`: `settings`, `pause`/`resume`/`stop`, `grantLicense` on the
+  fake server).
 - **A single failure never stops a run.** The organize and interpret prompts skip what times out or answers unusably (`isSkippable` in `ai/skippable.ts`; a failed batch of ingredients is asked again one by one) and return its ids as `skipped`; `unavailable` still fails the request. `maxTokens` caps every answer (`num_predict`) so a repeating model is cut off long before `AI_TIMEOUT_MS`, thinking is off, and the one retry samples differently. The default model is `gemma4`; the measurements are in `docs/server-ai.md`.
 - **The AI only suggests.** The model runs ahead of planning, its answers are plain data, and a pure function applies the accepted ones to a copy of the export before `planImport` sees it. A slow or failed model can never leave a half-written import.
 
@@ -563,10 +584,11 @@ unavailable`). A refusal is recorded on the account as a `SyncFailure` (written 
 - **A new device** joins from "Log in from a server" on the user picker (`joinFromServer`,
   `useDeviceUsers().joinUser`): a passkey login, a new key (`newDeviceKey`), the account stored here
   (`adoptDeviceUser`) and a signed `DeviceRequest`. `useUserAccount().deviceOnAccount` is false until
-  another device approves it; `signAccountChanges` refuses to sign until then, and the profile says
-  so. While the account is still loading the profile passes `LinkedServers` `deviceOnAccount`
+  another device approves it; `signAccountChanges` refuses to sign until then, and the Servers page
+  says so. While the account is still loading the Servers page passes `LinkedServers` `deviceOnAccount`
   `undefined`, which shows neither the waiting note nor linking and unlinking.
-- The profile page's "Servers" section is `LinkedServers` (`components/linked_servers/`).
+- The Servers page (`/servers`) shows `LinkedServers` (`components/linked_servers/`); see
+  Servers Menu and Page.
 - **Server AI licenses.** After each sync that works, `useLinkedServers` asks the server for the
   user's server user (`GET /server-user`; a 404 means the server has none) and keeps it on the
   `LinkedServer` as `server_user` (`undefined` until known, forgotten on logging out). Any other failure sets `server_user_error` in its place, so an earlier answer is not shown as current; `ServerAiLicense` shows it (`serverUserError`) with "Check again" until a check works.
@@ -584,6 +606,25 @@ unavailable`). A refusal is recorded on the account as a `SyncFailure` (written 
 - A component that ignores results after unmounting sets its `mounted` ref in an effect on every
   mount, not only in the `useRef` initial value: StrictMode mounts, unmounts and mounts again, and a
   ref left `false` drops every later result (and leaves buttons disabled).
+
+### Servers Menu and Page
+
+- **The header's user menu** has a "Servers" item (`ServersMenu`, `components/servers_menu/`):
+  pressing it opens `/servers`. Its list flies out to the left on hover or keyboard focus, and stays
+  open beneath it where there is no hover (touch, mobile view), like "Switch Books". Each linked
+  server shows its address, "⚡️" when AI requests go to it, "Connected" / "Not connected" /
+  "Connecting…" (while syncing, `last_status`), the last errors, "Use for AI", and "Connect" or
+  "Retry" (`connect(server)`: logs in when there is no session, straight from the press as a passkey
+  needs, else syncs again). "🔌 Connect to Server" opens `/servers` with
+  `location.state.linkServer` (`routes/serversState.ts`), which focuses the link form's address.
+- **Errors in the menu** are `LinkedServer.error` (the last sync or log in; a sync that works clears
+  it) and `ai_error` (why AI failed; kept through syncs). Closing the user menu forgets both
+  (`clearErrors`).
+- **The menu opens itself** each time `menuRequests` goes up (`reportAiFailure`): it takes the focus,
+  so Escape closes it and gives the focus back, and it rises above a modal that is showing (CSS in
+  `UserMenu.css`, which hides the rest of the header meanwhile). It also syncs that server, to say
+  whether it is still connected. Leaving for the Servers page from there closes an open dialog with
+  the page it was on.
 
 ### Book Sync (`useBookServerSync`)
 
@@ -1174,6 +1215,7 @@ Dashboard's, and the bulk recipe page's header, root and folder rows), before th
 - "Switch Books" menu item (in the "☰" dropdown, under Recipes and Ingredients): leaves the open book for the book picker; the device's books are listed beneath it as indented items (the open one marked "✔︎"), and choosing one opens it directly (see Books on This Device). Where the device can hover (`@media (hover: hover)`: a mouse, or the Wacom EMR pen) the books fly out to the left of the item (the "☰" menu sits at the right of the header, to the left of the user menu, and its dropdown opens leftwards from the right edge), top-aligned with it, on hover or keyboard focus, and the item shows a "◂" to say so; where it cannot (touch, or mobile view), the list stays open beneath it with a vertical grey bar down its left edge to indent the rows, so no book is reachable only by hovering
 - **Menu look** (`NavMenu.css`, `UserMenu.css`): where the device can hover, every menu row goes grey (`--color-checked`, dithered on the tablet, text kept black) on hover or keyboard focus, and "Switch Books" stays grey while one of its books is hovered. An open menu draws a box around its "☰" / user-name button with no bottom edge, joined to the dropdown: the button always has a (transparent while closed) border so opening never moves the header, the open box swaps its bottom border for padding, and the dropdown rises one border-width so its top edge is hidden under the button (which sits above it with a white background), so the button's sides run straight into the dropdown's right border. The user dropdown is at least as wide as its button so the two right edges always meet
 - "Book Settings" menu item (between Ingredients and Switch Books): opens `/settings` (see Books on This Device)
+- The user menu holds "Profile settings", "Servers" (see Servers Menu and Page) and "Switch user"
 - "↩ Undo" button: undoes the last edit to the open book (see Undo); when there is nothing to undo it reads "✕ Undo" and is disabled, with a grey (dithered) background and the text kept full black
 - "↪ Redo" button, beside Undo: redoes the last undone step (see Undo); it reads "✕ Redo" and is disabled, styled like Undo, when there is nothing to redo, and the keyboard shortcuts listed under Undo do the same
 
