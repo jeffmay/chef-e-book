@@ -85,6 +85,8 @@ The `datasets/` folder is git-ignored: the raw scraped data and the files genera
 
 Sends a pull request's diff and this file to a model on OpenRouter and posts the answer as a comment. It runs when a pull request from this repository is opened or marked ready, when an owner, member or collaborator starts a comment with `/review` (the rest is guidance), and by hand. It replaced a third-party action whose model had a shell: a stranger's comment made it publish the API key. So **the model gets no tools**, only the step that sends the prompt has `OPENROUTER_API_KEY`, nothing from the pull request is checked out or run, and no third-party actions are used. When the first model (`MODEL`) does not answer, `FALLBACK_MODEL` is asked. Comment-triggered runs use the copy of the workflow on `main`.
 
+`/opencode` (`opencode.yml`) does give its model a shell, so it is limited to the same people, has a read-only token, and must never be given a secret.
+
 ## Rules
 
 - ALWAYS use relative paths over absolute paths to avoid needing to prompt me for access.
