@@ -59,6 +59,13 @@ export default defineConfig([
     },
   },
   {
+    files: ["scripts/**/*.mjs"],
+    languageOptions: {
+      sourceType: "module",
+      globals: globals.node,
+    },
+  },
+  {
     ignores: ["**/build/**", "**/dist/**", "**/node_modules/**", "graphify-out/**"],
   },
 ]);
