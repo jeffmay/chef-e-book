@@ -43,7 +43,7 @@ jobs:
         startsWith(github.event.comment.body, '/review') &&
         contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association)
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 40
     permissions:
       contents: read
       pull-requests: write
@@ -53,7 +53,6 @@ jobs:
       - name: Write the prompt
         env:
           GH_TOKEN: ${{ github.token }}
-          MODEL: nvidia/nemotron-3.5-super-vl:free
           GUIDANCE: ${{ github.event.comment.body }}
           INSTRUCTIONS: |
             You review pull requests. Report real problems only: bugs, security holes, lost data,
@@ -86,7 +85,6 @@ jobs:
           jq -n --rawfile rules rules.md --rawfile diff diff.txt --slurpfile pr pr.json '
             1200000 as $max |
             {
-              model: $ENV.MODEL,
               messages: [
                 { role: "system", content: $ENV.INSTRUCTIONS },
                 { role: "user", content: ({
@@ -103,32 +101,40 @@ jobs:
       - name: Ask the model
         env:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          MODEL: nvidia/nemotron-3.5-super-vl:free
+          FALLBACK_MODEL: z-ai/glm-5.3:free
         run: |
           if [ -z "$OPENROUTER_API_KEY" ]; then
             echo "::error::The OPENROUTER_API_KEY secret is not set."
             exit 1
           fi
-          # Free models are often busy, so try three times.
-          for wait in 0 30 90; do
-            sleep "$wait"
+          # Free models are often busy or down, so ask each in turn, then both again after a minute.
+          for attempt in 1 2 3 4; do
+            case "$attempt" in
+              1 | 3) model=$MODEL ;;
+              *) model=$FALLBACK_MODEL ;;
+            esac
+            if [ "$attempt" = 3 ]; then sleep 60; fi
             echo '{}' > response.json
-            status=$(curl --silent --show-error --max-time 600 \
+            jq --arg model "$model" '. + { model: $model }' request.json > attempt.json
+            status=$(curl --silent --show-error --max-time 540 \
               --header "Authorization: Bearer $OPENROUTER_API_KEY" \
               --header "Content-Type: application/json" \
-              --data-binary @request.json \
+              --data-binary @attempt.json \
               --output response.json --write-out '%{http_code}' \
               https://openrouter.ai/api/v1/chat/completions) || status=000
             # OpenRouter can also answer 200 with an error, or with no text.
             if [ "$status" = 200 ] &&
               jq -er '.choices[0].message.content // "" | select(test("\\S")) | .[0:60000]' response.json > review.md; then
+              printf '\n_Reviewed by `%s`._\n' "$model" >> review.md
               exit 0
             fi
-            echo "HTTP $status: $(jq -c '{ error, finish_reason: .choices[0].finish_reason? }' response.json || echo 'not JSON')"
+            echo "$model: HTTP $status: $(jq -c '{ error, finish_reason: .choices[0].finish_reason? }' response.json || echo 'not JSON')"
             case "$status" in
-              400 | 401 | 402 | 403 | 404) break ;; # asking again will not help
+              401 | 402) break ;; # the key or the account: no model will answer
             esac
           done
-          echo "::error::The model did not produce a review. The lines above say why."
+          echo "::error::Neither model produced a review. The lines above say why."
           exit 1
 
       - name: Post the review
