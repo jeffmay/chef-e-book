@@ -45,7 +45,7 @@ npm install
 npm run setup
 ```
 
-`npm run setup` runs `scripts/setup.sh`, which installs `uv` (if missing) and then `uv tool install graphifyy`. The `graphify` command is used to maintain the knowledge graph at `graphify-out/`.
+`npm run setup` runs `scripts/setup.sh`, which installs `uv` (if missing) and then `uv tool install --python 3.12 --upgrade graphifyy` (pinned because tree-sitter has no wheels for the newest Pythons; override with `GRAPHIFY_PYTHON`). It supports Linux, WSL and macOS; on Windows run it from WSL, because plain `bash` there is the WSL launcher. The `graphify` command is used to maintain the knowledge graph at `graphify-out/`.
 
 ### Dependency notes
 
