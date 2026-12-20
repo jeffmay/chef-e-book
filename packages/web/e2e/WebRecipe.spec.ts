@@ -60,4 +60,18 @@ test("a recipe is read from a web page by a linked server, imported, and opened"
   await expect(page).toHaveURL(/\/recipes\/[^/]{12}$/);
   await expect(page.getByRole("heading", { name: "Banana Bread" })).toBeVisible();
   await expect(page.getByText("Mash the bananas into the flour.")).toBeVisible();
+
+  // The recipes page's import dialog reads web pages too, and knows the recipe it has just made
+  await page.getByLabel("Navigation menu").click();
+  await page.getByRole("link", { name: "Recipes" }).click();
+  await page.getByRole("button", { name: "Import recipes" }).click();
+  const importing = page.getByRole("dialog", { name: "Import recipes" });
+  await importing.getByRole("radio", { name: "From a web page (URL)" }).check();
+  await importing.getByLabel("Address").fill(RECIPE_PAGE);
+  await importing.getByLabel("Address").press("Enter");
+  await expect(importing.getByRole("checkbox", { name: "Use server AI" })).not.toBeChecked();
+  await importing.getByRole("button", { name: "Next" }).click();
+  // Read again without AI, the page gives the version the book already has: nothing to import
+  await expect(importing).toContainText("Banana Bread");
+  await expect(importing.getByRole("button", { name: "Import", exact: true })).toBeDisabled();
 });

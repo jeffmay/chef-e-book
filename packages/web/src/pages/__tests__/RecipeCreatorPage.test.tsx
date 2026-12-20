@@ -1,7 +1,6 @@
 import {
   assertDefined,
   createRecipeFolder,
-  DeviceId,
   ensureBookMeta,
   fixedId,
   getRecipes,
@@ -17,9 +16,10 @@ import { MemoryRouter } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 import { BookDocContext } from "../../contexts/docContext.ts";
-import { UserContext, type UserContextValue } from "../../contexts/userContext.ts";
-import type { LinkedServer, LinkedServersStore } from "../../hooks/useLinkedServers.ts";
+import { UserContext } from "../../contexts/userContext.ts";
+import type { LinkedServer } from "../../hooks/useLinkedServers.ts";
 import { fakeUserServer } from "../../server/__tests__/fakeUserServer.ts";
+import { linkedServer, userWithServers } from "../../server/__tests__/userWithServers.ts";
 import { flushAsyncEffects } from "../../testUtils.ts";
 import { RecipeCreatorPage, type RecipeCreatorPageProps } from "../RecipeCreatorPage.tsx";
 
@@ -55,52 +55,6 @@ beforeEach(() => {
   main.pages.set(PAGE, RECIPE);
 });
 
-const linked = (server: ServerUrl, state: "idle" | "logged_out" = "idle"): LinkedServer => ({
-  server,
-  status: { state },
-  device_requests: [],
-});
-
-/** A signed-in user with these servers; nothing else about them is read here. */
-function userWith(
-  servers: LinkedServer[],
-  apiFor: (server: ServerUrl) => UserServerApi,
-): UserContextValue {
-  const never = () => Promise.reject(new Error("not used here"));
-  const store: LinkedServersStore = {
-    servers,
-    licensed: undefined,
-    apiFor,
-    syncNow: never,
-    refreshServerUser: never,
-    linkServer: never,
-    logIn: never,
-    logOut: never,
-    unlinkServer: never,
-    approveDevice: never,
-    declineDevice: never,
-  };
-  return {
-    user: {
-      id: ADA,
-      name: "Ada",
-      device_id: fixedId(DeviceId, "tablet"),
-      has_short_password: false,
-      created_at: 1,
-      last_used_at: 1,
-    },
-    doc: new Y.Doc(),
-    account: undefined,
-    deviceOnAccount: true,
-    syncFailures: [],
-    dismissSyncFailure: () => {},
-    rename: never,
-    setShortPassword: never,
-    switchUser: () => {},
-    servers: store,
-  };
-}
-
 async function setup(
   options: {
     servers?: LinkedServer[];
@@ -108,13 +62,13 @@ async function setup(
     props?: Partial<RecipeCreatorPageProps>;
   } = {},
 ) {
-  const servers = options.servers ?? [linked(MAIN)];
+  const servers = options.servers ?? [linkedServer(MAIN)];
   const apiFor =
     options.apiFor ?? ((server: ServerUrl) => (server === MAIN ? main.api : other.api));
   const handlers = { onBlank: vi.fn(), onOpenRecipe: vi.fn(), onBack: vi.fn() };
   const view = render(
     <MemoryRouter>
-      <UserContext.Provider value={userWith(servers, apiFor)}>
+      <UserContext.Provider value={userWithServers(ADA, servers, apiFor)}>
         <BookDocContext.Provider value={{ doc, whenSynced: Promise.resolve() }}>
           <RecipeCreatorPage {...handlers} {...options.props} />
         </BookDocContext.Provider>
@@ -231,7 +185,9 @@ describe("RecipeCreatorPage", () => {
 
   it("offers a choice of servers only when there are several, and skips a logged-out one", async () => {
     other.pages.set(PAGE, { ...RECIPE, title: "Other Bread" });
-    const { user } = await setup({ servers: [linked(MAIN, "logged_out"), linked(OTHER)] });
+    const { user } = await setup({
+      servers: [linkedServer(MAIN, "logged_out"), linkedServer(OTHER)],
+    });
 
     const choice = screen.getByLabelText("Read it with");
     expect(choice).toHaveValue(OTHER);
@@ -264,14 +220,14 @@ describe("RecipeCreatorPage", () => {
       return { asked, answer: () => answer(), apiFor: () => ({ ...main.api, extractRecipe }) };
     }
 
-    it("says so, and Cancel drops the answer", async () => {
+    it("says so, and Stop drops the answer", async () => {
       const slow = slowServer();
       const { user } = await setup({ apiFor: slow.apiFor });
       await get(user, PAGE);
 
       expect(screen.getByRole("status")).toHaveTextContent("Reading the page…");
       expect(screen.getByRole("button", { name: "Get the recipe" })).toBeDisabled();
-      await user.click(screen.getByRole("button", { name: "Cancel" }));
+      await user.click(screen.getByRole("button", { name: "Stop" }));
       expect(slow.asked[0]?.aborted).toBe(true);
       await act(async () => slow.answer());
 

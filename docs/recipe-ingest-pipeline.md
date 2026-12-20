@@ -53,7 +53,9 @@ The reader is the only stage that knows where recipes came from. Everything afte
 
 A web page is read ahead of the run, because reading it takes a network call: the sync server's
 `POST /recipes/extract` asks JustTheRecipe for the page and turns its JSON into a `RecipeCandidate`
-(`ingest/web/justTheRecipe.ts`), and `buildWebRecipeExport` runs the default pipeline on it.
+(`ingest/web/justTheRecipe.ts`), and `buildWebRecipeExport` runs the pipeline on it without
+`split_package_size` and `close_parentheses`, which repair a dataset's parser: the version says what
+the page says.
 
 A candidate can name runs of its lines and steps (`ingredient_groups`, `step_groups`: "For the
 frosting"), and a line can carry `notes` the source already separated from its name.

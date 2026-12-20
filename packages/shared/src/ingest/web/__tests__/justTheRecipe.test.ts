@@ -313,6 +313,43 @@ describe("buildWebRecipeExport", () => {
   });
 });
 
+describe("buildWebRecipeExport's version", () => {
+  it("says what the page says, with nothing interpreted or cleaned up", () => {
+    const { export: file } = buildWebRecipeExport(
+      {
+        title: "Dip",
+        ingredient_lines: [
+          { raw: "1.5 cups beans, drained", quantity: 1.5, unit: "cup", name: "beans, drained" },
+          // The default chain would split and close these names
+          { raw: "8 oz) package cheese", name: "8 oz) package cheese", notes: ["cold"] },
+          { raw: "oil (olive", name: "oil (olive" },
+        ],
+        steps: ["Mix the beans. Bake for 10 minutes.", "Serve."],
+        labels: [],
+      },
+      1_800_000_000_000,
+    );
+    const names = new Map(file.ingredients.map((i) => [i.id, i.name]));
+    const [ingredients, directions] = file.recipes[0]?.versions[0]?.sections ?? [];
+
+    expect(
+      ingredients?.contents.map((item) =>
+        item.kind === "ingredient"
+          ? [names.get(item.ingredient_id), item.customAmount, item.notes]
+          : item.kind,
+      ),
+    ).toEqual([
+      ["beans, drained", { value: { numerator: 3, denominator: 2 }, unit: "cup" }, undefined],
+      ["8 oz) package cheese", undefined, ["cold"]],
+      ["oil (olive", undefined, undefined],
+    ]);
+    expect(directions?.contents).toMatchObject([
+      { kind: "text_block", text: "Mix the beans. Bake for 10 minutes." },
+      { kind: "text_block", text: "Serve." },
+    ]);
+  });
+});
+
 describe("webRecipeSource", () => {
   it("names the site, when there is one", () => {
     const candidate = { title: "Soup", ingredient_lines: [], steps: [], labels: [] };

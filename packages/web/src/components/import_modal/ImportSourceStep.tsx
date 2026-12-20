@@ -1,23 +1,28 @@
-import type { ChangeEvent } from "react";
+import type { ChangeEvent, ReactNode } from "react";
 import type { BookRegistryEntry } from "../../storage/bookRegistry.ts";
 import type { ReadonlyDeep } from "type-fest";
 import { Modal } from "../modal/Modal.tsx";
 import { keepOpen } from "./keepOpen.ts";
 
+export type ImportSourceKind = "file" | "book" | "web";
+
 export type ImportSourceStepProps = ReadonlyDeep<{
   title: string;
-  sourceKind: "file" | "book";
+  sourceKind: ImportSourceKind;
   books: BookRegistryEntry[];
   loading: boolean;
   error: string | null;
-  onSourceKindChange: (kind: "file" | "book") => void;
+  onSourceKindChange: (kind: ImportSourceKind) => void;
   onFile: (event: ChangeEvent<HTMLInputElement>) => void;
   onBook: (book: ReadonlyDeep<BookRegistryEntry>) => void;
   /** Closes the import, from a button: see `keepOpen`. */
   onClose: () => void;
-}>;
+}> & {
+  /** What asks for a web page. Without it, that source is not offered. */
+  readonly webForm?: ReactNode;
+};
 
-/** The first step: an export file, or another book on this device. */
+/** The first step: an export file, another book on this device, or a web page. */
 export function ImportSourceStep({
   title,
   sourceKind,
@@ -28,6 +33,7 @@ export function ImportSourceStep({
   onFile,
   onBook,
   onClose,
+  webForm,
 }: ImportSourceStepProps) {
   return (
     <Modal
@@ -58,6 +64,18 @@ export function ImportSourceStep({
             />
             From another book on this device
           </label>
+          {webForm !== undefined && (
+            <label className="import-modal-choice">
+              <input
+                type="radio"
+                name="import-source"
+                id="import-source-web"
+                checked={sourceKind === "web"}
+                onChange={() => onSourceKindChange("web")}
+              />
+              From a web page (URL)
+            </label>
+          )}
         </fieldset>
 
         {sourceKind === "file" ? (
@@ -71,6 +89,8 @@ export function ImportSourceStep({
               onChange={onFile}
             />
           </div>
+        ) : sourceKind === "web" ? (
+          webForm
         ) : books.length === 0 ? (
           <p>There are no other books on this device.</p>
         ) : (

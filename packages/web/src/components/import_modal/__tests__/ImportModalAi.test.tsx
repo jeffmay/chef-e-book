@@ -1231,32 +1231,41 @@ describe("an import that starts with a recipe already here", () => {
   );
   const START = { label: "example.com", bundle } as const;
 
-  it("starts at the options, with every AI task ticked", async () => {
-    await renderModal("recipes", () => {}, { start: START });
+  it("starts at the options, and uses no AI unless asked", async () => {
+    const user = await renderModal("recipes", () => {}, { start: START });
 
     expect(screen.getByRole("dialog", { name: "Import from example.com" })).toBeInTheDocument();
     expect(screen.queryByLabelText("Export file")).not.toBeInTheDocument();
-    for (const name of [
-      "Use server AI",
-      "Organize ingredients",
-      "Interpret instructions",
-      "Infer containers",
-    ]) {
-      expect(screen.getByRole("checkbox", { name })).toBeChecked();
-    }
+    expect(screen.getByRole("checkbox", { name: "Use server AI" })).not.toBeChecked();
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    await user.click(screen.getByRole("button", { name: "Import" }));
+
+    expect(client.organizeIngredients).not.toHaveBeenCalled();
+    expect(client.interpretInstructions).not.toHaveBeenCalled();
+    const directions = getRecipes(doc)[0]?.versions[0]?.sections.at(-1);
+    expect(directions?.contents).toMatchObject([
+      { kind: "text_block", text: "Grate the cheese. Bake for 10 minutes." },
+    ]);
   });
 
-  it("waits for the servers to answer before going on without their AI", async () => {
-    let answer: (status: AiStatusResponse) => void = () => {};
-    client.status.mockReturnValue(
-      new Promise<AiStatusResponse>((resolve) => {
-        answer = resolve;
-      }),
-    );
+  it("has every AI task ticked once the AI is asked for", async () => {
+    const user = await renderModal("recipes", () => {}, { start: START });
+    await user.click(screen.getByRole("checkbox", { name: "Use server AI" }));
+
+    for (const name of ["Organize ingredients", "Interpret instructions", "Infer containers"]) {
+      expect(screen.getByRole("checkbox", { name })).toBeChecked();
+    }
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    await screen.findByRole("button", { name: "Import" });
+
+    expect(client.interpretInstructions).toHaveBeenCalledTimes(1);
+    expect(client.organizeIngredients).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not wait for a server to say whether it can run AI", async () => {
+    client.status.mockReturnValue(new Promise<AiStatusResponse>(() => {}));
     await renderModal("recipes", () => {}, { start: START });
 
-    expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
-    await act(async () => answer({ available: true, engine: "ollama" }));
     expect(screen.getByRole("button", { name: "Next" })).toBeEnabled();
   });
 
