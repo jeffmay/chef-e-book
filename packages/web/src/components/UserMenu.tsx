@@ -73,8 +73,9 @@ export function UserMenu({
     if (e.key !== "Escape" || !details.open) return;
     e.preventDefault();
     e.stopPropagation();
-    close();
+    // Read before closing: closing runs `onToggle`, which forgets the opener
     const opener = openerRef.current;
+    close();
     if (opener?.isConnected) opener.focus();
     else details.querySelector("summary")?.focus();
   }
