@@ -32,30 +32,3 @@
   font-family: var(--font-display);
   font-size: 1.2em;
 }
-
-.recipe-creator-form {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--spacing-sm);
-  width: 100%;
-}
-
-.recipe-creator-form .field-row {
-  width: 100%;
-}
-
-/* Wide enough to check a pasted address, before it wraps below its label. */
-.recipe-creator-url {
-  min-width: 50vw;
-}
-
-.recipe-creator-error {
-  overflow-wrap: anywhere;
-}
-
-.recipe-creator-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--spacing-sm);
-}

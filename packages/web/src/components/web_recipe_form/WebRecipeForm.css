@@ -1,0 +1,26 @@
+.web-recipe-form {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--spacing-sm);
+  width: 100%;
+}
+
+.web-recipe-form .field-row {
+  width: 100%;
+}
+
+/* Wide enough to check a pasted address; it takes the next line when it does not fit its label's. */
+.web-recipe-form-url {
+  min-width: 40vw;
+}
+
+.web-recipe-form-error {
+  overflow-wrap: anywhere;
+}
+
+.web-recipe-form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-sm);
+}
