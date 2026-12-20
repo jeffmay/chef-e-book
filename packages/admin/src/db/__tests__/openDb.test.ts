@@ -41,6 +41,17 @@ describe("openDb", () => {
     }
   });
 
+  it("makes the missing parent folders of a pglite folder", async () => {
+    const root = await mkdtemp(join(tmpdir(), "chefe-admin-db-"));
+    try {
+      const db = openDb(`pglite://${join(root, "data", "admin-db")}`);
+      await db.exec("CREATE TABLE notes (text text)");
+      await db.close();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("forgets a memory database when it closes", async () => {
     const first = openDb("memory://");
     await first.exec("CREATE TABLE notes (text text)");
