@@ -4,22 +4,18 @@ import {
   ensureBookMeta,
   fixedId,
   getRecipes,
-  type RecipeCandidate,
   RecipeBookId,
-  ServerUrl,
-  type UserServerApi,
-  UserId,
 } from "@recipe-book/shared";
 import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter } from "react-router";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 import { BookDocContext } from "../../contexts/docContext.ts";
-import { UserContext } from "../../contexts/userContext.ts";
-import type { LinkedServer } from "../../hooks/useLinkedServers.ts";
-import { fakeUserServer } from "../../server/__tests__/fakeUserServer.ts";
-import { linkedServer, userWithServers } from "../../server/__tests__/userWithServers.ts";
+import {
+  FAKE_ANSWER,
+  FAKE_PAGE,
+  stubJustTheRecipe,
+} from "../../server/__tests__/fakeJustTheRecipe.ts";
 import { flushAsyncEffects } from "../../testUtils.ts";
 import { RecipeCreatorPage, type RecipeCreatorPageProps } from "../RecipeCreatorPage.tsx";
 
@@ -29,51 +25,27 @@ vi.mock("../../hooks/useAiServers.ts", () => {
   return { useAiServers: () => none };
 });
 
-const ADA = fixedId(UserId, "ada");
-const MAIN = ServerUrl.type.assert("https://main.example.com");
-const OTHER = ServerUrl.type.assert("https://other.example.com");
-const PAGE = "https://recipes.example.com/banana-bread";
-const RECIPE = {
-  title: "Banana Bread",
-  source_url: PAGE,
-  ingredient_lines: [{ raw: "2 cups flour", quantity: 2, unit: "cup", name: "flour" }],
-  steps: ["Bake for 60 minutes."],
-  labels: [],
-} satisfies RecipeCandidate;
-
 let doc: Y.Doc;
-let main: ReturnType<typeof fakeUserServer>;
-let other: ReturnType<typeof fakeUserServer>;
+let fetchStub: ReturnType<typeof stubJustTheRecipe>;
 
 beforeEach(() => {
   localStorage.clear();
   doc = new Y.Doc();
   ensureBookMeta(doc, { id: fixedId(RecipeBookId, "book"), name: "Family" });
-  main = fakeUserServer(MAIN);
-  other = fakeUserServer(OTHER);
-  for (const server of [main, other]) server.state.session = ADA;
-  main.pages.set(PAGE, RECIPE);
+  fetchStub = stubJustTheRecipe();
 });
 
-async function setup(
-  options: {
-    servers?: LinkedServer[];
-    apiFor?: (server: ServerUrl) => UserServerApi;
-    props?: Partial<RecipeCreatorPageProps>;
-  } = {},
-) {
-  const servers = options.servers ?? [linkedServer(MAIN)];
-  const apiFor =
-    options.apiFor ?? ((server: ServerUrl) => (server === MAIN ? main.api : other.api));
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+/** The page for someone with no server linked: nothing here needs one. */
+async function setup(props: Partial<RecipeCreatorPageProps> = {}) {
   const handlers = { onBlank: vi.fn(), onOpenRecipe: vi.fn(), onBack: vi.fn() };
   const view = render(
-    <MemoryRouter>
-      <UserContext.Provider value={userWithServers(ADA, servers, apiFor)}>
-        <BookDocContext.Provider value={{ doc, whenSynced: Promise.resolve() }}>
-          <RecipeCreatorPage {...handlers} {...options.props} />
-        </BookDocContext.Provider>
-      </UserContext.Provider>
-    </MemoryRouter>,
+    <BookDocContext.Provider value={{ doc, whenSynced: Promise.resolve() }}>
+      <RecipeCreatorPage {...handlers} {...props} />
+    </BookDocContext.Provider>,
   );
   await flushAsyncEffects();
   return { user: userEvent.setup(), ...handlers, ...view };
@@ -96,18 +68,10 @@ describe("RecipeCreatorPage", () => {
     expect(onBack).toHaveBeenCalledTimes(1);
   });
 
-  it("asks for a server to be linked when there is none to read a page", async () => {
-    await setup({ servers: [] });
-
-    expect(screen.getByRole("link", { name: "Link a server" })).toHaveAttribute("href", "/profile");
-    expect(screen.queryByLabelText("Address")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Blank recipe" })).toBeEnabled();
-  });
-
   it("imports the recipe on a page into the chosen folder, and opens it", async () => {
     const folder = createRecipeFolder(doc, "Baking");
-    const { user, onOpenRecipe } = await setup({ props: { initialFolderId: folder.id } });
-    await get(user, PAGE);
+    const { user, onOpenRecipe } = await setup({ initialFolderId: folder.id });
+    await get(user, FAKE_PAGE);
 
     expect(
       await screen.findByRole("dialog", { name: "Import from recipes.example.com" }),
@@ -121,7 +85,7 @@ describe("RecipeCreatorPage", () => {
     assertDefined(recipe);
     expect(recipe).toMatchObject({
       title: "Banana Bread",
-      source_url: PAGE,
+      source_url: FAKE_PAGE,
       parent_folder_id: folder.id,
     });
     expect(onOpenRecipe).toHaveBeenCalledWith(recipe.id);
@@ -136,21 +100,20 @@ describe("RecipeCreatorPage", () => {
 
   it("keeps the address when the import is cancelled", async () => {
     const { user } = await setup();
-    await get(user, PAGE);
+    await get(user, FAKE_PAGE);
     await user.click(await screen.findByRole("button", { name: "Cancel" }));
 
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(screen.getByLabelText("Address")).toHaveValue(PAGE);
+    expect(screen.getByLabelText("Address")).toHaveValue(FAKE_PAGE);
   });
 
-  it("refuses something that is not a web address without asking the server", async () => {
-    const apiFor = vi.fn(() => main.api);
-    const { user } = await setup({ apiFor });
+  it("refuses something that is not a web address without asking for it", async () => {
+    const { user } = await setup();
     await get(user, "banana bread");
 
     expect(screen.getByRole("alert")).toHaveTextContent(/Enter the address/);
     expect(screen.getByLabelText("Address")).toHaveAccessibleDescription(/Enter the address/);
-    expect(apiFor).not.toHaveBeenCalled();
+    expect(fetchStub).not.toHaveBeenCalled();
     await user.type(screen.getByLabelText("Address"), "!");
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
@@ -163,82 +126,41 @@ describe("RecipeCreatorPage", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
-  it("says to log in again when the session has ended", async () => {
-    main.state.session = null;
-    const { user } = await setup();
-    await get(user, PAGE);
-
-    expect(await screen.findByRole("alert")).toHaveTextContent(`Log in to ${MAIN} again`);
-  });
-
-  it("says when the server is too old to read pages", async () => {
-    const extractRecipe: UserServerApi["extractRecipe"] = async () => ({
-      ok: false,
-      status: 404,
-      error: "Not Found",
-    });
-    const { user } = await setup({ apiFor: () => ({ ...main.api, extractRecipe }) });
-    await get(user, PAGE);
-
-    expect(await screen.findByRole("alert")).toHaveTextContent("It needs an update.");
-  });
-
-  it("offers a choice of servers only when there are several, and skips a logged-out one", async () => {
-    other.pages.set(PAGE, { ...RECIPE, title: "Other Bread" });
-    const { user } = await setup({
-      servers: [linkedServer(MAIN, "logged_out"), linkedServer(OTHER)],
-    });
-
-    const choice = screen.getByLabelText("Read it with");
-    expect(choice).toHaveValue(OTHER);
-    await user.selectOptions(choice, MAIN);
-    await user.selectOptions(choice, OTHER);
-    await get(user, PAGE);
-    await user.click(await screen.findByRole("button", { name: "Next" }));
-
-    expect(screen.getByRole("dialog")).toHaveTextContent("Other Bread");
-  });
-
-  it("has no server choice with one server", async () => {
-    await setup();
-
-    expect(screen.queryByLabelText("Read it with")).not.toBeInTheDocument();
-  });
-
   describe("while the page is being read", () => {
-    /** A server that answers only when told to, keeping the signal it was given. */
-    function slowServer() {
+    /** Answers only when told to, keeping the signal it was given. */
+    function slowAnswer() {
       const asked: AbortSignal[] = [];
       let answer: () => void = () => {};
-      const extractRecipe: UserServerApi["extractRecipe"] = (_request, signal) => {
-        assertDefined(signal);
-        asked.push(signal);
+      fetchStub.mockImplementation((_input, init) => {
+        assertDefined(init?.signal);
+        asked.push(init.signal);
         return new Promise((resolve) => {
-          answer = () => resolve({ ok: true, value: { recipe: RECIPE } });
+          answer = () => resolve(Response.json(FAKE_ANSWER));
         });
-      };
-      return { asked, answer: () => answer(), apiFor: () => ({ ...main.api, extractRecipe }) };
+      });
+      return { asked, answer: () => answer() };
     }
 
     it("says so, and Stop drops the answer", async () => {
-      const slow = slowServer();
-      const { user } = await setup({ apiFor: slow.apiFor });
-      await get(user, PAGE);
+      const slow = slowAnswer();
+      const { user } = await setup();
+      await get(user, FAKE_PAGE);
 
       expect(screen.getByRole("status")).toHaveTextContent("Reading the page…");
       expect(screen.getByRole("button", { name: "Get the recipe" })).toBeDisabled();
       await user.click(screen.getByRole("button", { name: "Stop" }));
       expect(slow.asked[0]?.aborted).toBe(true);
       await act(async () => slow.answer());
+      await flushAsyncEffects();
 
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Get the recipe" })).toBeEnabled();
     });
 
     it("ends the request when the page is left", async () => {
-      const slow = slowServer();
-      const { user, unmount } = await setup({ apiFor: slow.apiFor });
-      await get(user, PAGE);
+      const slow = slowAnswer();
+      const { user, unmount } = await setup();
+      await get(user, FAKE_PAGE);
       unmount();
 
       expect(slow.asked[0]?.aborted).toBe(true);

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createJustTheRecipeExtractor, JUST_THE_RECIPE_URL } from "../justTheRecipe.ts";
+import { createJustTheRecipeExtractor, JUST_THE_RECIPE_URL } from "../justTheRecipeExtractor.ts";
 import { RecipeExtractorError } from "../recipeExtractor.ts";
 
 const PAGE = "https://www.example.com/bread?a=1&b=2";
@@ -55,6 +55,14 @@ describe("createJustTheRecipeExtractor", () => {
     const asked = new URL(String(fetchStub.mock.calls[0]?.[0]));
     expect(asked.origin + asked.pathname).toBe(JUST_THE_RECIPE_URL);
     expect([...asked.searchParams]).toEqual([["url", PAGE]]);
+  });
+
+  it("asks at another address when given one, and never with cookies or a referrer", async () => {
+    const fetchStub = answering(() => Response.json(ANSWER));
+    await createJustTheRecipeExtractor({ fetch: fetchStub, endpoint: "/relay" }).extract(PAGE);
+    const [asked, init] = fetchStub.mock.calls[0] ?? [];
+    expect(asked).toBe(`/relay?${new URLSearchParams({ url: PAGE })}`);
+    expect(init).toMatchObject({ credentials: "omit", referrerPolicy: "no-referrer" });
   });
 
   it("reads its JSON whatever content type it gives", async () => {

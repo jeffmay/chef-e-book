@@ -1,5 +1,5 @@
-import { JustTheRecipeResponse, justTheRecipeToCandidate } from "@recipe-book/shared";
-import { isInvalid, validate } from "@recipe-book/shared/src/yjs/validation.ts";
+import { isInvalid, validate } from "../../yjs/validation.ts";
+import { JustTheRecipeResponse, justTheRecipeToCandidate } from "./justTheRecipe.ts";
 import { type RecipeExtractor, RecipeExtractorError } from "./recipeExtractor.ts";
 
 /**
@@ -12,19 +12,25 @@ export const JUST_THE_RECIPE_URL = "https://www.justtherecipe.com/extractRecipeA
 export const JUST_THE_RECIPE_TIMEOUT_MS = 30_000;
 
 export type JustTheRecipeOptions = Readonly<{
+  /** Where to ask, for an app that reaches JustTheRecipe through its own host. */
+  endpoint?: string;
   timeoutMs?: number;
   fetch?: typeof fetch;
 }>;
 
-/** A `RecipeExtractor` that asks JustTheRecipe. */
+/** A `RecipeExtractor` that asks JustTheRecipe: used by the sync server and by the web app. */
 export function createJustTheRecipeExtractor(options: JustTheRecipeOptions = {}): RecipeExtractor {
   const timeoutMs = options.timeoutMs ?? JUST_THE_RECIPE_TIMEOUT_MS;
-  const send = options.fetch ?? globalThis.fetch;
+  const endpoint = options.endpoint ?? JUST_THE_RECIPE_URL;
+  const send: typeof fetch = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
 
   async function ask(url: string, signal: AbortSignal): Promise<unknown> {
-    const response = await send(`${JUST_THE_RECIPE_URL}?${new URLSearchParams({ url })}`, {
+    const response = await send(`${endpoint}?${new URLSearchParams({ url })}`, {
       signal,
       headers: { Accept: "application/json" },
+      // Through the app's own host a browser would add the app's cookies, which are not for it
+      credentials: "omit",
+      referrerPolicy: "no-referrer",
     });
     // It answers 404 for a page without a recipe, and 400 for an address it will not read
     if (response.status === 404 || response.status === 400) {

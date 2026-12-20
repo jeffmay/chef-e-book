@@ -1,5 +1,8 @@
-import type { RecipeCandidate } from "@recipe-book/shared";
-import { type RecipeExtractor, RecipeExtractorError } from "../recipes/recipeExtractor.ts";
+import {
+  type RecipeCandidate,
+  type RecipeExtractor,
+  RecipeExtractorError,
+} from "@recipe-book/shared";
 
 /** The recipe the fake finds on every page that has one. */
 export const FAKE_WEB_RECIPE = {

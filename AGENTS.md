@@ -187,24 +187,35 @@ The sync server runs a local language model through Ollama (`packages/server/src
 - **A single failure never stops a run.** The organize and interpret prompts skip what times out or answers unusably (`isSkippable` in `ai/skippable.ts`; a failed batch of ingredients is asked again one by one) and return its ids as `skipped`; `unavailable` still fails the request. `maxTokens` caps every answer (`num_predict`) so a repeating model is cut off long before `AI_TIMEOUT_MS`, thinking is off, and the one retry samples differently. The default model is `gemma4`; the measurements are in `docs/server-ai.md`.
 - **The AI only suggests.** The model runs ahead of planning, its answers are plain data, and a pure function applies the accepted ones to a copy of the export before `planImport` sees it. A slow or failed model can never leave a half-written import.
 
-### Recipes from Web Pages (`packages/server/src/recipes/`)
+### Recipes from Web Pages (`packages/shared/src/ingest/web/`)
 
-`POST /recipes/extract` `{ url }` (`routes/recipes.ts`) answers with the recipe on a web page as a
-`RecipeCandidate` (`{ recipe }`), the one standard shape every source is turned into. It needs a
-logged-in user, so the server is not an open relay, but no license: it uses no AI. A bad address
-answers 400, a page with no recipe 422, the reading service failing 502 and taking too long 504.
+**The web app reads pages itself; no sync server, login or license is needed.** `readWebRecipe(url,
+linked, signal)` (`web/src/server/webRecipeReader.ts`) asks JustTheRecipe and answers with a
+`RecipeCandidate`, the one standard shape every source is turned into.
 
 - `RecipeExtractor` (`recipeExtractor.ts`) is the seam: `extract(url, signal)`, rejecting with a
   `RecipeExtractorError` (`no_recipe | unavailable | timeout | invalid_output`).
-  `createJustTheRecipeExtractor` asks JustTheRecipe's `extractRecipeAtUrl`, which reads the page and
-  answers with JSON (not HTML). It is sent the page's address and nothing about the user. Its API is
+  `createJustTheRecipeExtractor({ endpoint?, … })` (`justTheRecipeExtractor.ts`), shared by the web
+  app and the server, asks JustTheRecipe's `extractRecipeAtUrl`, which reads the page and answers
+  with JSON (not HTML). It is sent the page's address, and no cookies or referrer. Its API is
   undocumented, so its answer is checked with `JustTheRecipeResponse`.
-- **The server only reads the page.** Interpreting instructions, organizing ingredients and
-  inferring containers are the import dialog's optional AI steps (`/ai`), because they match against
-  the book the user has open and show every suggestion for review.
-- `UserServerApi.extractRecipe` is the client. Tests use `testing/fakeRecipeExtractor.ts` on the
-  server and `fakeUserServer`'s `pages` with `userWithServers` (`server/__tests__/`) in the web app. `e2e/WebRecipe.spec.ts` runs against
-  `testing/e2eServer.ts`, which never reads a real page.
+- **Through the app's own host.** JustTheRecipe allows no other origin (no CORS headers), so a
+  browser cannot call it directly. The app asks `/just-the-recipe` (`JUST_THE_RECIPE_PATH`), and
+  whatever serves the app forwards that one path: `public/_redirects` on Netlify (ahead of the rule
+  that answers everything else), the `proxy` in `vite.config.ts` for `dev` and `preview`. Another
+  host needs the same rule.
+- **A linked server is the fallback.** When the host does not forward (or JustTheRecipe cannot be
+  reached or understood from here), the first linked server that is not logged out is asked through
+  `UserServerApi.extractRecipe`: `POST /recipes/extract` `{ url }` (`server/src/routes/recipes.ts`),
+  which uses the same extractor. It needs a logged-in user, so the server is not an open relay. A
+  bad address answers 400, a page with no recipe 422, the reading service failing 502 and taking too
+  long 504. `no_recipe` and `timeout` are final, and no server is asked.
+- **Reading never interprets.** Interpreting instructions, organizing ingredients and inferring
+  containers are the import dialog's optional AI steps (`/ai`), the only part that needs a server,
+  because they match against the book the user has open and show every suggestion for review.
+- Web tests use `stubJustTheRecipe()` (`server/__tests__/fakeJustTheRecipe.ts`); the server's use
+  `testing/fakeRecipeExtractor.ts`. `e2e/WebRecipe.spec.ts` answers `/just-the-recipe` itself, and
+  its fallback runs against `testing/e2eServer.ts`, so neither reads a real page.
 
 ### Server Admin (`packages/admin/`)
 
@@ -874,7 +885,7 @@ An "Import" button on the recipes page and the ingredients page opens `ImportMod
 - **Interpret instructions (`ai/instructions/`).** Recipes only. `collectInterpretableBlocks` takes the text blocks of each recipe's latest version (not a header-less introduction ahead of other sections, and not a version the book already holds unless keeping both). The dialog asks one recipe at a time; Retry carries on from the one that failed. `applyInstructionSuggestions` replaces each accepted block, in place, with instructions: the first keeps the block's id and notes, and each takes its share of the text as `description` (the model only marks where steps start, so nothing is reworded; if its pieces are not found in order, the whole text goes on one step). Equipment comes from `COMMON_EQUIPMENT` (`shared/src/kitchenware/`), and ids the recipe does not have are dropped. The server sends one block per prompt, keeps the model's equipment only when the step's words name it (`ai/prompts/mentionsEquipment.ts`), and reads durations from the words, in digits or written out, (`ai/prompts/parseDuration.ts`) rather than asking the model. The dialog applies instruction suggestions **before** ingredient ones, so that a merge also repoints the ingredients the steps use.
 - **Infer containers (`ai/instructions/`).** Recipes only, ticked by itself or with Interpret instructions. It goes through the same request and job kind (`interpret_instructions`): `containers` offers the types (`COMMON_CONTAINERS` in `shared/src/kitchenware/`, which the app knows by itself, so `isCommonContainer` ids are never a missing reference in an export or import), and `containers_only` leaves out the steps. `interpretRecipe` (`server/src/ai/prompts/`) asks for both in **one prompt per recipe** (measured against sequencing them in `docs/server-ai.md`), then asks again only about what it left out: blocks with no steps one by one, or everything separately when it fails. Its answer fields are written in alphabetical order (arktype's JSON schema), so `containers` comes before `method` on purpose. A step whose words name a container's contents ("the flour mixture", `mentionedContainers`) gets all its ingredients; instructions do not refer to containers themselves. `applyContainerSuggestions` moves the loose ingredient rows, as they are, into a `ContainerItem` where the first of them was: within the one section that has most of them, at least two, and an ingredient with several rows gives them out in order, one per container. It runs after the instruction suggestions and before the ingredient ones. A failure is a `containers` row in the skipped list, and so is an answer from a server too old to infer them.
 - **Starting with a recipe already here.** `ImportModal`'s `start` (`{ label, bundle, folderId? }`) skips choosing a source: the dialog opens at its options, and Back there closes it. `onOpenRecipe` adds "Open the recipe" to the last step, from the `recipe_id` each recipe's `ImportRow` carries.
-- **From a web page.** For recipes, the source step also offers "From a web page (URL)": `WebRecipeForm` (`components/web_recipe_form/`, shared with the recipe creator; it finds the linked servers through `useOptionalCurrentUser`, and its owner keeps the address). **Server AI stays off unless "Use server AI" is ticked**, and the recipe is then imported as the page has it; ticking it shows all three tasks already ticked.
+- **From a web page.** For recipes, the source step also offers "From a web page (URL)": `WebRecipeForm` (`components/web_recipe_form/`, shared with the recipe creator; it needs no linked server, see Recipes from Web Pages, and its owner keeps the address). **Server AI stays off unless "Use server AI" is ticked**, and the recipe is then imported as the page has it; ticking it shows all three tasks already ticked.
 - **Skipped by the AI.** `tagSkippedItems` (`ai/tagSkippedItems.ts`, applied after the suggestions) marks what the server skipped in a copy of the file: ingredients get the kitchenware label `ai-skipped` (not one the book already has, unless `overwrite_kitchenware`), text blocks get a note (`AI_SKIPPED_NOTE`). `ImportSkippedList` shows them on the preview and done steps, and the progress step counts them. Notes are not shown on any screen yet.
 - **One undo step.** `applyImportPlan` is a single transaction, and `useBookImport` runs it through `undo.runAsStep` (`runAsUndoStep`), so one Undo takes back exactly the import. All failure paths belong in planning: a Yjs transaction does not roll back if it throws. Imports are never written with `SETUP_ORIGIN` — they are user edits.
 - Tests that need another book mock `storage/bookSource.ts` and put a registry in `localStorage`; tests that upload use `userEvent.upload` with a `File` built from `serializeRecipeBookExport`.
@@ -890,7 +901,7 @@ Turns recipes from any source into the `RecipeBookExport` the Import button alre
 - **The ingredient steps are the seam for better normalizing.** The baseline trusts the source's parsed name: it only fills gaps, moves a package size stuck to the front of a name (`14 ounce) can milk`) into the notes, and flags what it guessed (`needs_review`). Splitting prep notes, merging synonyms and classifying are replacement steps.
 - **Ids are stable** (`stableId(companion, seed)` in `types/ids.ts`: a pure-JS hash, same seed → same id): an ingredient's id comes from its name key, a label's from its name, a recipe's from its `source_url` (else title). The same input gives the same file apart from `exported_at`, and importing it twice writes nothing the second time.
 - **Dataset reader** (`ingest/dataset/`): `datasetCsvReader` (a `Reader<string>`) and `parseRecipeDataset(csvText, options, config?)` read a `recipes_*.csv` with `papaparse`; `RecipeDatasetRow` validates a row (`\N` and blank cells removed first; the JSON columns are decoded as part of validation); `datasetRowToCandidate` builds the labels `category`, `cuisine`, `country` and `diet_type` (comma-separated values each become a label, kept as found). A bad row is skipped with a warning naming its CSV row.
-- **Web page reader** (`ingest/web/`): `parseRecipeUrl` (`RecipeUrl`: a public http(s) address, `https://` optional) and `justTheRecipeToCandidate(answer, url)`, which turns JustTheRecipe's JSON (`JustTheRecipeResponse`: times in microseconds, ingredients as text with the places of their parts) into a `RecipeCandidate`. `justTheRecipeLine` splits a line into amount, unit, name and `notes` (a second amount, a package size, the top of a range). A page without notes of its own is introduced by its servings and site. `webRecipe.ts` has the wire shapes (`ExtractRecipeRequest`, `ExtractRecipeResponse`) and `buildWebRecipeExport(candidate, now)`, the one conversion every web import uses: one recipe with one `RecipeVersion` that says what the page says. It runs only the ingredient steps a row cannot do without (no `split_package_size` or `close_parentheses`), and steps stay text blocks, word for word; no AI is involved. The fetch itself is the server's (see Recipes from Web Pages); a run stays synchronous.
+- **Web page reader** (`ingest/web/`): `parseRecipeUrl` (`RecipeUrl`: a public http(s) address, `https://` optional) and `justTheRecipeToCandidate(answer, url)`, which turns JustTheRecipe's JSON (`JustTheRecipeResponse`: times in microseconds, ingredients as text with the places of their parts) into a `RecipeCandidate`. `justTheRecipeLine` splits a line into amount, unit, name and `notes` (a second amount, a package size, the top of a range). A page without notes of its own is introduced by its servings and site. `webRecipe.ts` has the wire shapes (`ExtractRecipeRequest`, `ExtractRecipeResponse`) and `buildWebRecipeExport(candidate, now)`, the one conversion every web import uses: one recipe with one `RecipeVersion` that says what the page says. It runs only the ingredient steps a row cannot do without (no `split_package_size` or `close_parentheses`), and steps stay text blocks, word for word; no AI is involved. The fetch itself is `createJustTheRecipeExtractor` (see Recipes from Web Pages), ahead of the run, which stays synchronous.
 - **CLI**: `scripts/parseRecipeDatasets.ts` (`npm run parse:datasets -- <file.csv> ...`, run with `jiti`) writes `<name>_folder.json` beside each CSV: one folder named after the file (underscores become spaces) holding every recipe, plus the ingredients and recipe labels they use. It re-reads the result with `parseRecipeBookExport` before writing and prints the report (with the stages used). It takes only explicit `.csv` paths; `--list-stages` prints the stages and steps with their costs.
 
 ### Book Settings
@@ -1148,11 +1159,11 @@ Planned: a search bar over recipes, kitchenware and folders.
 `RecipeCreatorPage` (`pages/RecipeCreatorPage.tsx`) is where every "New Recipe" button leads (the
 Dashboard's, and the bulk recipe page's header, root and folder rows), before the recipe editor:
 
-- **From a web page:** `WebRecipeForm`, which the recipe import dialog also has. An address is read
-  by one of the user's linked servers (a "Read it with" `<select>` when there are several; by default
-  the first that is not logged out; with none, a link to the profile), and the recipe goes through
+- **From a web page:** `WebRecipeForm`, which the recipe import dialog also has. The app reads the
+  address itself, with no linked server (see Recipes from Web Pages), and the recipe goes through
   `ImportModal` (`start`), where Server AI can be turned on and everything is reviewed. Nothing is
-  written before Import. "Stop" or leaving the page ends the request. Afterwards "Open the recipe" goes to its editor
+  written before Import. "Stop" or leaving the page ends the request. Afterwards "Open the recipe"
+  goes to its editor
 - **From scratch:** "Blank recipe" opens the empty `RecipeEditor` at `/recipes/new/blank`
 - The folder a recipe was started from travels as `location.state.parentFolderId`
   (`parentFolderIdOf` in `routes/newRecipeState.ts`) and is the destination in both cases

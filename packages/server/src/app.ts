@@ -10,12 +10,11 @@ import {
 import express, { type Express } from "express";
 import { createBookUserDirectory } from "./admin/bookUserDirectory.ts";
 import { AiJobRegistry } from "./ai/aiJobs.ts";
+import { createJustTheRecipeExtractor, type RecipeExtractor } from "@recipe-book/shared";
 import type { AiRunner } from "./ai/aiRunner.ts";
 import { createAuthServices, type AuthServices } from "./auth/services.ts";
 import type { SigningKeyRing } from "./auth/signingKeys.ts";
 import type { ServerConfig } from "./config.ts";
-import { createJustTheRecipeExtractor } from "./recipes/justTheRecipe.ts";
-import type { RecipeExtractor } from "./recipes/recipeExtractor.ts";
 import { createCors, parseCorsOrigins } from "./middleware/cors.ts";
 import { createAiRouter } from "./routes/ai.ts";
 import { createAuthRouter } from "./routes/auth.ts";

@@ -3,20 +3,17 @@ import {
   ensureBookMeta,
   fixedId,
   getRecipes,
-  type RecipeCandidate,
   RecipeBookId,
-  ServerUrl,
-  UserId,
 } from "@recipe-book/shared";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter } from "react-router";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 import { BookDocContext } from "../../../contexts/docContext.ts";
-import { UserContext } from "../../../contexts/userContext.ts";
-import { fakeUserServer } from "../../../server/__tests__/fakeUserServer.ts";
-import { linkedServer, userWithServers } from "../../../server/__tests__/userWithServers.ts";
+import {
+  FAKE_PAGE as PAGE,
+  stubJustTheRecipe,
+} from "../../../server/__tests__/fakeJustTheRecipe.ts";
 import { flushAsyncEffects } from "../../../testUtils.ts";
 import { ImportModal } from "../ImportModal.tsx";
 
@@ -26,37 +23,24 @@ vi.mock("../../../hooks/useAiServers.ts", () => {
   return { useAiServers: () => none };
 });
 
-const ADA = fixedId(UserId, "ada");
-const SERVER = ServerUrl.type.assert("https://main.example.com");
-const PAGE = "https://recipes.example.com/banana-bread";
-const RECIPE = {
-  title: "Banana Bread",
-  source_url: PAGE,
-  ingredient_lines: [{ raw: "2 cups flour", quantity: 2, unit: "cup", name: "flour" }],
-  steps: ["Mix. Bake for 60 minutes."],
-  labels: [],
-} satisfies RecipeCandidate;
-
 let doc: Y.Doc;
 
 beforeEach(() => {
   localStorage.clear();
   doc = new Y.Doc();
   ensureBookMeta(doc, { id: fixedId(RecipeBookId, "book"), name: "Family" });
+  stubJustTheRecipe();
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
 });
 
 async function setup(scope: "recipes" | "ingredients" = "recipes") {
-  const server = fakeUserServer(SERVER);
-  server.state.session = ADA;
-  server.pages.set(PAGE, RECIPE);
   render(
-    <MemoryRouter>
-      <UserContext.Provider value={userWithServers(ADA, [linkedServer(SERVER)], () => server.api)}>
-        <BookDocContext.Provider value={{ doc, whenSynced: Promise.resolve() }}>
-          <ImportModal scope={scope} onClose={() => {}} />
-        </BookDocContext.Provider>
-      </UserContext.Provider>
-    </MemoryRouter>,
+    <BookDocContext.Provider value={{ doc, whenSynced: Promise.resolve() }}>
+      <ImportModal scope={scope} onClose={() => {}} />
+    </BookDocContext.Provider>,
   );
   await flushAsyncEffects();
   return userEvent.setup();
