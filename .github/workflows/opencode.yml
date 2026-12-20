@@ -8,12 +8,13 @@ on:
 
 jobs:
   opencode:
+    # The model has a shell here, so only people trusted with the repository may start it. Never give
+    # this job a secret: whoever writes the prompt, or the code it reads, can make the model print it.
     if: |
-      contains(github.event.comment.body, ' /opencode') ||
-      startsWith(github.event.comment.body, '/opencode')
+      contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association) &&
+      (contains(github.event.comment.body, ' /opencode') || startsWith(github.event.comment.body, '/opencode'))
     runs-on: ubuntu-latest
     permissions:
-      id-token: write
       contents: read
       pull-requests: read
       issues: read
@@ -23,8 +24,10 @@ jobs:
         with:
           persist-credentials: false
 
+      # Pinned to the commit `latest` pointed at on 2026-12-19. This fixes the action's own steps; they
+      # still download the newest opencode release.
       - name: Run opencode
-        uses: anomalyco/opencode/github@latest
+        uses: anomalyco/opencode/github@77fc88c8ade8e5a620ebbe1197f3a572d29ae91a # latest
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
