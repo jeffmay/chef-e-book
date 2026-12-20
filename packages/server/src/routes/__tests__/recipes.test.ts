@@ -44,15 +44,18 @@ describe("POST /recipes/extract", () => {
     expect(urls).toEqual([]);
   });
 
-  it.each([{}, { url: "bread" }, { url: "http://localhost:3002/" }, { url: 3 }])(
-    "refuses %j without asking for it",
-    async (body) => {
-      const { extractor, urls } = fakeRecipeExtractor();
-      const { extract } = await setup(extractor);
-      await extract(body).expect(400);
-      expect(urls).toEqual([]);
-    },
-  );
+  it.each([
+    {},
+    { url: "bread" },
+    { url: "http://localhost:3002/" },
+    { url: "http://127.0.0.1:3002/" },
+    { url: 3 },
+  ])("refuses %j without asking for it", async (body) => {
+    const { extractor, urls } = fakeRecipeExtractor();
+    const { extract } = await setup(extractor);
+    await extract(body).expect(400);
+    expect(urls).toEqual([]);
+  });
 
   it.each([
     ["no_recipe", 422],

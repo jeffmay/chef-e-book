@@ -5,8 +5,15 @@ import { Companion } from "../../types/companion.ts";
 export const MAX_RECIPE_URL_LENGTH = 2048;
 
 /**
- * The web page `text` names, or `undefined` when it names none: `http` or `https`, on a public
- * looking host (`localhost` is not one), with no username or password in it. `https://` may be
+ * Names and addresses with a dot in them that mean "this machine": `*.localhost`, `127.0.0.0/8` and
+ * `0.0.0.0/8`. `URL` has already lowercased the name and written every form of an IPv4 address
+ * (`127.1`, `2130706433`) as four numbers.
+ */
+const LOCALHOST = /(^|\.)localhost\.?$|^localhost\.localdomain\.?$|^(127|0)(\.\d+){3}$/;
+
+/**
+ * The web page `text` names, or `undefined` when it names none: `http` or `https`, on a host
+ * with a dot in its name that is not this machine (`LOCALHOST`), with no username or password in it. `https://` may be
  * left out, and a `#fragment` is dropped because it does not change the page.
  */
 export function parseRecipeUrl(text: string): string | undefined {
@@ -17,7 +24,9 @@ export function parseRecipeUrl(text: string): string | undefined {
   const url = new URL(address);
   if (url.protocol !== "http:" && url.protocol !== "https:") return undefined;
   if (url.username !== "" || url.password !== "") return undefined;
+  // This also refuses plain "localhost" and every IPv6 address, "[::1]" among them
   if (!/[^.]\.[^.]/.test(url.hostname)) return undefined;
+  if (LOCALHOST.test(url.hostname)) return undefined;
   url.hash = "";
   return url.href;
 }
