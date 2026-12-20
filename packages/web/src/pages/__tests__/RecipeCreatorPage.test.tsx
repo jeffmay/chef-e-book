@@ -118,6 +118,14 @@ describe("RecipeCreatorPage", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
+  it("refuses an address on this machine without asking for it", async () => {
+    const { user } = await setup();
+    await get(user, "http://127.0.0.1:3001/recipe");
+
+    expect(screen.getByRole("alert")).toHaveTextContent(/Enter the address/);
+    expect(fetchStub).not.toHaveBeenCalled();
+  });
+
   it("says when the page has no recipe", async () => {
     const { user } = await setup();
     await get(user, "https://example.com/about");
