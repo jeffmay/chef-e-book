@@ -51,8 +51,9 @@ a file.
 The reader is the only stage that knows where recipes came from. Everything after it sees only
 `RecipeCandidate` (`recipeCandidate.ts`), so a new source is one new reader, not a new pipeline.
 
-A web page is read ahead of the run, because reading it takes a network call: the sync server's
-`POST /recipes/extract` asks JustTheRecipe for the page and turns its JSON into a `RecipeCandidate`
+A web page is read ahead of the run, because reading it takes a network call:
+`createJustTheRecipeExtractor` (`ingest/web/justTheRecipeExtractor.ts`), which the web app and the
+sync server share, asks JustTheRecipe for the page and turns its JSON into a `RecipeCandidate`
 (`ingest/web/justTheRecipe.ts`), and `buildWebRecipeExport` runs the pipeline on it without
 `split_package_size` and `close_parentheses`, which repair a dataset's parser: the version says what
 the page says.

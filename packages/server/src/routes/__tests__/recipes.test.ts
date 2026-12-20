@@ -1,7 +1,12 @@
-import { createUserServerApi, ExtractRecipeResponse, testUser } from "@recipe-book/shared";
+import {
+  createUserServerApi,
+  ExtractRecipeResponse,
+  testUser,
+  RecipeExtractorError,
+  type RecipeExtractor,
+} from "@recipe-book/shared";
 import request from "supertest";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { RecipeExtractorError, type RecipeExtractor } from "../../recipes/recipeExtractor.ts";
 import { FAKE_WEB_RECIPE, fakeRecipeExtractor } from "../../testing/fakeRecipeExtractor.ts";
 import { asUser, CLIENT_ID, createTestServer, ISSUER, signUp } from "../../testing/testServer.ts";
 import { testTransport } from "../../testing/testTransport.ts";

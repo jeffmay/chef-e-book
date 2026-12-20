@@ -1,4 +1,4 @@
-import type { RecipeCandidate } from "@recipe-book/shared";
+import type { RecipeCandidate } from "../recipeCandidate.ts";
 
 /** Why a page gave no recipe: there is none on it, or the service that reads pages failed. */
 export type RecipeExtractorFailure = "no_recipe" | "unavailable" | "timeout" | "invalid_output";

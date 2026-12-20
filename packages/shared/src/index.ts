@@ -64,6 +64,8 @@ export * from "./ingest/dataset/datasetRowToCandidate.ts";
 export * from "./ingest/dataset/parseRecipeDataset.ts";
 export * from "./ingest/web/recipeUrl.ts";
 export * from "./ingest/web/justTheRecipe.ts";
+export * from "./ingest/web/recipeExtractor.ts";
+export * from "./ingest/web/justTheRecipeExtractor.ts";
 export * from "./ingest/web/webRecipe.ts";
 export * from "./ai/index.ts";
 export * from "./crypto/base64.ts";

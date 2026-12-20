@@ -1,9 +1,20 @@
 import { reactRouter } from "@react-router/dev/vite";
 import { defineConfig } from "vite";
 
+/** Forwards the one path the app asks JustTheRecipe at, as `public/_redirects` does when deployed. */
+const proxy = {
+  "/just-the-recipe": {
+    target: "https://www.justtherecipe.com",
+    changeOrigin: true,
+    rewrite: (path: string) => path.replace(/^\/just-the-recipe/, "/extractRecipeAtUrl"),
+  },
+};
+
 export default defineConfig({
   plugins: [reactRouter()],
   envPrefix: "VITE_",
+  server: { proxy },
+  preview: { proxy },
   optimizeDeps: {
     // Bundled before the first page load. Vite's scan misses these (the shared workspace package
     // is not pre-bundled, so it does not look inside it), finds them as the app runs, and then

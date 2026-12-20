@@ -14,7 +14,7 @@ import type { AiRunner } from "./ai/aiRunner.ts";
 import { createApp } from "./app.ts";
 import { loadSigningKeys, signingKeyOptions } from "./auth/signingKeys.ts";
 import type { ServerConfig } from "./config.ts";
-import type { RecipeExtractor } from "./recipes/recipeExtractor.ts";
+import type { RecipeExtractor } from "@recipe-book/shared";
 import { createDocumentStore } from "./storage/index.ts";
 
 const KEY_REFRESH_MS = 60 * 60 * 1000;

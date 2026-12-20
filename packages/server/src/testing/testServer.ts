@@ -14,6 +14,7 @@ import {
   Username,
   Passkey,
   type TestUser,
+  type RecipeExtractor,
 } from "@recipe-book/shared";
 import { type } from "arktype";
 import type { Express } from "express";
@@ -27,7 +28,6 @@ import type { AuthServices } from "../auth/services.ts";
 import type { BookService } from "../books/bookService.ts";
 import { SigningKeyRing } from "../auth/signingKeys.ts";
 import { parseServerConfig } from "../config.ts";
-import type { RecipeExtractor } from "../recipes/recipeExtractor.ts";
 import { LocalMemoryStore } from "../storage/localMemory.ts";
 import { SoftAuthenticator } from "./softAuthenticator.ts";
 

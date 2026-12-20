@@ -1,13 +1,14 @@
-import { ExtractRecipeRequest, type ExtractRecipeResponse } from "@recipe-book/shared";
+import {
+  ExtractRecipeRequest,
+  type ExtractRecipeResponse,
+  type RecipeExtractor,
+  RecipeExtractorError,
+  type RecipeExtractorFailure,
+} from "@recipe-book/shared";
 import { isInvalid, validate } from "@recipe-book/shared/src/yjs/validation.ts";
 import { Router, type Request, type Response } from "express";
 import type { AuthServices } from "../auth/services.ts";
 import { createAuthenticate } from "../middleware/requireUser.ts";
-import {
-  type RecipeExtractor,
-  RecipeExtractorError,
-  type RecipeExtractorFailure,
-} from "../recipes/recipeExtractor.ts";
 import { abortOnDisconnect } from "./abortOnDisconnect.ts";
 
 /** The status each failure answers with. */
