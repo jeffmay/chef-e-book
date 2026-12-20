@@ -1,0 +1,12 @@
+{
+  "skills": {
+    "pglite": {
+      "commit": "6899439dfa110a1eccf918114d0cb7a5de1d42f8",
+      "computedHash": "955d5de826e2914a77cf4d4b18cfb22dcdfb13b69fa60ad939d9ae92c494bad2",
+      "skillPath": "skills/pglite/SKILL.md",
+      "source": "electric-sql/pglite",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}
