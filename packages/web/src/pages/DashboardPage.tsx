@@ -191,6 +191,9 @@ export function DashboardPage() {
       <section className="dashboard-section" aria-label="Updated recipes">
         <div className="dashboard-section-header">
           <h2 className="dashboard-section-title">Recently updated recipes</h2>
+          <button type="button" onClick={() => navigate("/recipes/new")} aria-label="New Recipe">
+            ➕ Recipe
+          </button>
         </div>
         {recipes.length === 0 ? (
           <p>No recipes yet.</p>

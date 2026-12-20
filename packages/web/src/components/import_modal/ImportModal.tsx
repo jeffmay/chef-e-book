@@ -54,10 +54,26 @@ import "./ImportModal.css";
 
 export type ImportScope = "recipes" | "ingredients";
 
+/** An export that is already here, such as a recipe read from a web page. */
+export type ImportStart = ReadonlyDeep<{
+  /** What it is called in the dialog's title and in a version description. */
+  label: string;
+  bundle: RecipeBookExport;
+  /** The destination folder to start with. */
+  folderId?: RecipeFolderId;
+}>;
+
 export type ImportModalProps = ReadonlyDeep<{
   /** What the page it was opened from works with: recipes (and what they need), or ingredients. */
   scope: ImportScope;
   onClose: () => void;
+  /**
+   * Imports this instead of asking where from: the dialog starts at its options, with all of the
+   * server AI's tasks ticked (they run only if a linked server can), and "Back" there closes it.
+   */
+  start?: ImportStart;
+  /** When given, the last step offers to open the recipe that was imported. */
+  onOpenRecipe?: (recipeId: RecipeId) => void;
 }>;
 
 type Step = "source" | "scope" | "options" | "ai" | "preview" | "done";
@@ -68,29 +84,34 @@ type Chosen = {
   /** Set for a book on this device, whose contents the person narrows down; null for a file. */
   source: ExportSource | null;
   /** Set for a file, which is imported whole; null until a device book's scope is chosen. */
-  bundle: RecipeBookExport | null;
+  bundle: ReadonlyDeep<RecipeBookExport> | null;
 };
 
 /**
  * Brings recipes (with the ingredients they need) or ingredients into the open book, from an export
- * file or from another book on this device, in steps: where from, what to bring (a device book
- * only), where to put it and what to ask the server's AI to do, waiting for the AI (when asked), a
- * preview with a choice for each recipe the book already has and each AI suggestion, and the result. The preview is a real plan made against the book as it is, and the
+ * file, from another book on this device, or from what `start` gives, in steps: where from, what to
+ * bring (a device book only), where to put it and what to ask the server's AI to do, waiting for the
+ * AI (when asked), a preview with a choice for each recipe the book already has and each AI
+ * suggestion, and the result. The preview is a real plan made against the book as it is, and the
  * import itself is one undo step.
  */
-export function ImportModal({ scope, onClose }: ImportModalProps) {
+export function ImportModal({ scope, onClose, start, onOpenRecipe }: ImportModalProps) {
   const { doc } = useBookDoc();
   const bookUndo = useOptionalBookUndo();
   const { importNow } = useBookImport();
 
-  const [step, setStep] = useState<Step>("source");
+  const [step, setStep] = useState<Step>(start === undefined ? "source" : "options");
   const [sourceKind, setSourceKind] = useState<"file" | "book">("file");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const [chosen, setChosen] = useState<Chosen | null>(null);
+  const [chosen, setChosen] = useState<Chosen | null>(
+    start === undefined ? null : { label: start.label, source: null, bundle: start.bundle },
+  );
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
-  const [bundle, setBundle] = useState<RecipeBookExport | null>(null);
-  const [folderId, setFolderId] = useState("");
+  const [bundle, setBundle] = useState<ReadonlyDeep<RecipeBookExport> | null>(
+    start?.bundle ?? null,
+  );
+  const [folderId, setFolderId] = useState<string>(start?.folderId ?? "");
   const [newFolderName, setNewFolderName] = useState("");
   const [folderMode, setFolderMode] = useState<FolderMode>("retain");
   const [onMatch, setOnMatch] = useState<RecipeMatchAction>("merge_version");
@@ -109,10 +130,10 @@ export function ImportModal({ scope, onClose }: ImportModalProps) {
   const aiChoice = readyAi.find((choice) => choice.server === aiServerPick) ?? readyAi[0] ?? null;
   /** The server the AI step runs on, and whether it runs jobs, as chosen when it started. */
   const [aiRun, setAiRun] = useState<{ server: ServerUrl; jobs: boolean } | null>(null);
-  const [useAi, setUseAi] = useState(false);
-  const [organize, setOrganize] = useState(false);
-  const [interpret, setInterpret] = useState(false);
-  const [inferContainers, setInferContainers] = useState(false);
+  const [useAi, setUseAi] = useState(start !== undefined);
+  const [organize, setOrganize] = useState(start !== undefined);
+  const [interpret, setInterpret] = useState(start !== undefined);
+  const [inferContainers, setInferContainers] = useState(start !== undefined);
   const [aiWork, setAiWork] = useState<AiWork>({
     organize: null,
     interpret: null,
@@ -131,6 +152,9 @@ export function ImportModal({ scope, onClose }: ImportModalProps) {
    * one which cannot run AI for them can say why and be asked again.
    */
   const offerAi = recheckAi !== undefined;
+  /** The AI is asked for, and no server has said yet whether it can: going on would skip it. */
+  const awaitingAi =
+    useAi && aiChoice === null && aiChoices.some((choice) => choice.state === "checking");
 
   const books = useMemo<BookRegistryEntry[]>(() => {
     const activeId = getBookMeta(doc)?.id;
@@ -382,7 +406,12 @@ export function ImportModal({ scope, onClose }: ImportModalProps) {
   }
 
   // ----- rendering --------------------------------------------------------------------------
-  const title = scope === "recipes" ? "Import recipes" : "Import ingredients";
+  const title =
+    start !== undefined
+      ? `Import from ${start.label}`
+      : scope === "recipes"
+        ? "Import recipes"
+        : "Import ingredients";
 
   if (step === "source") {
     return (
@@ -431,8 +460,11 @@ export function ImportModal({ scope, onClose }: ImportModalProps) {
         onNewFolderNameChange={setNewFolderName}
         onFolderModeChange={setFolderMode}
         onMatchChange={setOnMatch}
-        onBack={() => setStep(chosen?.source === null ? "source" : "scope")}
+        onBack={() =>
+          start !== undefined ? onClose() : setStep(chosen?.source === null ? "source" : "scope")
+        }
         onNext={continueFromOptions}
+        nextDisabled={awaitingAi}
         onClose={onClose}
       >
         <ImportAiOptions
@@ -517,7 +549,18 @@ export function ImportModal({ scope, onClose }: ImportModalProps) {
   }
 
   // step === "done"
+  const imported = applied?.rows.find((row) => row.entity === "recipe")?.recipe_id;
   return (
-    <ImportDoneStep title={title} applied={applied} skipped={appliedSkipped} onClose={onClose} />
+    <ImportDoneStep
+      title={title}
+      applied={applied}
+      skipped={appliedSkipped}
+      onOpen={
+        onOpenRecipe !== undefined && imported !== undefined
+          ? () => onOpenRecipe(imported)
+          : undefined
+      }
+      onClose={onClose}
+    />
   );
 }

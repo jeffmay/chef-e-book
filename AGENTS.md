@@ -139,7 +139,8 @@ recipe-book/
 │   │           ├── dashboard.tsx                          # /dashboard (history; see Dashboard)
 │   │           ├── ingredients.tsx                        # /ingredients
 │   │           ├── recipes.tsx                            # /recipes (list + inline new)
-│   │           ├── recipes.new.tsx                        # /recipes/new
+│   │           ├── recipes.new.tsx                        # /recipes/new (RecipeCreatorPage)
+│   │           ├── recipes.new.blank.tsx                  # /recipes/new/blank (empty editor)
 │   │           ├── recipes.$recipe_id.tsx                 # /recipes/:recipe_id
 │   │           ├── recipes.$recipe_id.v.$version_id.tsx   # /recipes/:recipe_id/v/:version_id
 │   │           ├── sessions.$session_id.tsx               # /sessions/:session_id
@@ -185,6 +186,25 @@ The sync server runs a local language model through Ollama (`packages/server/src
 - **The import dialog** stops at its options whenever the user links a server, so a server that cannot run AI says why ("Check again" asks again). Several ready servers give a "Server" `<select>`; one says which it is. `ImportAiProgress` starts one job per kind of work on a server with `jobs` (for the book's id and name), names it on every step, and finishes it when that work is done or the dialog moves on (failed after an error). A `paused` answer shows "Paused on <server>" and asks again every `PAUSED_RETRY_MS` (15 s); `stopped`, `unlicensed` and `over_limit` end the run (Retry disabled; Skip and Back still work). Tests mock `hooks/useAiServers.ts` (`ImportModalAi.test.tsx`), or use `fakeUserServer`'s `ai` (`server/__tests__/fakeServerAi.ts`: `settings`, `pause`/`resume`/`stop`, `grantLicense` on the fake server).
 - **A single failure never stops a run.** The organize and interpret prompts skip what times out or answers unusably (`isSkippable` in `ai/skippable.ts`; a failed batch of ingredients is asked again one by one) and return its ids as `skipped`; `unavailable` still fails the request. `maxTokens` caps every answer (`num_predict`) so a repeating model is cut off long before `AI_TIMEOUT_MS`, thinking is off, and the one retry samples differently. The default model is `gemma4`; the measurements are in `docs/server-ai.md`.
 - **The AI only suggests.** The model runs ahead of planning, its answers are plain data, and a pure function applies the accepted ones to a copy of the export before `planImport` sees it. A slow or failed model can never leave a half-written import.
+
+### Recipes from Web Pages (`packages/server/src/recipes/`)
+
+`POST /recipes/extract` `{ url }` (`routes/recipes.ts`) answers with the recipe on a web page as a
+`RecipeCandidate` (`{ recipe }`), the one standard shape every source is turned into. It needs a
+logged-in user, so the server is not an open relay, but no license: it uses no AI. A bad address
+answers 400, a page with no recipe 422, the reading service failing 502 and taking too long 504.
+
+- `RecipeExtractor` (`recipeExtractor.ts`) is the seam: `extract(url, signal)`, rejecting with a
+  `RecipeExtractorError` (`no_recipe | unavailable | timeout | invalid_output`).
+  `createJustTheRecipeExtractor` asks JustTheRecipe's `extractRecipeAtUrl`, which reads the page and
+  answers with JSON (not HTML). It is sent the page's address and nothing about the user. Its API is
+  undocumented, so its answer is checked with `JustTheRecipeResponse`.
+- **The server only reads the page.** Interpreting instructions, organizing ingredients and
+  inferring containers are the import dialog's AI steps (`/ai`), because they match against the book
+  the user has open and show every suggestion for review.
+- `UserServerApi.extractRecipe` is the client. Tests use `testing/fakeRecipeExtractor.ts` on the
+  server and `fakeUserServer`'s `pages` in the web app. `e2e/WebRecipe.spec.ts` runs against
+  `testing/e2eServer.ts`, which never reads a real page.
 
 ### Server Admin (`packages/admin/`)
 
@@ -352,7 +372,7 @@ target)` is the highest role among the grants that reach a `PermissionTarget` (a
 
 Being built as a stack of PRs (`docs/auth-plan.md`). The server side is in place: post-quantum access
 tokens, users, passkeys, the OAuth 2 token endpoint, and book roles with access requests. `createApp(deps)` (`app.ts`) builds the whole server
-from injected stores, key ring and clock; `startServer(options)` (`startServer.ts`) opens and migrates the admin database, runs the bootstrap wizard, loads the keys and listens, and `index.ts` only calls it with the real runner (`testing/e2eServer.ts` calls it with a fake model and a bootstrap admin made from `E2E_ADMIN_*` test credentials, for `e2e/ServerAdmin.spec.ts`). Server tests drive it
+from injected stores, key ring and clock; `startServer(options)` (`startServer.ts`) opens and migrates the admin database, runs the bootstrap wizard, loads the keys and listens, and `index.ts` only calls it with the real runner (`testing/e2eServer.ts` calls it with a fake model and a bootstrap admin made from `E2E_ADMIN_*` test credentials, for `e2e/ServerAdmin.spec.ts` and `e2e/WebRecipe.spec.ts`). Server tests drive it
 through `testing/testServer.ts` (`createTestServer`, `testClient`, `join`, `login`, `redeem`) and
 `testing/softAuthenticator.ts`, a software passkey (ES256, "none" attestation) the WebAuthn library
 verifies like a real one.
@@ -853,6 +873,7 @@ An "Import" button on the recipes page and the ingredients page opens `ImportMod
 - **Server AI (`ai/organize/`).** With "Use server AI" → "Organize ingredients" (off by default; it can be ticked only when a linked server can run AI for the user, and with any linked server an ingredients import stops at an options step it would otherwise skip), `collectOrganizeItems` lists each file ingredient that has candidates (`parentCandidates`: names made of some of its words, then names ending in the same word; never a name that only adds words to it). The server accepts an existing parent only when all its words are in the child's name (`isBroaderName`), so a sibling can share a new parent but never become one. Duplicates that differ only by a serving phrase ("for garnish", "to taste") are found without the model (`servingPhraseMerges`) and are not sent to it; it can also answer `same`, accepted as a merge only under `isBroaderName`. The dialog asks in batches of `ORGANIZE_BATCH_SIZE`, showing progress, with Back / Skip / Retry. `applyParentSuggestions` then applies the answers: a file-only ingredient gets a `parent_id`; one the book has is moved **only with `overwrite_kitchenware`** (a copy of the book's own entry joins the bundle so the overwrite path updates it); a new parent is created once per name key, only for two or more children whose names contain its words, with a `stableId`, and takes the parent its children shared; suggestions that would make a loop are dropped (`wouldCreateParentLoop` in `types/ancestry.ts`, also used by `planImport`). **Merges** apply only to an ingredient the file alone has (the book's recipes are never rewritten): it is left out, chains resolve to their end, and the file's recipes and child ingredients point at the target (`mergeVersionReferences`), keeping the words the target lacks as a row note (`mergeNote`) and the old default amount on rows that relied on it. **Edits** (`SuggestionEdit`: merge or put under, and a target name matched by `ingredientNameKey`, else created) replace a suggestion and skip the rules for model answers, but not the loop check; merging into a new name is a rename that keeps the labels. The preview lists every change with a checkbox and an "✎" editor (`ImportAiSuggestions`, `ImportAiSuggestionEditor`), offers to move the other rows sharing a new parent, re-plans as they change, and holds Import while an editor is open.
 - **Interpret instructions (`ai/instructions/`).** Recipes only. `collectInterpretableBlocks` takes the text blocks of each recipe's latest version (not a header-less introduction ahead of other sections, and not a version the book already holds unless keeping both). The dialog asks one recipe at a time; Retry carries on from the one that failed. `applyInstructionSuggestions` replaces each accepted block, in place, with instructions: the first keeps the block's id and notes, and each takes its share of the text as `description` (the model only marks where steps start, so nothing is reworded; if its pieces are not found in order, the whole text goes on one step). Equipment comes from `COMMON_EQUIPMENT` (`shared/src/kitchenware/`), and ids the recipe does not have are dropped. The server sends one block per prompt, keeps the model's equipment only when the step's words name it (`ai/prompts/mentionsEquipment.ts`), and reads durations from the words, in digits or written out, (`ai/prompts/parseDuration.ts`) rather than asking the model. The dialog applies instruction suggestions **before** ingredient ones, so that a merge also repoints the ingredients the steps use.
 - **Infer containers (`ai/instructions/`).** Recipes only, ticked by itself or with Interpret instructions. It goes through the same request and job kind (`interpret_instructions`): `containers` offers the types (`COMMON_CONTAINERS` in `shared/src/kitchenware/`, which the app knows by itself, so `isCommonContainer` ids are never a missing reference in an export or import), and `containers_only` leaves out the steps. `interpretRecipe` (`server/src/ai/prompts/`) asks for both in **one prompt per recipe** (measured against sequencing them in `docs/server-ai.md`), then asks again only about what it left out: blocks with no steps one by one, or everything separately when it fails. Its answer fields are written in alphabetical order (arktype's JSON schema), so `containers` comes before `method` on purpose. A step whose words name a container's contents ("the flour mixture", `mentionedContainers`) gets all its ingredients; instructions do not refer to containers themselves. `applyContainerSuggestions` moves the loose ingredient rows, as they are, into a `ContainerItem` where the first of them was: within the one section that has most of them, at least two, and an ingredient with several rows gives them out in order, one per container. It runs after the instruction suggestions and before the ingredient ones. A failure is a `containers` row in the skipped list, and so is an answer from a server too old to infer them.
+- **Starting with a recipe already here.** `ImportModal`'s `start` (`{ label, bundle, folderId? }`) skips choosing a source: the dialog opens at its options with every AI task ticked (Next waits until the servers have said whether they can run AI; with none that can, it goes on without), and Back there closes it. `onOpenRecipe` adds "Open the recipe" to the last step, from the `recipe_id` each recipe's `ImportRow` carries.
 - **Skipped by the AI.** `tagSkippedItems` (`ai/tagSkippedItems.ts`, applied after the suggestions) marks what the server skipped in a copy of the file: ingredients get the kitchenware label `ai-skipped` (not one the book already has, unless `overwrite_kitchenware`), text blocks get a note (`AI_SKIPPED_NOTE`). `ImportSkippedList` shows them on the preview and done steps, and the progress step counts them. Notes are not shown on any screen yet.
 - **One undo step.** `applyImportPlan` is a single transaction, and `useBookImport` runs it through `undo.runAsStep` (`runAsUndoStep`), so one Undo takes back exactly the import. All failure paths belong in planning: a Yjs transaction does not roll back if it throws. Imports are never written with `SETUP_ORIGIN` — they are user edits.
 - Tests that need another book mock `storage/bookSource.ts` and put a registry in `localStorage`; tests that upload use `userEvent.upload` with a `File` built from `serializeRecipeBookExport`.
@@ -863,11 +884,12 @@ Turns recipes from any source into the `RecipeBookExport` the Import button alre
 
 - **Stages** (`ingest/pipeline/`): a reader (source → `RecipeCandidate[]`), then per recipe `validate_candidate` → `ingredients` → `labels` → `sections` → `recipe` → `validate_recipe`, then `bundle` once. Each is `{ info, run }` (`stage(info, run)`, `Stage` in `pipeline/stage.ts`): a synchronous function plus an `info` record (`id`, `summary`, `input`, `output`, `cost` of `free | cheap | expensive`, `deterministic`). `createIngestPipeline(config)` (over candidates) and `createIngestPipelineFrom(reader, config)` build one; `IngestPipelineConfig` has `stages` (replace any by name), `ingredient_steps` and `section_steps`. `pipeline.describe()` lists everything and `report.stages` records what a run used. A stage that throws skips only its recipe, with a warning; a run never throws.
 - **Steps**: `ingredients` is a chain of `IngredientStep`s over an `IngredientDraft` (`decode_entities`, `map_unit`, `recover_name`, `split_package_size`, `close_parentheses`, `convert_quantity`; `pipeline/ingredientSteps.ts`), turned into an `IngredientNormalizer` by `createIngredientNormalizer(steps)` (`baselineIngredientNormalizer` is the default chain). `sections` is a list of `SectionStep`s (`intro_section`, `ingredients_section`, `directions_section`; `pipeline/sectionSteps.ts`). `lookupStep(table)` answers lines from precomputed answers, which is how a classifier or model fits: it runs ahead of time, a run only reads the saved answers.
-- **`RecipeCandidate`** (`recipeCandidate.ts`) is the source-neutral shape every reader produces: `title`, `source_url?`, `description?`, `ingredient_lines: RawIngredientLine[]` (only `raw` is required, so a scraper with just text still fits), `steps`, `labels: {key, value}[]`, `total_seconds?`, `published_at?`, `notes?`. A by-URL import is one new reader; nothing after it changes.
+- **`RecipeCandidate`** (`recipeCandidate.ts`) is the source-neutral shape every reader produces: `title`, `source_url?`, `description?`, `ingredient_lines: RawIngredientLine[]` (only `raw` is required, so a scraper with just text still fits), `steps`, `labels: {key, value}[]`, `total_seconds?`, `published_at?`, `notes?`. A line may carry `notes` of its own. `ingredient_groups?` and `step_groups?` (`LineGroup`: `name`, `start`, `count`) name runs of lines or steps ("For the frosting"), which become sub-sections.
 - **Building blocks** still usable on their own: `ingestIngredientLines(lines, catalog, { idSeed, normalizer? })` (`KitchenwareCatalog` dedupes by `ingredientNameKey`, can be seeded with a book's ingredients), `buildIntroSection` / `buildIngredientsSection` / `buildDirectionsSection` (steps are plain `TextBlock`s, not `Instruction`s), `RecipeLabelCatalog`, and the helpers `decodeHtmlEntities`, `parseIsoDurationSeconds`, `decimalToFraction`, `mapSourceUnit`. `assembleRecipeExport(candidates, options, config?)` is the default pipeline run once.
 - **The ingredient steps are the seam for better normalizing.** The baseline trusts the source's parsed name: it only fills gaps, moves a package size stuck to the front of a name (`14 ounce) can milk`) into the notes, and flags what it guessed (`needs_review`). Splitting prep notes, merging synonyms and classifying are replacement steps.
 - **Ids are stable** (`stableId(companion, seed)` in `types/ids.ts`: a pure-JS hash, same seed → same id): an ingredient's id comes from its name key, a label's from its name, a recipe's from its `source_url` (else title). The same input gives the same file apart from `exported_at`, and importing it twice writes nothing the second time.
 - **Dataset reader** (`ingest/dataset/`): `datasetCsvReader` (a `Reader<string>`) and `parseRecipeDataset(csvText, options, config?)` read a `recipes_*.csv` with `papaparse`; `RecipeDatasetRow` validates a row (`\N` and blank cells removed first; the JSON columns are decoded as part of validation); `datasetRowToCandidate` builds the labels `category`, `cuisine`, `country` and `diet_type` (comma-separated values each become a label, kept as found). A bad row is skipped with a warning naming its CSV row.
+- **Web page reader** (`ingest/web/`): `parseRecipeUrl` (`RecipeUrl`: a public http(s) address, `https://` optional) and `justTheRecipeToCandidate(answer, url)`, which turns JustTheRecipe's JSON (`JustTheRecipeResponse`: times in microseconds, ingredients as text with the places of their parts) into a `RecipeCandidate`. `justTheRecipeLine` splits a line into amount, unit, name and `notes` (a second amount, a package size, the top of a range). A page without notes of its own is introduced by its servings and site. `webRecipe.ts` has the wire shapes (`ExtractRecipeRequest`, `ExtractRecipeResponse`) and `buildWebRecipeExport(candidate, now)`, the default pipeline run on that one recipe. The fetch itself is the server's (see Recipes from Web Pages); a run stays synchronous.
 - **CLI**: `scripts/parseRecipeDatasets.ts` (`npm run parse:datasets -- <file.csv> ...`, run with `jiti`) writes `<name>_folder.json` beside each CSV: one folder named after the file (underscores become spaces) holding every recipe, plus the ingredients and recipe labels they use. It re-reads the result with `parseRecipeBookExport` before writing and prints the report (with the stages used). It takes only explicit `.csv` paths; `--list-stages` prints the stages and steps with their costs.
 
 ### Book Settings
@@ -985,7 +1007,7 @@ lists, `HISTORY_PAGE_SIZE` (10) at a time with "Show more":
   version summary or a new recipe name in `SaveSessionDialog`, write the session's `review` (or,
   without one, the version minus the skipped items; `utils/sessionReview.ts`), and open the recipe.
   A session whose recipe was deleted can still be rated, archived and deleted
-- **Recently updated recipes**, by `updated_at`
+- **Recently updated recipes**, by `updated_at`, with "➕ Recipe", which opens the recipe creator
 
 Planned: a search bar over recipes, kitchenware and folders.
 
@@ -1120,11 +1142,19 @@ Planned: a search bar over recipes, kitchenware and folders.
 - Folder rows (and the virtual root) use a `ButtonMenu` — "New Recipe" is the default button with New Recipe / New Folder in the chevron menu
 - **Mobile view** (`useMobileView`, ≤ 600px): the Created/Updated date columns are hidden via a `@media (max-width: 600px)` rule (leaving only Select, Name, and Actions), and every row's actions `ButtonMenu` sets `hideDefault` so only the trigger shows (its default action moves into the menu)
 
-### Recipe Import
+### Recipe Creator (`/recipes/new`)
 
-- URL input → scrape page content (strip ads, extract text + links)
-- Local AI processes scraped content into ingredients, containers, instructions, text blocks
-- Review and confirm before saving
+`RecipeCreatorPage` (`pages/RecipeCreatorPage.tsx`) is where every "New Recipe" button leads (the
+Dashboard's, and the bulk recipe page's header, root and folder rows), before the recipe editor:
+
+- **From a web page:** an address is read by one of the user's linked servers (a "Read it with"
+  `<select>` when there are several; by default the first that is not logged out; with none, a link
+  to the profile), and the recipe goes through `ImportModal` (`start`), where the AI steps run and
+  everything is reviewed. Nothing is written before Import. "Cancel" or leaving the page ends the
+  request. Afterwards "Open the recipe" goes to its editor
+- **From scratch:** "Blank recipe" opens the empty `RecipeEditor` at `/recipes/new/blank`
+- The folder a recipe was started from travels as `location.state.parentFolderId`
+  (`parentFolderIdOf` in `routes/newRecipeState.ts`) and is the destination in both cases
 
 ### Top Nav Bar
 

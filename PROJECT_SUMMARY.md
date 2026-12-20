@@ -132,6 +132,7 @@
 - [x] 🐛 Recipe editor save data loss — a new recipe dropped the sections added before its first save, and "Save updates" without "Create new version" blanked the latest version's description and gave it a new id (breaking sessions and version links pointing at it)
 - [x] 🐛 Saving from an older version — "Save updates" while viewing an older version overwrote the latest one with the older content; it now updates the version being edited and leaves the others alone
 - [x] 🐛 Ingredient parent editor opens its list — tapping a row's Parent cell now focuses the `IngredientSelector` and opens its list (`autoOpen`), so one tap reaches the list and Escape and Enter reach the editor; the list is opened one render after mount, so PrimeReact positions it under its trigger instead of at the foot of the page. The four `IngredientEditorPage` e2e tests that looked for the panel (by a class removed when the shared tree-select theme arrived) pass again, plus one for the Escape path
+- [x] Recipes from web pages — every "New Recipe" button (and a new one on the Dashboard) opens `RecipeCreatorPage` at `/recipes/new`: paste a page's address, or start blank (`/recipes/new/blank`). A linked server reads the page through JustTheRecipe (`POST /recipes/extract`, logged-in users only) and answers with a `RecipeCandidate`; the app runs it through the ingest pipeline and opens the import dialog at its options with organize ingredients, interpret instructions and infer containers ticked, then offers to open the recipe. Named groups of ingredients and steps ("For the frosting") become sub-sections
 
 ---
 
@@ -140,11 +141,9 @@
 - Dashboard: search recipes, kitchenware and folders
 - Smarter ingredient normalizing for ingested recipes: replace or add `IngredientStep`s (a rule-based step, or a `lookupStep` over a classifier's saved answers) (split prep notes from names, merge synonyms, fall back to a classifier for hard cases); the baseline already flags what it guessed (`needs_review`)
 - Interpret directions without a person at the import dialog (for example in `parse:datasets`); the dataset parser still writes plain text blocks
-- Import a recipe by URL, as another reader (`Reader<string>`) into the same ingest pipeline
 - Clean junk dataset label values (`cuisine:dessert`, `cuisine:inspired`) and filter or group the recipe list by `key:value` label
 - Re-implement per-item notes (attach notes to sections, ingredients, instructions, text blocks) — temporarily removed; see `recipe-editor-ingredient-selector` branch
 - Hardware display target: PineNote with a 1404 x 1872 pixel black & white (with dithering) e-ink screen
 - Multi-user collaboration (shared Yjs documents)
 - Large default list of ingredients and default measurement values
-- AI-assisted recipe scraping
 - Export to PDF / print view

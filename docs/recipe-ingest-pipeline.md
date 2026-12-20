@@ -1,6 +1,6 @@
 # Recipe ingest pipeline
 
-How recipes from any source (a scraped CSV today, a recipe URL later) become the `RecipeBookExport`
+How recipes from any source (a scraped CSV, a web page) become the `RecipeBookExport`
 the Import button reads. The code is in `packages/shared/src/ingest/`; this page says what each
 stage and step does, what it costs, and how to swap one for something better or cheaper.
 
@@ -49,7 +49,14 @@ a file.
 | `bundle`             | `Recipe[]` → `RecipeBookExport`            | ingredients and labels the run used, folder, sorted by name then id              | free         |
 
 The reader is the only stage that knows where recipes came from. Everything after it sees only
-`RecipeCandidate` (`recipeCandidate.ts`), so a by-URL scraper is one new reader, not a new pipeline.
+`RecipeCandidate` (`recipeCandidate.ts`), so a new source is one new reader, not a new pipeline.
+
+A web page is read ahead of the run, because reading it takes a network call: the sync server's
+`POST /recipes/extract` asks JustTheRecipe for the page and turns its JSON into a `RecipeCandidate`
+(`ingest/web/justTheRecipe.ts`), and `buildWebRecipeExport` runs the default pipeline on it.
+
+A candidate can name runs of its lines and steps (`ingredient_groups`, `step_groups`: "For the
+frosting"), and a line can carry `notes` the source already separated from its name.
 
 ## Ingredient steps
 
@@ -75,7 +82,8 @@ synonyms or fix spelling; those are what better steps are for.
 `sections` runs a list of builders; each returns a `Section` or `undefined`. Defaults, in section
 order: `intro_section` (description, with author, yield and source as notes), `ingredients_section`,
 `directions_section` (one plain `TextBlock` per step: an `Instruction` is a short verb, and turning a
-sentence into one needs a sentence parser).
+sentence into one needs a sentence parser). Each named group becomes a sub-section, after the rows in
+no group. Ingredient groups are used only while there is one row per line, since they count lines.
 
 ## Swapping things
 

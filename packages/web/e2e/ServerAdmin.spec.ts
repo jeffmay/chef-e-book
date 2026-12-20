@@ -115,7 +115,7 @@ test("a book user asks for a license, an admin approves it, and their AI import 
   // The book user sees the license, and the badge beside their name
   await section.getByRole("button", { name: "Check again" }).click();
   await expect(section.getByText("You can use Server AI here.")).toBeVisible();
-  await expect(app.getByTitle("Ada has a Server AI license")).toBeVisible();
+  await expect(app.getByTitle("Server powered! (can use AI features)").first()).toBeVisible();
 
   // An ingredients import, organized by the server's model as a job
   await app.getByLabel("Navigation menu").click();

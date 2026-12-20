@@ -14,6 +14,8 @@ import type { AiRunner } from "./ai/aiRunner.ts";
 import { createAuthServices, type AuthServices } from "./auth/services.ts";
 import type { SigningKeyRing } from "./auth/signingKeys.ts";
 import type { ServerConfig } from "./config.ts";
+import { createJustTheRecipeExtractor } from "./recipes/justTheRecipe.ts";
+import type { RecipeExtractor } from "./recipes/recipeExtractor.ts";
 import { createCors, parseCorsOrigins } from "./middleware/cors.ts";
 import { createAiRouter } from "./routes/ai.ts";
 import { createAuthRouter } from "./routes/auth.ts";
@@ -22,6 +24,7 @@ import { createServerUserRouter } from "./routes/serverUser.ts";
 import { BookAccessRepository } from "./books/bookAccessRepository.ts";
 import { BookService } from "./books/bookService.ts";
 import { createBooksRouter } from "./routes/books.ts";
+import { createRecipesRouter } from "./routes/recipes.ts";
 import { createSyncRouter } from "./routes/sync.ts";
 import { createUsersRouter } from "./routes/users.ts";
 import { createWellKnownRouter } from "./routes/wellKnown.ts";
@@ -39,6 +42,8 @@ export type AppDependencies = {
   stores: AppStores;
   ring: () => SigningKeyRing;
   aiRunner: AiRunner;
+  /** Reads recipes from web pages. Without it, JustTheRecipe does. */
+  recipeExtractor?: RecipeExtractor;
   now?: () => number;
   /**
    * The admin database. With it the server records the book users it sees, serves
@@ -90,6 +95,10 @@ export function createApp(deps: AppDependencies): {
       books,
       adminDb === undefined ? undefined : (ids) => licensedBookUsers(adminDb, ids, auth.now()),
     ),
+  );
+  app.use(
+    "/recipes",
+    createRecipesRouter(auth, deps.recipeExtractor ?? createJustTheRecipeExtractor()),
   );
   const aiJobs = new AiJobRegistry(deps.aiRunner);
   app.use(

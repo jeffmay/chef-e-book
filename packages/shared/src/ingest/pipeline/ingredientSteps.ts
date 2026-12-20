@@ -49,7 +49,7 @@ export function startIngredientDraft(line: ReadonlyDeep<RawIngredientLine>): Ing
     raw: line.raw,
     name: line.name ?? "",
     ...(line.quantity !== undefined && { quantity: line.quantity }),
-    notes: [],
+    notes: [...(line.notes ?? [])],
   };
 }
 
@@ -155,7 +155,8 @@ export const recoverNameStep: IngredientStep = {
   },
 };
 
-const CONTAINER_WORDS =
+/** Words for what an ingredient is sold in, as a regular expression fragment. */
+export const CONTAINER_WORDS =
   "cans?|packages?|pkgs?|jars?|containers?|bottles?|boxe?s?|cartons?|bags?|packets?|envelopes?|pouch(?:es)?|tubs?|tins?|sticks?|bars?|squares?";
 
 /**

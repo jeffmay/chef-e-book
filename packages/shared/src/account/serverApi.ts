@@ -28,6 +28,7 @@ import {
   type OrganizeIngredientsRequest,
   OrganizeIngredientsResponse,
 } from "../ai/organize/organizeWire.ts";
+import { type ExtractRecipeRequest, ExtractRecipeResponse } from "../ingest/web/webRecipe.ts";
 
 /**
  * One HTTP exchange with a sync server, as JSON. The web app sends it with `fetch` (credentials
@@ -215,6 +216,11 @@ export type UserServerApi = {
     request: ReadonlyDeep<InterpretInstructionsRequest>,
     signal?: AbortSignal,
   ): Promise<ApiResult<InterpretInstructionsResponse>>;
+  /** Reads the recipe on a web page (422: there is none; 404: the server is too old to). */
+  extractRecipe(
+    request: ReadonlyDeep<ExtractRecipeRequest>,
+    signal?: AbortSignal,
+  ): Promise<ApiResult<ExtractRecipeResponse>>;
 };
 
 /**
@@ -399,5 +405,7 @@ export function createUserServerApi(options: {
       authed(OrganizeIngredientsResponse, "POST", "/ai/organize-ingredients", request, signal),
     interpretInstructions: (request, signal) =>
       authed(InterpretInstructionsResponse, "POST", "/ai/interpret-instructions", request, signal),
+    extractRecipe: (request, signal) =>
+      authed(ExtractRecipeResponse, "POST", "/recipes/extract", request, signal),
   };
 }

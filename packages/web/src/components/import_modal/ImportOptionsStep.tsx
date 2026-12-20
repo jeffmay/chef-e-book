@@ -22,6 +22,8 @@ export type ImportOptionsStepProps = ReadonlyDeep<{
   onMatchChange: (action: RecipeMatchAction) => void;
   onBack: () => void;
   onNext: () => void;
+  /** While something "Next" depends on is not known yet. */
+  nextDisabled?: boolean;
   /** Closes the import, from a button: see `keepOpen`. */
   onClose: () => void;
 }> & {
@@ -44,6 +46,7 @@ export function ImportOptionsStep({
   onMatchChange,
   onBack,
   onNext,
+  nextDisabled = false,
   onClose,
   children,
 }: ImportOptionsStepProps) {
@@ -58,7 +61,7 @@ export function ImportOptionsStep({
           dangerous: false,
           onClick: onBack,
         },
-        next: { text: "Next", dangerous: false, onClick: onNext },
+        next: { text: "Next", dangerous: false, onClick: onNext, disabled: nextDisabled },
         cancel: { text: "Cancel", dangerous: false, onClick: onClose },
       }}
     >

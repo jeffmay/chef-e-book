@@ -74,6 +74,8 @@ export type ImportRow = {
   incoming_id: string;
   /** For recipes that match one already in the book: how it matched, so the preview can offer a choice. */
   recipe_match?: "id" | "name";
+  /** For recipes: the recipe in the book this one becomes, is added to, or matches. */
+  recipe_id?: RecipeId;
 };
 
 /** Everything an import will write, worked out in advance. Applying it is only writes. */
@@ -822,6 +824,7 @@ export function planImport(
         name: incoming.title,
         reason: "Skipped.",
         incoming_id: incoming.id,
+        recipe_id: matched.id,
         ...(recipe_match !== undefined && { recipe_match }),
       });
       continue;
@@ -837,6 +840,7 @@ export function planImport(
           name: incoming.title,
           reason: "The file has no version of this recipe.",
           incoming_id: incoming.id,
+          recipe_id: matched.id,
           ...(recipe_match !== undefined && { recipe_match }),
         });
         continue;
@@ -853,6 +857,7 @@ export function planImport(
           name: incoming.title,
           reason: "The book already has a version with this content.",
           incoming_id: incoming.id,
+          recipe_id: matched.id,
           ...(recipe_match !== undefined && { recipe_match }),
         });
         continue;
@@ -873,6 +878,7 @@ export function planImport(
         name: incoming.title,
         reason: "Adds the file's version to the recipe the book already has.",
         incoming_id: incoming.id,
+        recipe_id: matched.id,
         ...(recipe_match !== undefined && { recipe_match }),
       });
       continue;
@@ -903,6 +909,7 @@ export function planImport(
       name: incoming.title,
       reason: keepBoth ? "Kept alongside the recipe the book already has." : "New recipe.",
       incoming_id: incoming.id,
+      recipe_id: id,
       ...(recipe_match !== undefined && { recipe_match }),
     });
   }

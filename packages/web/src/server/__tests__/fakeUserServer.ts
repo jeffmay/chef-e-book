@@ -14,8 +14,10 @@ import {
   toBase64,
   type ApiResult,
   type DeviceRequest,
+  parseRecipeUrl,
   type Passkey,
   type PasskeyAuthenticator,
+  type RecipeCandidate,
   type ServerUrl,
   UserId as UserIdType,
   type UserId,
@@ -128,12 +130,24 @@ export function fakeUserServer(server: ServerUrl, options: { now?: () => number 
     now,
   });
 
+  /** The recipe on each web page, by its address; every other page has none. */
+  const pages = new Map<string, RecipeCandidate>();
+
   const ai = fakeServerAi({ guard, authed, licensesOf: serverUsers.licensesOf });
 
   const api: UserServerApi = {
     server,
     ...serverUsers.methods,
     ...ai.methods,
+    extractRecipe: ({ url }) =>
+      authed(() => {
+        const address = parseRecipeUrl(url);
+        if (address === undefined) return no(400, "must be a web page address");
+        const recipe = pages.get(address);
+        return recipe === undefined
+          ? no(422, "No recipe was found on that page.")
+          : ok({ recipe: structuredClone(recipe) });
+      }),
     registerOptions: (body) =>
       guard(() => {
         const update = fromBase64NoPad(body.user_doc);
@@ -354,6 +368,7 @@ export function fakeUserServer(server: ServerUrl, options: { now?: () => number 
     state,
     books,
     access,
+    pages,
     /** The account as this server holds it. */
     account,
     /** Stores a user's whole document as if it had joined here earlier. */

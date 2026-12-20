@@ -428,6 +428,7 @@ describe("planImport — recipes", () => {
       expect(plan.rows.find((r) => r.entity === "recipe")).toMatchObject({
         action: "new_version",
         recipe_match: "id",
+        recipe_id: PIE_ID,
       });
     });
 
@@ -461,7 +462,10 @@ describe("planImport — recipes", () => {
         makeOptions(),
       );
       expect(isEmptyImportPlan(plan)).toBe(true);
-      expect(plan.rows.find((r) => r.entity === "recipe")?.action).toBe("unchanged");
+      expect(plan.rows.find((r) => r.entity === "recipe")).toMatchObject({
+        action: "unchanged",
+        recipe_id: PIE_ID,
+      });
     });
 
     it("adds nothing when a version with the same content exists under other ids", () => {
@@ -498,14 +502,20 @@ describe("planImport — recipes", () => {
       expect(created?.versions[0]?.id).not.toBe(changed.id);
       expect(created?.versions[0]?.recipe_id).toBe(created?.id);
       expect(plan.versions_to_add).toEqual([]);
-      expect(plan.rows.find((r) => r.entity === "recipe")?.reason).toContain("alongside");
+      const row = plan.rows.find((r) => r.entity === "recipe");
+      expect(row?.reason).toContain("alongside");
+      // The row points at the new recipe, not the one that was already there
+      expect(row?.recipe_id).toBe(created?.id);
     });
 
     it("skips on request", () => {
       const plan = planImport(withEgg(), bundleWithEgg(), makeOptions({ on_match: "skip" }));
       expect(plan.recipes_to_create).toEqual([]);
       expect(plan.versions_to_add).toEqual([]);
-      expect(plan.rows.find((r) => r.entity === "recipe")?.action).toBe("skip");
+      expect(plan.rows.find((r) => r.entity === "recipe")).toMatchObject({
+        action: "skip",
+        recipe_id: PIE_ID,
+      });
     });
 
     it("lets a per-recipe choice override the default", () => {

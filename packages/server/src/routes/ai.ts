@@ -31,6 +31,7 @@ import {
   optionalAuthOf,
   type RequireUserOptions,
 } from "../middleware/requireUser.ts";
+import { abortOnDisconnect } from "./abortOnDisconnect.ts";
 
 /** The status each failure answers with. */
 const FAILURE_STATUS = {
@@ -45,15 +46,6 @@ const FAILURE_STATUS = {
 
 const NEEDS_JOB =
   "Server AI on this server needs a license and a job (POST /ai/jobs). Update the app, then ask for a license.";
-
-/** Aborts when the client goes away before it has been answered, so the model stops working. */
-function abortOnDisconnect(res: Response): AbortSignal {
-  const controller = new AbortController();
-  res.on("close", () => {
-    if (!res.writableEnded) controller.abort();
-  });
-  return controller.signal;
-}
 
 async function answer(res: Response, work: (signal: AbortSignal) => Promise<object>) {
   const signal = abortOnDisconnect(res);

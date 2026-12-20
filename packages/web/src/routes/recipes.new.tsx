@@ -1,25 +1,23 @@
-import { RecipeFolderId, loadId } from "@recipe-book/shared";
-import type { Recipe } from "@recipe-book/shared";
 import { useLocation, useNavigate } from "react-router";
-import { RecipeEditor } from "../pages/RecipeEditorPage.tsx";
-
-function parseParentFolderId(state: unknown): RecipeFolderId | undefined {
-  if (typeof state !== "object" || state === null) return undefined;
-  const v = (state as Record<string, unknown>)["parentFolderId"];
-  return typeof v === "string" ? loadId(RecipeFolderId, v) : undefined;
-}
+import { RecipeCreatorPage } from "../pages/RecipeCreatorPage.tsx";
+import { parentFolderIdOf } from "./newRecipeState.ts";
 
 export default function RecipesNew() {
   const navigate = useNavigate();
   const location = useLocation();
-  const initialFolderId = parseParentFolderId(location.state);
+  const initialFolderId = parentFolderIdOf(location.state);
 
   return (
-    <RecipeEditor
-      recipe={null}
+    <RecipeCreatorPage
       {...(initialFolderId !== undefined ? { initialFolderId } : {})}
-      onSave={(recipe: Recipe) => navigate(`/recipes/${recipe.id}`)}
-      onCancel={() => navigate("/recipes")}
+      onBlank={() =>
+        navigate("/recipes/new/blank", {
+          ...(initialFolderId !== undefined && { state: { parentFolderId: initialFolderId } }),
+        })
+      }
+      onOpenRecipe={(id) => navigate(`/recipes/${id}`)}
+      // "default" is the first page of this visit, with nothing in the app to go back to
+      onBack={() => (location.key === "default" ? navigate("/recipes") : navigate(-1))}
     />
   );
 }
