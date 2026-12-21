@@ -1,6 +1,8 @@
 import { fixedId, UserId } from "@recipe-book/shared";
 import { describe, expect, it } from "vitest";
 import { LocalMemoryStore } from "../../storage/localMemory.ts";
+import { NetlifyBlobStore } from "../../storage/netlifyBlobs.ts";
+import { FakeBlobs } from "../../testing/fakeBlobs.ts";
 import { AuthorizationCodes, pkceChallenge, RefreshTokens } from "../oauth.ts";
 
 const userId = fixedId(UserId, "user-1");
@@ -82,5 +84,61 @@ describe("RefreshTokens", () => {
     const store = new LocalMemoryStore();
     const token = await new RefreshTokens(store, 1000).issue(userId, "web");
     expect(await store.load(`refresh-${token}`)).toBeNull();
+  });
+});
+
+describe("RefreshTokens spent by compare-and-swap, not a lock", () => {
+  /** Several "instances", each with its own RefreshTokens (so no shared lock), over one Blobs service. */
+  function instances(count: number) {
+    const blobs = new FakeBlobs({ yields: 3 });
+    const store = new NetlifyBlobStore("site", "chefe-test", "", blobs);
+    return {
+      blobs,
+      store,
+      made: Array.from({ length: count }, () => new RefreshTokens(store, 1000)),
+    };
+  }
+
+  it("lets exactly one of many instances rotate a token, and spends it for the rest", async () => {
+    const { made } = instances(6);
+    const token = await made[0]?.issue(userId, "web");
+    expect(token).toBeDefined();
+    const results = await Promise.all(
+      made.flatMap((tokens) => [
+        tokens.rotate(token ?? "", "web"),
+        tokens.rotate(token ?? "", "web"),
+      ]),
+    );
+    expect(results.filter((r) => r !== undefined)).toHaveLength(1);
+    expect(await made[1]?.rotate(token ?? "", "web")).toBeUndefined();
+  });
+
+  it("hands the new token on, so another instance can rotate it", async () => {
+    const { made } = instances(2);
+    const first = await made[0]?.issue(userId, "web");
+    const second = await made[0]?.rotate(first ?? "", "web");
+    expect((await made[1]?.rotate(second?.token ?? "", "web"))?.user_id).toBe(userId);
+  });
+
+  it("does not spend a token on a write that only claims to have won, so a retry works", async () => {
+    const { made, blobs } = instances(1);
+    const token = (await made[0]?.issue(userId, "web")) ?? "";
+    blobs.inject("claims_win_without_writing");
+    expect(await made[0]?.rotate(token, "web")).toBeUndefined();
+    expect((await made[0]?.rotate(token, "web"))?.user_id).toBe(userId);
+  });
+
+  it("spends a token even when it is presented by the wrong client", async () => {
+    const { made } = instances(1);
+    const token = (await made[0]?.issue(userId, "web")) ?? "";
+    expect(await made[0]?.rotate(token, "other")).toBeUndefined();
+    expect(await made[0]?.rotate(token, "web")).toBeUndefined();
+  });
+
+  it("treats a record it cannot read as no token", async () => {
+    const { made, blobs } = instances(1);
+    const token = (await made[0]?.issue(userId, "web")) ?? "";
+    for (const key of [...blobs.entries.keys()]) blobs.put(key, "not json");
+    expect(await made[0]?.rotate(token, "web")).toBeUndefined();
   });
 });

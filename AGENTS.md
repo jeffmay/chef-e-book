@@ -497,9 +497,8 @@ with an in-memory implementation that is today's behavior, and `createApp({ coor
 passes `createNetlifyCoordination(NETLIFY_PROJECT_ID)` (the Blob-backed one, below); otherwise memory.
 
 - `KeyedLock` (`run(key, work)`, `MemoryKeyedLock`): serial per key, parallel across keys, a failure does
-  not poison the key, distinct keys may be nested (the user lock, then `USERNAMES_LOCK`), a key is not
-  re-entrant. `Coordination.locks(namespace)`: `users`, `device-requests`, `refresh-tokens`, `books`,
-  `book-access-index`.
+  not poison the key, distinct keys may be nested , a key is not
+  re-entrant. `Coordination.locks(namespace)`: `users`, `device-requests`, `books`.
 - `EphemeralStore<T>` (async `put`/`peek`/`take`, `MemoryEphemeralStore`): `take` is atomic and
   single-use; expired values read as absent. `Coordination.ephemeral(namespace, codec)`: `auth-codes`,
   `registrations`, `logins`. A `Codec<T>` (`encode` to a string, `decode` to the value or `undefined`,
@@ -543,9 +542,29 @@ options)`: `console-login-username`, `console-login-address`, `link-codes`, `con
     a lost race, dropped after five (best effort: a limiter must not turn a wrong code into a 500).
   - Tests use `testing/fakeBlobs.ts` (`FakeBlobs`: ETags, atomic `onlyIfNew`/`onlyIfMatch`, calls that
     yield so writers interleave, and `inject(...)` faults: a write that claims a win without writing,
-    one that lands then throws, one that throws without writing). Refresh rotation, username
-    reservation and access lists still use the lock; moving them to compare-and-swap loops needs a
-    versioned `DocumentStore` and is the next PR.
+    one that lands then throws, one that throws without writing).
+  - **Compare-and-swap state** (no lock, so any number of instances can share it).
+    `DocumentStore` has `loadVersioned(key)` (bytes and an opaque version) and `saveIfVersion(key,
+data, version)` (`true` only for the one writer whose version is still current), beside
+    `saveIfAbsent`. Memory uses a counter, files a content hash (atomic within one process only),
+    and `NetlifyBlobStore` the ETag with `onlyIfMatch`; it never believes a write's answer (no
+    `setJSON`, no empty ETag, and after a claimed win it reads back and requires our bytes and the
+    returned ETag), so netlify/primitives#741 cannot make two writers win. All three run one suite
+    (`storage/__tests__/versionedStore.test.ts`).
+    **Refresh tokens:** `RefreshTokens.rotate` overwrites the record with a spent marker
+    `saveIfVersion`; the one racer that wins deletes it and issues the new token.
+    **Usernames:** `reconcileUsername` claims `username-<hash>` with `saveIfAbsent` (already ours
+    after a crash counts as won), loses to another owner by recording a `SyncFailure`, then frees the
+    old name only if it is still ours and writes `user-username`; each step is safe to repeat.
+    **Access lists:** `BookAccessRepository.create` (first sync makes the owner, `saveIfAbsent`) and
+    `modify(bookId, change)` (read, apply a pure `change`, `saveIfVersion`, start again when another
+    writer got in first, 50 tries), and each `user-<id>` index is a loop too. `BookService.change`
+    uses `modify` and then mirrors the list into the book document inside the `books` lock,
+    **reading the list there**, so two changes mirroring in either order leave the newer one. User
+    and book documents still run under the `users` and `books` locks.
+    `testing/fakeBlobs.ts` is the Netlify `Store` in memory for the adapter and for tests that
+    share one service between instances with separate locks (`bookService.test.ts`,
+    `userRepository.test.ts`, `oauth.test.ts`).
 - Settings: `REFRESH_TOKEN_TTL_DAYS` (30), `WEBAUTHN_RP_ID` (the web app's domain), `WEBAUTHN_RP_NAME`,
   `OAUTH_CLIENT_ID` (`chefe-web`), `COOKIE_SAME_SITE` (`lax`; `none` across sites). Ceremonies must come
   from one of `CORS_ORIGINS`.

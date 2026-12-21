@@ -82,12 +82,18 @@ e2e suite working.
    released only if its ETag still matches); an `EphemeralStore` whose value carries its expiry and
    whose `take` wins by overwriting the entry with a tombstone `onlyIfMatch` (exactly one racing taker
    succeeds); a limiter that appends failures by compare-and-swap, best effort under contention.
-   Refresh rotation, username reservation and access lists move from the lock to compare-and-swap
-   loops. Runs the PR 0 contract suites, with a fake Blobs server that races writers. `startServer`
+   Runs the PR 0 contract suites, with a fake Blobs server that races writers. `startServer`
    and the functions pick it when `STORAGE_ENGINE=netlify-blobs`. **Done** for the store, lock,
-   ephemeral store and limiter (`coordination/blobs/`); the compare-and-swap loops for refresh
-   rotation, username reservation and access lists need a versioned `DocumentStore`, so they are
-   PR 3b.
+   ephemeral store and limiter (`coordination/blobs/`).
+   **3b. Compare-and-swap state. Done.** `DocumentStore` gained `loadVersioned` / `saveIfVersion`
+   (a counter in memory, a content hash for files, the ETag on Blobs with the same read-back guards
+   as `VersionedStore`). Refresh rotation spends a token by overwriting it `saveIfVersion` (one
+   racer wins), usernames are claimed with `saveIfAbsent` (no global lock), and access lists are
+   created with `saveIfAbsent` and changed in `BookAccessRepository.modify` loops, as are the
+   per-user book indexes. The `refresh-tokens` and `book-access-index` locks are gone. User and
+   book _documents_ still run under the `users` and `books` locks (merging Yjs updates is not a
+   compare-and-swap yet); the access mirror is written inside the `books` lock from the list as it
+   is by then.
 4. **Edge spike.** `netlify/edge-functions/sync.ts` running the PR 2 handler, plus a benchmark of
    `/sync` on a realistic book and of token verification, recorded in this doc. Decides edge vs Node
    for sync.

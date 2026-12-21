@@ -27,9 +27,11 @@ function ownerCount(access: BookAccess): number {
 }
 
 /**
- * Books and who may use them on this server. Every sync of a book and every change to its access
- * list runs under that book's lock, and every change to the list is mirrored into the book document
- * (under this server's URL) so members see it on their next sync.
+ * Books and who may use them on this server. Every sync of a book runs under that book's lock. A
+ * change to its access list is a compare-and-swap (`BookAccessRepository.modify`), not a lock: the
+ * list stays right however many instances change it at once. Each change is then mirrored into the
+ * book document (under this server's URL, under the book's lock, from the list as it is by then) so
+ * members see it on their next sync; a sync mirrors it too, so a mirror that was missed heals.
  */
 export class BookService {
   private readonly books: DocumentStore;
@@ -79,12 +81,14 @@ export class BookService {
       let access = await this.access.get(bookId);
       if (access === undefined) {
         const now = this.now();
-        access = {
+        const first: BookAccess = {
           members: { [userId]: { role: "owner", added_at: now } },
           requests: {},
           updated_at: now,
         };
-        await this.access.save(bookId, access, undefined);
+        // Of several first syncs (on any instances) one conditional create decides the owner
+        access = (await this.access.create(bookId, first)) ? first : await this.access.get(bookId);
+        if (access === undefined) return refuse(404, "This book is not on this server.");
       }
       const role = access.members[userId]?.role;
       if (role === undefined) {
@@ -109,30 +113,35 @@ export class BookService {
   }
 
   /**
-   * Changes a book's access list under its lock. `change` returns the new list or a refusal; the
-   * new list is saved and mirrored into the book.
+   * Changes a book's access list by compare-and-swap. `change` returns the new list or a refusal;
+   * it may run more than once (when another change got in first), so it has no effects of its own.
+   * The saved list is then mirrored into the book.
    */
   private async change<T>(
     bookId: string,
     change: (access: BookAccess) => BookResult<{ access: BookAccess; value: T }>,
   ): Promise<BookResult<{ value: T }>> {
-    return this.locks.run(bookId, async () => {
-      const previous = await this.access.get(bookId);
-      if (previous === undefined) return refuse(404, "This book is not on this server.");
-      const result = change(structuredClone(previous));
-      if (!result.ok) return result;
-      await this.saveAccess(bookId, { ...result.access, updated_at: this.now() }, previous);
-      return { ok: true, value: result.value };
+    const decided = await this.access.modify<BookResult<{ value: T }>>(bookId, (current) => {
+      const result = change(current);
+      if (!result.ok) return { result };
+      return {
+        save: { ...result.access, updated_at: this.now() },
+        result: { ok: true, value: result.value },
+      };
     });
+    if (decided === undefined) return refuse(404, "This book is not on this server.");
+    if (decided.result.ok) await this.locks.run(bookId, () => this.mirrorAccess(bookId));
+    return decided.result;
   }
 
-  /** Saves a book's list and mirrors it into the book document. Under the book's lock. */
-  private async saveAccess(
-    bookId: string,
-    access: BookAccess,
-    previous: BookAccess | undefined,
-  ): Promise<void> {
-    await this.access.save(bookId, access, previous);
+  /**
+   * Mirrors a book's access list into its document, as the list is now. Under the book's lock, so
+   * it cannot overwrite a sync, and reading the list inside it, so two changes that mirror one after
+   * the other leave the newer list.
+   */
+  private async mirrorAccess(bookId: string): Promise<void> {
+    const access = await this.access.get(bookId);
+    if (access === undefined) return;
     const state = await this.books.load(bookId);
     const doc = new Y.Doc();
     if (state !== null) Y.applyUpdate(doc, state);
@@ -282,14 +291,16 @@ export class BookService {
           await this.books.delete(book_id);
           return true;
         }
-        const theirs = Object.entries(previous.requests)
-          .filter(([, request]) => request.user_id === userId)
-          .map(([id]) => id);
-        if (member === undefined && theirs.length === 0) return false;
-        const access = structuredClone(previous);
-        delete access.members[userId];
-        for (const id of theirs) delete access.requests[id];
-        await this.saveAccess(book_id, { ...access, updated_at: this.now() }, previous);
+        await this.access.modify(book_id, (access) => {
+          const theirs = Object.entries(access.requests)
+            .filter(([, request]) => request.user_id === userId)
+            .map(([id]) => id);
+          if (access.members[userId] === undefined && theirs.length === 0) return { result: null };
+          delete access.members[userId];
+          for (const id of theirs) delete access.requests[id];
+          return { save: { ...access, updated_at: this.now() }, result: null };
+        });
+        await this.mirrorAccess(book_id);
         return false;
       });
       if (removed) deleted.push(book_id);
