@@ -1,3 +1,4 @@
+import type { Coordination } from "../coordination/coordination.ts";
 import { randomBytes } from "node:crypto";
 import {
   type BookUserDirectory,
@@ -68,6 +69,8 @@ export function createTestServer(
     contactDelivery?: ContactDelivery;
     aiRunner?: AiRunner;
     recipeExtractor?: RecipeExtractor;
+    /** Shared state for several instances; memory (this server alone) when absent. */
+    coordination?: Coordination;
   } = {},
 ): TestServer {
   const config = parseServerConfig({

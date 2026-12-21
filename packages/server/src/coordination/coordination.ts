@@ -65,6 +65,6 @@ export function createMemoryCoordination(now: () => number = Date.now): Coordina
 }
 
 /** Narrows a namespace's store to its value type, which `ephemeral` has checked by its codec. */
-function castStore<T>(store: EphemeralStore<unknown>, _codec: Codec<T>): EphemeralStore<T> {
+export function castStore<T>(store: EphemeralStore<unknown>, _codec: Codec<T>): EphemeralStore<T> {
   return store as EphemeralStore<T>;
 }
