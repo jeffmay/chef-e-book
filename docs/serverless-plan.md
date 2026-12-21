@@ -132,9 +132,9 @@ applying the update is under 3%, and JSON, base64 and body reading together unde
   cannot grow a Node-only dependency without a deliberate change.
 - `createSyncRoutes` takes a `SyncAuth` (ring, issuer, origins, clock and `users.loadState`) instead
   of the whole `AuthServices`.
-- `netlifySync.ts` is not under `netlify/edge-functions/`, which Netlify deploys by itself; PR 6
-  points `netlify.toml` at it. Its key ring held seeds in the spike; PR 5 replaced it with public
-  keys only.
+- The spike's handler was kept out of any `netlify/edge-functions/` folder, which Netlify deploys by
+  itself; PR 6 put its wrappers in `src/netlify/edge-functions/`, which only a `netlify.toml` entry
+  activates. Its key ring held seeds in the spike; PR 5 replaced it with public keys only.
 
 ## The stack
 
@@ -171,7 +171,7 @@ e2e suite working.
    compare-and-swap yet); the access mirror is written inside the `books` lock from the list as it
    is by then.
 4. **Edge spike. Done**, see "Spike results" below. `edge/createSyncApp.ts` is the sync-only app,
-   `edge/netlifySync.ts` the (undeployed) edge handler, `npm run bench:edge` the measurements.
+   `npm run bench:edge` the measurements.
    Verdict: sync fits the edge for ordinary books, ML-DSA is not a problem, host it on the edge with
    the Node function as the fallback.
 5. **Split key storage and token verification. Done.** `auth/verifyKeys.ts` holds everything that
@@ -182,8 +182,47 @@ VerifyKeyRing`) is never imported by the edge, which a test checks. `loadAndPubl
    token is signed with a new key. The edge reads that store on use, cached 60 s per instance, and
    reloads once (at most every 5 s) for a token naming an unknown `kid`, so a rotation needs no
    timer. `verifyJwt` on Deno is still unverified: see PR 6.
-6. **Sync on the edge** (or the fallback Node function, per PR 4): `/sync`, `/books`, and the parts of
-   `/users` the hot path needs, over Blobs and the blob-backed coordination. `bookUserSeen` is not called from the sync path.
+6. **Sync on the edge** (or the fallback Node function, per PR 4). **Built, not activated.**
+   `/sync` and `/books` over Blobs and the blob-backed coordination (`edge/buildSyncApp.ts`),
+   wrapped as an edge function (`src/netlify/edge-functions/sync.ts`) and, as the one-line fallback,
+   as a Node function (`src/netlify/functions/sync.ts`); `netlify.toml` lists whichever is active
+   (PR 13). Decisions:
+   - **`/users` stays on the Node function (PR 7), not the edge.** The plan said "the parts of
+     `/users` the hot path needs", but nothing in `/users` is hot enough to justify it:
+     `POST /users/sync` verifies ML-DSA-87 account signatures, writes under the user lock and the
+     username claims, and tells the admin database about the book user (`bookUserSeen`), which the
+     edge has no connection for. `/sync`, the book list and the access requests are what the web
+     app does continuously.
+   - **`GET /books/:id/access` is passed on.** Its members carry `licensed` (Server AI), read from
+     the admin database. The edge app answers any path it does not fully serve with an empty 404
+     marked `x-chefe-passthrough`, and the wrapper hands those to `context.next()` (the Node
+     function); `excludedPath` in the config says the same declaratively. The Node fallback cannot
+     pass on, so it relies on `excludedPath` and answers a plain 404.
+   - **The edge never calls `bookUserSeen`** and reads accounts and usernames only; the admin
+     database learns of book users at login and account sync on the Node side.
+   - `Server-Timing: app;dur=<ms>` is added with `SERVER_TIMING=1` (wall time, not CPU), to read the
+     real cost on a deploy preview.
+   - Netlify Blobs authenticate from the runtime's own context on the edge and in functions, so
+     `buildSyncApp` passes a site id and no token; outside Netlify `getStore` refuses, which the
+     tests replace with `FakeBlobs`.
+
+   **To activate** (PR 13 does it with the rest of `netlify.toml`): set `NETLIFY_PROJECT_ID`,
+   `PUBLIC_URL`, `CORS_ORIGINS` (and `SERVER_TIMING=1` on a preview) on the site, then point
+   `netlify.toml` at the folder:
+
+   ```toml
+   [build]
+     edge_functions = "packages/server/src/netlify/edge-functions"
+     # or, for the fallback, instead of the line above:
+     # functions = "packages/server/src/netlify/functions"
+   ```
+
+   **Still to verify, on a deploy preview** (nothing here ran on Deno or on Netlify): that the
+   handler and its npm imports run on Deno; that `@netlify/blobs` and the blob-backed locks behave in
+   the edge runtime; the real CPU time per request (`Server-Timing`, the Netlify function logs)
+   against the 50 ms limit; and Netlify's request body limit for the edge against our 10 MB.
+   Anything that fails moves the wrapper to the Node function and nothing else changes.
+
 7. **API Node function.** `/auth`, `/oauth`, `/users`, `/server-user`, `/recipes`,
    `/.well-known`. `netlify.toml` routes by path; `_redirects` keeps `/just-the-recipe`. Scheduled
    function replaces the hourly sweeps.

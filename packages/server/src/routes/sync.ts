@@ -7,7 +7,12 @@ import type { VerifyKeyRing } from "../auth/verifyKeys.ts";
 import type { BookService } from "../books/bookService.ts";
 import { errorStatus } from "../http/errorStatus.ts";
 import { readBody } from "../http/readBody.ts";
-import { createAuthenticate, authOf, type AuthEnv } from "../middleware/requireUser.ts";
+import {
+  authOf,
+  authOptionsOf,
+  createAuthenticate,
+  type AuthEnv,
+} from "../middleware/requireUser.ts";
 
 /**
  * What `/sync` needs from the auth services: the keys, issuer and clock that check a token, and
@@ -42,18 +47,7 @@ const SyncRequestBody = Companion(
  */
 export function createSyncRoutes(auth: SyncAuth, books: BookService): Hono<AuthEnv> {
   const routes = new Hono<AuthEnv>();
-  routes.use(
-    createAuthenticate(
-      {
-        ring: auth.ring,
-        ...(auth.reload_ring !== undefined ? { reloadRing: auth.reload_ring } : {}),
-        issuer: auth.issuer,
-        allowedOrigins: auth.allowed_origins,
-        now: auth.now,
-      },
-      true,
-    ),
-  );
+  routes.use(createAuthenticate(authOptionsOf(auth), true));
 
   routes.post("/", async (c) => {
     const read = await readBody(c);
