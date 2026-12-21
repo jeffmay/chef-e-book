@@ -1,5 +1,6 @@
 import type {
   AiFailureReason,
+  AiRequestStateListener,
   AiStatusResponse,
   ApiResult,
   InterpretInstructionsRequest,
@@ -34,13 +35,16 @@ export type ServerAi = {
   ): Promise<ServerResult<StartAiJobResponse>>;
   /** Tells the server the app is done with a job; a failure is only logged. */
   finishJob(jobId: string, failed: boolean): Promise<void>;
+  /** `onState` hears whether a request the server queued for a worker is waiting or running. */
   organizeIngredients(
     request: ReadonlyDeep<OrganizeIngredientsRequest>,
     signal?: AbortSignal,
+    onState?: AiRequestStateListener,
   ): Promise<ServerResult<OrganizeIngredientsResponse>>;
   interpretInstructions(
     request: ReadonlyDeep<InterpretInstructionsRequest>,
     signal?: AbortSignal,
+    onState?: AiRequestStateListener,
   ): Promise<ServerResult<InterpretInstructionsResponse>>;
 };
 
@@ -81,9 +85,9 @@ export function serverAi(api: UserServerApi): ServerAi {
       const result = await api.finishAiJob(jobId, failed ? { failed: true } : {});
       if (!result.ok) console.warn(`Could not finish AI job ${jobId} on ${server}:`, result.error);
     },
-    organizeIngredients: async (request, signal) =>
-      toServerResult(server, await api.organizeIngredients(request, signal)),
-    interpretInstructions: async (request, signal) =>
-      toServerResult(server, await api.interpretInstructions(request, signal)),
+    organizeIngredients: async (request, signal, onState) =>
+      toServerResult(server, await api.organizeIngredients(request, signal, onState)),
+    interpretInstructions: async (request, signal, onState) =>
+      toServerResult(server, await api.interpretInstructions(request, signal, onState)),
   };
 }

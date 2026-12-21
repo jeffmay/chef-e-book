@@ -8,9 +8,9 @@ dials out, so it works behind a router with no open port.
 **Turn it on** with `AI_ENGINE=workers` on the server. Then `POST /ai/organize-ingredients` and
 `/interpret-instructions` do not run the model: they queue the request for a worker and answer 202
 with a `request_id`, and the app polls `GET /ai/requests/:id`. `OLLAMA_MODEL` names the model every
-request uses, and some worker must serve it. **The web app does not poll yet** (PR 12), so keep
-`AI_ENGINE=ollama` (the default, where the server runs the model and waits) until then; with
-`ollama` a worker is idle.
+request uses, and some worker must serve it. The web app handles both: it takes a synchronous
+answer as it is and polls a 202. With `AI_ENGINE=ollama` (the default, where the server runs the
+model and waits) a worker is idle.
 
 A request waits for its preferred worker (the one with the model loaded, then the least busy). If
 that worker stops sending heartbeats (30 s), is disabled, or its lease (60 s) runs out, any other
