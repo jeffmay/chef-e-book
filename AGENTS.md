@@ -565,16 +565,27 @@ data, version)` (`true` only for the one writer whose version is still current),
     `testing/fakeBlobs.ts` is the Netlify `Store` in memory for the adapter and for tests that
     share one service between instances with separate locks (`bookService.test.ts`,
     `userRepository.test.ts`, `oauth.test.ts`).
-- **Edge spike** (`packages/server/src/edge/`, `docs/serverless-plan.md` PR 4): `createSyncApp`
-  builds a Hono app with only CORS and `POST /sync` over `BookService`, a `UserRepository` (read
-  only: `loadState`) and a key ring, so it imports no passkey, OAuth, admin, AI or Postgres code.
-  `netlifySync.ts` is an undeployed Netlify Edge Function around it (Blobs stores, Blob coordination,
-  public keys only). `createSyncRoutes` takes a `SyncAuth`, not the whole
-  `AuthServices`. `edge/__tests__/createSyncApp.test.ts` checks the routes and that the packages
-  reachable from both entry files are on an allowlist. `npm run bench:edge` measures token
-  verification and `/sync` CPU by book size; results and the verdict are in the plan. Server code
-  that must stay edge-safe imports `MemoryAttemptLimiter` from `@recipe-book/admin/attemptLimiter`
-  (a subpath export), never the package barrel, and `Buffer` from `node:buffer`.
+- **Sync on the edge** (`packages/server/src/edge/`, `docs/serverless-plan.md` PR 4 and 6):
+  `createSyncApp` builds a Hono app with CORS, `POST /sync` and `/books` over `BookService`, a
+  `UserRepository` (it only reads accounts and usernames) and a verify-only key ring, so it imports
+  no passkey, OAuth, admin, AI or Postgres code. `buildSyncApp(env)` wires it to the site's Netlify
+  Blobs (documents, accounts, access lists, the public keys, blob-backed locks) from `NETLIFY_PROJECT_ID`,
+  `PUBLIC_URL`, `CORS_ORIGINS` and `SERVER_TIMING`; `src/netlify/edge-functions/sync.ts` and
+  `src/netlify/functions/sync.ts` are the two thin wrappers (edge, and the Node fallback), inert until
+  `netlify.toml` names their folder. **What it does not serve it passes on:** an empty 404 with
+  `x-chefe-passthrough` (`edge/passthrough.ts`: `passthrough`, `isPassthrough`, `handleEdge`, which
+  calls `context.next()`), for `/users`, `/auth`, `/oauth`, `/recipes`, `/ai`, `/server-user` and
+  `GET /books/:id/access` (its `licensed` flags need the admin database). A real 404 from a books
+  route is not marked. `createSyncRoutes` and `createBooksRoutes` take the narrow `SyncAuth` /
+  `BooksAuth` (built into token options by `authOptionsOf`), not `AuthServices`. Tests:
+  `createSyncApp.test.ts` (routes, key rotation, the import allowlist for `createSyncApp.ts`,
+  `buildSyncApp.ts` and the edge wrapper, and that no signing code is reachable),
+  `nodeAndEdge.test.ts` (the full Node server and the edge app over the same stores agree on books,
+  roles, owners' names and requests) and `netlifyWrappers.test.ts` (mocks `@netlify/blobs`, which
+  refuses outside Netlify). `npm run bench:edge` measures token verification and `/sync` CPU by book
+  size; results and the verdict are in the plan. Server code that must stay edge-safe imports
+  `MemoryAttemptLimiter` from `@recipe-book/admin/attemptLimiter` (a subpath export), never the
+  package barrel, and `Buffer` from `node:buffer`.
 - **Key split** (`auth/verifyKeys.ts` vs `auth/signingKeys.ts`, serverless PR 5): a process that only
   checks tokens needs no secret. `VerifyKeyRing` (`find`, `jwks`; may be empty) is what `verifyJwt`,
   `authenticateRequest` and `/.well-known/jwks.json` take; `SigningKeyRing extends` it with the

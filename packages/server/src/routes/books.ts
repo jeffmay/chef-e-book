@@ -2,12 +2,16 @@ import { BookRole, Companion, getBookMeta, UserId } from "@recipe-book/shared";
 import { type } from "arktype";
 import { Hono, type Context } from "hono";
 import * as Y from "yjs";
-import type { AuthServices } from "../auth/services.ts";
 import type { BookResult, BookService } from "../books/bookService.ts";
 import { errorStatus } from "../http/errorStatus.ts";
 import { readBody } from "../http/readBody.ts";
-import { createAuthenticate, authOf, type AuthEnv } from "../middleware/requireUser.ts";
-import { BookIdParam } from "./sync.ts";
+import {
+  authOf,
+  authOptionsOf,
+  createAuthenticate,
+  type AuthEnv,
+} from "../middleware/requireUser.ts";
+import { BookIdParam, type SyncAuth } from "./sync.ts";
 
 const RequestBody = Companion("AccessRequestBody", type({ role: BookRole.type }));
 const ApproveBody = Companion("ApproveBody", type({ "role?": BookRole.type }));
@@ -17,6 +21,21 @@ function send<T>(c: Context, result: BookResult<{ value: T }>, status: 200 | 201
   if (result.ok) return c.json(result.value ?? {}, status);
   return c.json({ error: result.reason }, errorStatus(result.status));
 }
+
+/**
+ * What the books routes need from the auth services: the token check and, to name people, the
+ * account and username readers. Narrow so the edge can build it without the passkey, OAuth and admin
+ * services; a full `AuthServices` qualifies.
+ */
+export type BooksAuth = Pick<
+  SyncAuth,
+  "ring" | "reload_ring" | "issuer" | "allowed_origins" | "now"
+> & {
+  users: {
+    loadAccount(userId: UserId): Promise<{ name?: string } | undefined>;
+    reservedUsername(userId: UserId): Promise<string | undefined>;
+  };
+};
 
 /**
  * Who may use a book on this server (all require a token):
@@ -32,23 +51,13 @@ function send<T>(c: Context, result: BookResult<{ value: T }>, status: 200 | 201
  * - `DELETE /books/:book_id/members/:user_id` — an owner removes a member, or a member leaves.
  */
 export function createBooksRoutes(
-  auth: AuthServices,
+  auth: BooksAuth,
   books: BookService,
   /** Which of these book users have Server AI here (with an admin database). */
   licensedOf?: (ids: readonly UserId[]) => Promise<ReadonlySet<UserId>>,
 ): Hono<AuthEnv> {
   const routes = new Hono<AuthEnv>();
-  routes.use(
-    createAuthenticate(
-      {
-        ring: auth.ring,
-        issuer: auth.issuer,
-        allowedOrigins: auth.allowed_origins,
-        now: auth.now,
-      },
-      true,
-    ),
-  );
+  routes.use(createAuthenticate(authOptionsOf(auth), true));
 
   /** Reads and checks `:book_id`: the id, or the 400 to answer with when it is not one. */
   function bookIdOf(c: Context): { id: string } | { refusal: Response } {
