@@ -534,38 +534,33 @@ options)`: `console-login-username`, `console-login-address`, `link-codes`, `con
 - `GET /.well-known/jwks.json` (`routes/wellKnown.ts`) publishes the public keys (`kty: "AKP"`).
 - Settings: `PUBLIC_URL` (the server's own address: token `iss`/`aud`; must not change once in use),
   `ACCESS_TOKEN_TTL_SECONDS` (3600), `TOKEN_KEY_ROTATION_DAYS` (90).
-- **Moving to Hono** (`http/createHttpApp.ts`, `docs/serverless-plan.md` PR 2): the server's HTTP app is
-  a Hono app (web-standard `Request` → `Response`, so the same routes can run on Node, Deno and
-  Netlify). `createApp` returns `app` (the Hono app, `HttpApp`) and `listener` (a Node request
+- **The HTTP layer is Hono** (`http/createHttpApp.ts`, `docs/serverless-plan.md` PR 2, done): the
+  server's app is web-standard (`Request` → `Response`), so the same routes can run on Node, Deno and
+  Netlify. `createApp` returns `app` (the Hono app, `HttpApp`) and `listener` (a Node request
   listener, which `supertest` and `http.createServer` take; `TestServer.app` is this listener).
-  `startServer` serves `app.fetch` with `@hono/node-server`. CORS and `/.well-known` are Hono; every
-  other path goes through `bridgeToLegacy` to an Express app that still holds the routers not yet
-  moved (`createApp` builds it as `legacy`). The bridge writes CORS's headers onto the Node response,
-  runs Express on the raw `incoming`/`outgoing`, waits for the response to close and returns
-  `RESPONSE_ALREADY_SENT`, so it works only behind the Node adapter (`app.request()` in a test gets a
-  500 for those paths). Always pass `NODE_ADAPTER_OPTIONS` (`overrideGlobalObjects: false`) to `serve`
-  and `getRequestListener`: by default the adapter swaps the global `Response` when it starts, and
-  `RESPONSE_ALREADY_SENT` then depends on module load order and headers get written twice. A router
-  that moves is a `Hono` instance mounted with `app.route` before the bridge, tested with
-  `app.request()`; the bridge and Express go when the last one moves. Moved so far: `/.well-known`,
-  `/auth` (`createAuthRoutes`), `/oauth` (`createOAuthRoutes`), `/users` (`createUsersRoutes`),
-  `/sync` (`createSyncRoutes`) and `/books` (`createBooksRoutes`), mounted by `createApp`'s `routes`
-  option. The app is `strict: false`, so `/books/` and `/books` are one route, as in Express. A moved router reads its body with `readBody` (`http/readBody.ts`: JSON or form, `undefined`
-  for none, 400 for JSON that does not parse, 413 over `MAX_BODY_BYTES` (10 MB, which also applies to
-  the token endpoint's forms, where Express allowed 100 KB); it reads the stream in pieces and stops
-  at the limit, because Hono's `bodyLimit` wraps the request in a native `Request`, which the Node
-  adapter's requests (with `overrideGlobalObjects: false`) cannot be), answers with `c.json`, and turns a service's
-  numeric status into one `c.json` accepts with `errorStatus` (`http/errorStatus.ts`).
-- **Two forms of `authenticate` until Express goes.** The check is `authenticateRequest`
-  (`middleware/authenticateRequest.ts`), a pure function of the request's method, `Authorization`,
-  `Cookie`, `Origin` and `X-Chefe-User` headers that answers `ok`, `anonymous` or `refused` with a
-  status. `createAuthenticate` / `authOf` / `optionalAuthOf` (`middleware/requireUser.ts`) adapt it to
-  Express for the routers not yet moved; `createHonoAuthenticate` / `honoAuthOf` /
-  `optionalHonoAuthOf` (`middleware/honoAuth.ts`, a `Hono<AuthEnv>`) adapt it to Hono. A router that
-  moves swaps one for the other, and the Express pair is deleted last. The cookie functions
-  (`auth/cookies.ts`) take a Hono `Context` (the Hono `setCookie`/`deleteCookie`, with `Max-Age`
-  capped at 400 days, which Hono otherwise refuses, and an epoch `Expires` kept on clearing) and read
-  the `Cookie` header as a string.
+  `startServer` serves `app.fetch` with `@hono/node-server`. `createHttpApp` adds CORS and
+  `/.well-known`, then calls `createApp`'s `routes`, which mounts one `Hono` instance per path with
+  `app.route`: `/auth` (`createAuthRoutes`), `/oauth`, `/users`, `/sync`, `/books`, `/recipes`, `/ai`
+  and, with an admin database, `/server-user` (which also holds the license routes). Routers are
+  tested with `app.request()` or through the listener. Always pass `NODE_ADAPTER_OPTIONS`
+  (`overrideGlobalObjects: false`) to `serve` and `getRequestListener`, so the adapter does not swap
+  the process's global `Request` and `Response`. The app is `strict: false`, so `/books/` and
+  `/books` are one route. Express is gone from the server (the admin console in `packages/admin`
+  still uses it until it moves, PR 8).
+  - **Bodies:** a router reads its body with `readBody` (`http/readBody.ts`: JSON or form, `undefined`
+    for none, 400 for JSON that does not parse, 413 over `MAX_BODY_BYTES`, 10 MB). It reads the
+    stream in pieces and stops at the limit, because Hono's `bodyLimit` wraps the request in a native
+    `Request`, which the Node adapter's requests cannot be. Answer with `c.json`, and turn a
+    service's numeric status into one `c.json` accepts with `errorStatus` (`http/errorStatus.ts`).
+  - **Authentication:** the check is `authenticateRequest` (`middleware/authenticateRequest.ts`), a
+    pure function of the request's method, `Authorization`, `Cookie`, `Origin` and `X-Chefe-User`
+    headers that answers `ok`, `anonymous` or `refused` with a status. `createAuthenticate` /
+    `authOf` / `optionalAuthOf` (`middleware/requireUser.ts`, a `Hono<AuthEnv>`) adapt it to Hono.
+  - **Cookies** (`auth/cookies.ts`) take a Hono `Context` (`setCookie`/`deleteCookie`, with `Max-Age`
+    capped at 400 days, which Hono otherwise refuses, and an epoch `Expires` kept on clearing) and
+    read the `Cookie` header as a string.
+  - **A client that goes away:** `c.req.raw.signal` aborts when the connection closes before the
+    answer, which is what `/recipes/extract` and the AI steps pass on so the work can stop.
 - **Storage namespaces** (`createDocumentStore(engine, namespace)`): `books` keeps its original
   layout (`./data/<id>.yjs`, Netlify `recipe-books`); `users`, `server_keys`, `book_access` and
   `auth_state` get `./data/<namespace>/` or a `chefe-<namespace>` Netlify store. Every store refuses

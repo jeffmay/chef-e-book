@@ -75,7 +75,7 @@ e2e suite working.
    well-known and a bridge that hands every other path to the Express routers (**done**, see "Moving
    to Hono" in `AGENTS.md`); (b) auth and oauth, with the cookies and the Hono `authenticate` they need (**done**);
    (c) users, sync, books (**done**); (d) server-user, license routes, recipes, ai, then delete the bridge and
-   Express.
+   Express (**done**; the admin console still uses Express until PR 8).
 3. **Blob-backed `Coordination`.** A `VersionedStore` over Blobs (`load` returns the ETag,
    `saveIfVersion`, `saveIfAbsent`, with the guards above), then: a lease `KeyedLock` (`lock-<key>`
    created with `onlyIfNew`, holding an expiry, an expired lease taken over with `onlyIfMatch`,

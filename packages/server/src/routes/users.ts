@@ -4,7 +4,7 @@ import { Hono } from "hono";
 import type { AuthServices } from "../auth/services.ts";
 import { errorStatus } from "../http/errorStatus.ts";
 import { readBody } from "../http/readBody.ts";
-import { createHonoAuthenticate, honoAuthOf, type AuthEnv } from "../middleware/honoAuth.ts";
+import { createAuthenticate, authOf, type AuthEnv } from "../middleware/requireUser.ts";
 
 const UserSyncBody = Companion("UserSyncBody", type({ "update?": "string.base64" }));
 const DeviceRequestBody = Companion("DeviceRequestBody", type({ request: DeviceRequest.type }));
@@ -22,7 +22,7 @@ const DeviceRequestBody = Companion("DeviceRequestBody", type({ request: DeviceR
 export function createUsersRoutes(services: AuthServices): Hono<AuthEnv> {
   const routes = new Hono<AuthEnv>();
   routes.use(
-    createHonoAuthenticate(
+    createAuthenticate(
       {
         ring: services.ring,
         issuer: services.issuer,
@@ -34,7 +34,7 @@ export function createUsersRoutes(services: AuthServices): Hono<AuthEnv> {
   );
 
   routes.get("/me", async (c) => {
-    const { user_id } = honoAuthOf(c);
+    const { user_id } = authOf(c);
     const account = await services.users.loadAccount(user_id);
     if (account === undefined) return c.json({ error: "unknown user" }, 404);
     return c.json({
@@ -49,7 +49,7 @@ export function createUsersRoutes(services: AuthServices): Hono<AuthEnv> {
     if (!read.ok) return c.json({ error: read.error }, read.status);
     const body = UserSyncBody.type(read.body ?? {});
     if (body instanceof type.errors) return c.json({ error: body.summary }, 400);
-    const { user_id } = honoAuthOf(c);
+    const { user_id } = authOf(c);
     if (body.update === undefined) {
       const state = await services.users.loadState(user_id);
       if (state === null) return c.json({ error: "unknown user" }, 404);
@@ -68,7 +68,7 @@ export function createUsersRoutes(services: AuthServices): Hono<AuthEnv> {
     if (!read.ok) return c.json({ error: read.error }, read.status);
     const body = DeviceRequestBody.type(read.body ?? {});
     if (body instanceof type.errors) return c.json({ error: body.summary }, 400);
-    const { user_id } = honoAuthOf(c);
+    const { user_id } = authOf(c);
     const account = await services.users.loadAccount(user_id);
     if (account === undefined) return c.json({ error: "unknown user" }, 404);
     const added = await services.device_requests.add(user_id, account, body.request);
@@ -77,7 +77,7 @@ export function createUsersRoutes(services: AuthServices): Hono<AuthEnv> {
   });
 
   routes.get("/device-requests", async (c) => {
-    const { user_id } = honoAuthOf(c);
+    const { user_id } = authOf(c);
     const account = await services.users.loadAccount(user_id);
     if (account === undefined) return c.json({ error: "unknown user" }, 404);
     return c.json({ requests: await services.device_requests.waiting(user_id, account) });
@@ -85,7 +85,7 @@ export function createUsersRoutes(services: AuthServices): Hono<AuthEnv> {
 
   routes.delete("/device-requests/:device_id", async (c) => {
     const removed = await services.device_requests.remove(
-      honoAuthOf(c).user_id,
+      authOf(c).user_id,
       c.req.param("device_id"),
     );
     if (!removed) return c.json({ error: "There is no request from that device." }, 404);

@@ -6,7 +6,7 @@ import type { AuthServices } from "../auth/services.ts";
 import type { BookResult, BookService } from "../books/bookService.ts";
 import { errorStatus } from "../http/errorStatus.ts";
 import { readBody } from "../http/readBody.ts";
-import { createHonoAuthenticate, honoAuthOf, type AuthEnv } from "../middleware/honoAuth.ts";
+import { createAuthenticate, authOf, type AuthEnv } from "../middleware/requireUser.ts";
 import { BookIdParam } from "./sync.ts";
 
 const RequestBody = Companion("AccessRequestBody", type({ role: BookRole.type }));
@@ -39,7 +39,7 @@ export function createBooksRoutes(
 ): Hono<AuthEnv> {
   const routes = new Hono<AuthEnv>();
   routes.use(
-    createHonoAuthenticate(
+    createAuthenticate(
       {
         ring: auth.ring,
         issuer: auth.issuer,
@@ -67,7 +67,7 @@ export function createBooksRoutes(
   }
 
   routes.get("/", async (c) => {
-    const mine = await books.booksOf(honoAuthOf(c).user_id);
+    const mine = await books.booksOf(authOf(c).user_id);
     const listed = [];
     for (const { book_id, role } of mine) {
       const state = await books.loadState(book_id);
@@ -94,7 +94,7 @@ export function createBooksRoutes(
     const book = bookIdOf(c);
     if ("refusal" in book) return book.refusal;
     const access = await books.accessOf(book.id);
-    if (access === undefined || access.members[honoAuthOf(c).user_id] === undefined) {
+    if (access === undefined || access.members[authOf(c).user_id] === undefined) {
       return c.json({ error: "You are not a member of this book here." }, 404);
     }
     const ids = Object.keys(access.members).map((userId) => UserId.type.assert(userId));
@@ -119,7 +119,7 @@ export function createBooksRoutes(
     if (!read.ok) return c.json({ error: read.error }, read.status);
     const body = RequestBody.type(read.body);
     if (body instanceof type.errors) return c.json({ error: body.summary }, 400);
-    const { user_id } = honoAuthOf(c);
+    const { user_id } = authOf(c);
     const account = await auth.users.loadAccount(user_id);
     const name = account?.name ?? (await auth.users.reservedUsername(user_id)) ?? user_id;
     return send(c, await books.requestAccess(book.id, user_id, name, body.role), 201);
@@ -134,14 +134,14 @@ export function createBooksRoutes(
     if (body instanceof type.errors) return c.json({ error: body.summary }, 400);
     return send(
       c,
-      await books.approve(book.id, honoAuthOf(c).user_id, c.req.param("request_id"), body.role),
+      await books.approve(book.id, authOf(c).user_id, c.req.param("request_id"), body.role),
     );
   });
 
   routes.delete("/:book_id/requests/:request_id", async (c) => {
     const book = bookIdOf(c);
     if ("refusal" in book) return book.refusal;
-    return send(c, await books.decline(book.id, honoAuthOf(c).user_id, c.req.param("request_id")));
+    return send(c, await books.decline(book.id, authOf(c).user_id, c.req.param("request_id")));
   });
 
   routes.put("/:book_id/members/:user_id", async (c) => {
@@ -154,7 +154,7 @@ export function createBooksRoutes(
     if (body instanceof type.errors || member instanceof type.errors) {
       return c.json({ error: "Give a role for a user id." }, 400);
     }
-    return send(c, await books.setRole(book.id, honoAuthOf(c).user_id, member, body.role));
+    return send(c, await books.setRole(book.id, authOf(c).user_id, member, body.role));
   });
 
   routes.delete("/:book_id/members/:user_id", async (c) => {
@@ -162,7 +162,7 @@ export function createBooksRoutes(
     if ("refusal" in book) return book.refusal;
     const member = UserId.type(c.req.param("user_id"));
     if (member instanceof type.errors) return c.json({ error: member.summary }, 400);
-    return send(c, await books.removeMember(book.id, honoAuthOf(c).user_id, member));
+    return send(c, await books.removeMember(book.id, authOf(c).user_id, member));
   });
 
   return routes;

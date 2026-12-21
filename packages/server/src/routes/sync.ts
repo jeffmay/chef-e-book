@@ -5,7 +5,7 @@ import type { AuthServices } from "../auth/services.ts";
 import type { BookService } from "../books/bookService.ts";
 import { errorStatus } from "../http/errorStatus.ts";
 import { readBody } from "../http/readBody.ts";
-import { createHonoAuthenticate, honoAuthOf, type AuthEnv } from "../middleware/honoAuth.ts";
+import { createAuthenticate, authOf, type AuthEnv } from "../middleware/requireUser.ts";
 
 export const BookIdParam = type("string > 0").narrow(
   (id, ctx) => /^[A-Za-z0-9_-]{1,128}$/.test(id) || ctx.mustBe("an id of letters, digits, _ or -"),
@@ -28,7 +28,7 @@ const SyncRequestBody = Companion(
 export function createSyncRoutes(auth: AuthServices, books: BookService): Hono<AuthEnv> {
   const routes = new Hono<AuthEnv>();
   routes.use(
-    createHonoAuthenticate(
+    createAuthenticate(
       {
         ring: auth.ring,
         issuer: auth.issuer,
@@ -44,7 +44,7 @@ export function createSyncRoutes(auth: AuthServices, books: BookService): Hono<A
     if (!read.ok) return c.json({ error: read.error }, read.status);
     const body = SyncRequestBody.type(read.body);
     if (body instanceof type.errors) return c.json({ error: body.summary }, 400);
-    const { user_id } = honoAuthOf(c);
+    const { user_id } = authOf(c);
     // A token outlives a user removed from this server; it must not bring them back as an owner
     if ((await auth.users.loadState(user_id)) === null) {
       return c.json({ error: "This server no longer has your account." }, 403);
