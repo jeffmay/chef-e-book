@@ -28,7 +28,7 @@ export function createAuthenticate(
   required: boolean,
 ): MiddlewareHandler<AuthEnv> {
   return async (c, next) => {
-    const outcome = authenticateRequest(options, required, {
+    const outcome = await authenticateRequest(options, required, {
       method: c.req.method,
       authorization: c.req.header("Authorization"),
       cookie: c.req.header("Cookie"),

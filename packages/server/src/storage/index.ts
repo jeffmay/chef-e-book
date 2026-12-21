@@ -11,9 +11,11 @@ export { assertSafeKey } from "./types.ts";
 /**
  * What a store holds. Books keep the layout they had before namespaces existed (`./data/<id>.yjs`,
  * Netlify store `recipe-books`), so no data moves; every other namespace gets its own folder or
- * Netlify store.
+ * Netlify store. `server_keys` holds secrets (signing seeds); `public_keys` holds only what the edge
+ * may read, which is why they are two stores.
  */
-export type StoreNamespace = "books" | "users" | "server_keys" | "book_access" | "auth_state";
+export type StoreNamespace =
+  "books" | "users" | "server_keys" | "public_keys" | "book_access" | "auth_state";
 
 export function createDocumentStore(
   engine?: StorageEngine,
