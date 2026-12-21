@@ -60,6 +60,81 @@ Checked against Netlify's docs; recheck before relying on them.
    and the three places that truly need atomicity (refresh-token rotation, username reservation,
    access lists) use ETag compare-and-swap directly instead of a lease.
 
+## Spike results (PR 4)
+
+Measured with `npm run bench:edge` (`packages/server/src/bench/edgeBench.ts`) on Node 24.6, an Apple
+M-series laptop, in-memory stores, one thread. **This is Node (V8, like Deno), not Deno, and not
+Netlify's hardware:** treat the numbers as ratios, and expect the edge's CPU to be slower. Waiting
+on Blobs costs no CPU on the edge, so only the work between awaits is counted here.
+
+**Tokens (ML-DSA-65, ~4.7 KB token).** Risk 2 did not materialise.
+
+| Operation                                | p50     | p95     |
+| ---------------------------------------- | ------- | ------- |
+| `verifyJwt`, warm                        | 0.14 ms | 0.37 ms |
+| first `verifyJwt` (cold JIT)             | 1.1 ms  |         |
+| `issueAccessToken` (sign), warm          | 0.38 ms | 0.88 ms |
+| ring key from a seed (`ml_dsa65.keygen`) | 0.13 ms | 0.18 ms |
+
+Verification is a rounding error against 50 ms even at 10x. Signing on the edge would also fit, so
+splitting it off (PR 5) is about keeping seeds off the edge, not about CPU. Deriving each ring key
+from its seed costs 0.13 ms a key, so a public-keys-only ring saves little CPU either.
+
+**`POST /sync`, the client sending its whole copy plus one edit, as the web app does.** The books
+are synthetic but shaped like the app's (one JSON string per recipe, each version ~3 KB):
+
+| Book                               | Y state | Request/response (base64) | `/sync` p50 | p95     |
+| ---------------------------------- | ------- | ------------------------- | ----------- | ------- |
+| small: 20 recipes, 150 ingredients | 94 KB   | 125 KB                    | 1.4 ms      | 2.0 ms  |
+| medium: 100 recipes x 2 versions   | 688 KB  | 0.9 MB                    | 6.8 ms      | 7.5 ms  |
+| large: 400 recipes x 2 versions    | 2.6 MB  | 3.5 MB                    | 24.5 ms     | 26.6 ms |
+| huge: 900 recipes x 2 versions     | 5.9 MB  | 7.9 MB                    | 55 ms       | 58 ms   |
+
+A viewer's sync of the medium book (the `Y.snapshot` comparison) is 7.1 ms, no dearer. The default
+kitchenware is 19 rows, so a book is small until someone imports a dataset. The cost grows linearly
+with state size, and about half of it is `Y.encodeStateAsUpdate` (writing every string as UTF-8);
+applying the update is under 3%, and JSON, base64 and body reading together under 10%.
+
+- **Where the limit bites:** the 50 ms CPU limit is reached near 5 MB of state on this laptop, so
+  perhaps **2 to 3 MB on the edge's CPUs**, which is a few hundred recipes with two versions each.
+  The 10 MB body limit (`MAX_BODY_BYTES`) is hit at about 7 MB of state, after base64, so the two
+  limits are of the same order.
+- **Cold start:** importing the sync-only app takes ~145 ms under Node (type stripping included),
+  against ~260 ms for the whole server. The edge bundle is **600 KB (200 KB gzipped)** against the
+  20 MB limit; arktype is 365 KB of it. It is not known whether module initialisation counts toward
+  the first request's 50 ms.
+- **Base64:** `Buffer` encodes the 5.9 MB state in 0.3 ms; the shared `toBase64` (`btoa` over
+  chunks) takes 70 ms. The sync route now imports `Buffer` from `node:buffer` explicitly, so it does
+  not depend on a global that Deno may not provide. The slow `toBase64` is also what the web app
+  uses to send a book; on the tablet that is worth a look (an unrelated follow-up).
+
+**Verdict.**
+
+1. **Host sync on the edge (PR 6), with the Node function as the fallback.** For books under a few
+   MB it uses a few percent of the limit, and the handler is the same `createSyncApp`, so falling
+   back is a deployment change, not a rewrite.
+2. **Large books are the risk, not tokens.** If real books outgrow the limit, the fix is a protocol
+   change, not a platform change: the client sends its state vector and an update, and the server
+   answers with only what the client lacks (`Y.encodeStateAsUpdate(doc, stateVector)`), and skips
+   writing when nothing changed. That cuts the CPU and the bandwidth, but it is a wire change and
+   old clients need the whole-state path. Not done here.
+3. **Still unverified, and to check first in PR 6:** that the handler and its npm imports run on
+   Deno (`Deno` is not installed here), that `@netlify/blobs` and the blob-backed coordination
+   behave in the edge runtime, and the real CPU time on a deploy preview (log it per request).
+
+**What the spike found while building the sync-only app:**
+
+- Everything reached from `/sync` imported `@recipe-book/admin`'s barrel, and so Postgres, Express
+  and argon2, through `MemoryAttemptLimiter`. The admin package now exports
+  `@recipe-book/admin/attemptLimiter` and the coordination files import that instead.
+- `src/edge/__tests__/createSyncApp.test.ts` walks the imports reachable from the edge entry points
+  and fails on any package not on an allowlist (`import type` does not count), so the edge graph
+  cannot grow a Node-only dependency without a deliberate change.
+- `createSyncRoutes` takes a `SyncAuth` (ring, issuer, origins, clock and `users.loadState`) instead
+  of the whole `AuthServices`.
+- `netlifySync.ts` is not under `netlify/edge-functions/`, which Netlify deploys by itself; PR 6
+  points `netlify.toml` at it. Until PR 5 its key ring holds seeds, which the edge must not read.
+
 ## The stack
 
 Each PR is its own branch based on the one before, with tests, and leaves `npm run server` and the
@@ -94,9 +169,10 @@ e2e suite working.
    book _documents_ still run under the `users` and `books` locks (merging Yjs updates is not a
    compare-and-swap yet); the access mirror is written inside the `books` lock from the list as it
    is by then.
-4. **Edge spike.** `netlify/edge-functions/sync.ts` running the PR 2 handler, plus a benchmark of
-   `/sync` on a realistic book and of token verification, recorded in this doc. Decides edge vs Node
-   for sync.
+4. **Edge spike. Done**, see "Spike results" below. `edge/createSyncApp.ts` is the sync-only app,
+   `edge/netlifySync.ts` the (undeployed) edge handler, `npm run bench:edge` the measurements.
+   Verdict: sync fits the edge for ordinary books, ML-DSA is not a problem, host it on the edge with
+   the Node function as the fallback.
 5. **Split key storage and token verification.** The edge reads public keys (JWKS) from a store that
    holds no seeds; the Node function reads the seeds. `verifyJwt` runs on Deno (check `@noble/post-quantum`
    there). Replace the hourly key reload with a read on use, cached per instance.
