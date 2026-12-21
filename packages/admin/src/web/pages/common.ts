@@ -1,4 +1,4 @@
-import type { Request, Response } from "express";
+import type { AdminRequest, AdminResponse } from "../http.ts";
 import type { Grant } from "../../permissions/grant.ts";
 import type { Grantee, PermissionTarget } from "../../permissions/permissions.ts";
 import { listGrants, type ServerUser } from "../../serverUsers/serverUserRepository.ts";
@@ -56,18 +56,18 @@ export function formatTime(at: number): string {
 }
 
 /** A query parameter as one trimmed string, or `undefined` when absent or blank. */
-export function queryText(req: Request, name: string): string | undefined {
+export function queryText(req: AdminRequest, name: string): string | undefined {
   const value = req.query[name];
   return typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
 }
 
 /** Answers 404 with a short page. */
-export function notFound(res: Response, title: string, message: string): void {
+export function notFound(res: AdminResponse, title: string, message: string): void {
   res.status(404).send(errorPage(title, message));
 }
 
 /** Answers 403 with a short page. */
-export function refused(res: Response, title: string, message: string): void {
+export function refused(res: AdminResponse, title: string, message: string): void {
   res.status(403).send(errorPage(title, message));
 }
 

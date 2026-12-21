@@ -2,7 +2,7 @@ import { sha256 } from "@noble/hashes/sha2.js";
 import { randomBytes } from "@noble/hashes/utils.js";
 import { Companion, toBase64Url } from "@recipe-book/shared";
 import { type } from "arktype";
-import type { Request, Response } from "express";
+import type { AdminRequest, AdminResponse } from "./http.ts";
 import type { Queryable } from "../db/db.ts";
 import { readRow } from "../db/rows.ts";
 import { ServerUserId } from "../types/ids.ts";
@@ -72,7 +72,7 @@ export async function purgeExpiredSessions(q: Queryable, now: number): Promise<v
  * (`%ZZ`) is treated as absent, so a mangled cookie sends its holder to the login page rather than
  * failing every request until it is cleared.
  */
-export function readCookie(req: Request, name: string): string | undefined {
+export function readCookie(req: AdminRequest, name: string): string | undefined {
   for (const part of (req.headers.cookie ?? "").split(";")) {
     const [key, ...value] = part.trim().split("=");
     if (key !== name) continue;
@@ -89,7 +89,7 @@ export function readCookie(req: Request, name: string): string | undefined {
  * Sets the session cookie: `HttpOnly` (no script reads it), `Secure` (browsers accept it from
  * http://localhost too) and `SameSite=Strict` (never sent from another site).
  */
-export function setSessionCookie(res: Response, token: string): void {
+export function setSessionCookie(res: AdminResponse, token: string): void {
   res.cookie(SESSION_COOKIE, token, {
     httpOnly: true,
     secure: true,
@@ -99,6 +99,6 @@ export function setSessionCookie(res: Response, token: string): void {
   });
 }
 
-export function clearSessionCookie(res: Response): void {
+export function clearSessionCookie(res: AdminResponse): void {
   res.clearCookie(SESSION_COOKIE, { httpOnly: true, secure: true, sameSite: "strict", path: "/" });
 }

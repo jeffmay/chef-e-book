@@ -16,7 +16,7 @@ export const FUNCTION_POOL_MAX = 2;
 export type Env = Readonly<Record<string, string | undefined>>;
 
 /** What a function needs from its settings, checked: Blobs for state, Postgres for the admin data. */
-function functionConfig(env: Env): ServerConfig & { NETLIFY_PROJECT_ID: string } {
+export function functionConfig(env: Env): ServerConfig & { NETLIFY_PROJECT_ID: string } {
   const config = parseServerConfig(env);
   if (config.STORAGE_ENGINE !== "netlify-blobs" || !config.NETLIFY_PROJECT_ID) {
     throw new Error("A function needs STORAGE_ENGINE=netlify-blobs and NETLIFY_PROJECT_ID");

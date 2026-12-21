@@ -1,6 +1,6 @@
 import { Companion, randomId, Username } from "@recipe-book/shared";
 import { type } from "arktype";
-import { type Request, type Response, Router } from "express";
+import { type AdminRequest, type AdminResponse, adminRouter, type AdminRouter } from "../http.ts";
 import { recordAudit } from "../../audit/auditLog.ts";
 import { formatGrant, parseGrant } from "../../permissions/grant.ts";
 import {
@@ -165,11 +165,11 @@ function giveRoleForm(context: AdminContext): SafeHtml {
 }
 
 /** The overview, the admins page (grants and setup links) and the audit log. */
-export function createAdminPagesRouter(deps: AdminAppDependencies): Router {
-  const router = Router();
+export function createAdminPagesRouter(deps: AdminAppDependencies): AdminRouter {
+  const router = adminRouter();
   const now = deps.now ?? Date.now;
 
-  router.get("/", (req: Request, res: Response) => {
+  router.get("/", (req: AdminRequest, res: AdminResponse) => {
     const context = adminOf(req);
     res.send(
       page(
@@ -191,7 +191,7 @@ export function createAdminPagesRouter(deps: AdminAppDependencies): Router {
     );
   });
 
-  router.get("/admins", async (req: Request, res: Response) => {
+  router.get("/admins", async (req: AdminRequest, res: AdminResponse) => {
     const context = adminOf(req);
     const [admins, groupNames] = await Promise.all([listAdmins(deps.db), loadGroupNames(deps.db)]);
     const visible = admins.filter(
@@ -225,7 +225,7 @@ export function createAdminPagesRouter(deps: AdminAppDependencies): Router {
     );
   });
 
-  router.post("/admins/grants", async (req: Request, res: Response) => {
+  router.post("/admins/grants", async (req: AdminRequest, res: AdminResponse) => {
     const context = adminOf(req);
     if (!allowChange(req, res, deps, context)) return;
     const form = readForm(req, res, GiveRoleForm);
@@ -343,88 +343,82 @@ export function createAdminPagesRouter(deps: AdminAppDependencies): Router {
     );
   });
 
-  router.post(
-    "/admins/grants/:grantId/revoke",
-    async (req: Request<{ grantId: string }>, res: Response) => {
-      const context = adminOf(req);
-      if (!allowChange(req, res, deps, context)) return;
-      const grantId = GrantId.type(req.params.grantId);
-      const grant = grantId instanceof type.errors ? undefined : await getGrant(deps.db, grantId);
-      const holder =
-        grant === undefined ? undefined : await getServerUser(deps.db, grant.server_user_id);
-      if (grant === undefined || holder === undefined) {
-        res.status(404).send(errorPage("Take a role", "That grant no longer exists."));
-        return;
-      }
-      const grantee = await loadGrantee(deps.db, context, holder);
-      if (!canGrant(context.grants, grantee, grant, context.groupsOf)) {
-        res.status(403).send(errorPage("Take a role", "You cannot take that grant."));
-        return;
-      }
-      const at = now();
-      await deps.db.transaction(async (tx) => {
-        await removeGrant(tx, grant.id);
-        // Without a grant the console is closed to them, so end any session they have
-        if ((await listGrants(tx, holder.id)).length === 0) await endAdminSessions(tx, holder.id);
-        await recordAudit(
-          tx,
-          {
-            actor: context.user.id,
-            action: "grant_removed",
-            target_kind: "server_user",
-            target_id: holder.id,
-            detail: { grant: formatGrant(grant) },
-          },
-          at,
-        );
-      });
-      res.redirect(303, "/admins");
-    },
-  );
-
-  router.post(
-    "/admins/:serverUserId/setup-link",
-    async (req: Request<{ serverUserId: string }>, res: Response) => {
-      const context = adminOf(req);
-      if (!allowChange(req, res, deps, context)) return;
-      const id = ServerUserId.type(req.params.serverUserId);
-      const user = id instanceof type.errors ? undefined : await getServerUser(deps.db, id);
-      if (user === undefined) {
-        res.status(404).send(errorPage("Setup link", "There is no such server user."));
-        return;
-      }
-      const grantee = await loadGrantee(deps.db, context, user);
-      if (!canManageAdmin(context.grants, grantee, context.groupsOf)) {
-        res.status(403).send(errorPage("Setup link", "You cannot make a setup link for them."));
-        return;
-      }
-      const at = now();
-      const token = await deps.db.transaction(async (tx) => {
-        await recordAudit(
-          tx,
-          {
-            actor: context.user.id,
-            action: "setup_link_created",
-            target_kind: "server_user",
-            target_id: user.id,
-          },
-          at,
-        );
-        return createSetupToken(tx, user.id, context.user.id, at);
-      });
-      res.send(
-        setupLinkPage(
-          deps,
-          context,
-          user,
-          token,
-          `Using it replaces ${user.username}'s password and authenticator.`,
-        ),
+  router.post("/admins/grants/:grantId/revoke", async (req: AdminRequest, res: AdminResponse) => {
+    const context = adminOf(req);
+    if (!allowChange(req, res, deps, context)) return;
+    const grantId = GrantId.type(req.params["grantId"]);
+    const grant = grantId instanceof type.errors ? undefined : await getGrant(deps.db, grantId);
+    const holder =
+      grant === undefined ? undefined : await getServerUser(deps.db, grant.server_user_id);
+    if (grant === undefined || holder === undefined) {
+      res.status(404).send(errorPage("Take a role", "That grant no longer exists."));
+      return;
+    }
+    const grantee = await loadGrantee(deps.db, context, holder);
+    if (!canGrant(context.grants, grantee, grant, context.groupsOf)) {
+      res.status(403).send(errorPage("Take a role", "You cannot take that grant."));
+      return;
+    }
+    const at = now();
+    await deps.db.transaction(async (tx) => {
+      await removeGrant(tx, grant.id);
+      // Without a grant the console is closed to them, so end any session they have
+      if ((await listGrants(tx, holder.id)).length === 0) await endAdminSessions(tx, holder.id);
+      await recordAudit(
+        tx,
+        {
+          actor: context.user.id,
+          action: "grant_removed",
+          target_kind: "server_user",
+          target_id: holder.id,
+          detail: { grant: formatGrant(grant) },
+        },
+        at,
       );
-    },
-  );
+    });
+    res.redirect(303, "/admins");
+  });
 
-  router.get("/audit", async (req: Request, res: Response) => {
+  router.post("/admins/:serverUserId/setup-link", async (req: AdminRequest, res: AdminResponse) => {
+    const context = adminOf(req);
+    if (!allowChange(req, res, deps, context)) return;
+    const id = ServerUserId.type(req.params["serverUserId"]);
+    const user = id instanceof type.errors ? undefined : await getServerUser(deps.db, id);
+    if (user === undefined) {
+      res.status(404).send(errorPage("Setup link", "There is no such server user."));
+      return;
+    }
+    const grantee = await loadGrantee(deps.db, context, user);
+    if (!canManageAdmin(context.grants, grantee, context.groupsOf)) {
+      res.status(403).send(errorPage("Setup link", "You cannot make a setup link for them."));
+      return;
+    }
+    const at = now();
+    const token = await deps.db.transaction(async (tx) => {
+      await recordAudit(
+        tx,
+        {
+          actor: context.user.id,
+          action: "setup_link_created",
+          target_kind: "server_user",
+          target_id: user.id,
+        },
+        at,
+      );
+      return createSetupToken(tx, user.id, context.user.id, at);
+    });
+    res.send(
+      setupLinkPage(
+        deps,
+        context,
+        user,
+        token,
+        `Using it replaces ${user.username}'s password and authenticator.`,
+      ),
+    );
+  });
+
+  router.get("/audit", async (req: AdminRequest, res: AdminResponse) => {
     const context = adminOf(req);
     if (roleOn(context.grants, { kind: "global" }) === undefined) {
       res

@@ -1,6 +1,6 @@
 import { AiJobKind, AiJobState, Companion } from "@recipe-book/shared";
 import { type } from "arktype";
-import { type Request, type Response, Router } from "express";
+import { type AdminRequest, type AdminResponse, adminRouter, type AdminRouter } from "../http.ts";
 import { recordAudit } from "../../audit/auditLog.ts";
 import type { LoadedAiModel } from "../../jobs/aiJobControl.ts";
 import {
@@ -140,7 +140,7 @@ function filterForm(
 }
 
 /** A query parameter checked by `check`, or `undefined` when absent or wrong. */
-function queryOf<T>(req: Request, name: string, check: (value: string) => T | type.errors) {
+function queryOf<T>(req: AdminRequest, name: string, check: (value: string) => T | type.errors) {
   const text = queryText(req, name);
   if (text === undefined) return undefined;
   const value = check(text);
@@ -180,11 +180,11 @@ function stepRow(step: AiJobStep, index: number, showText: boolean): SafeHtml {
  * `/jobs` (server AI jobs, with what the engine has loaded) and `/jobs/:id` (a job's steps and
  * their prompts, with pause, resume, stop and delete results).
  */
-export function createJobPagesRouter(deps: AdminAppDependencies): Router {
-  const router = Router();
+export function createJobPagesRouter(deps: AdminAppDependencies): AdminRouter {
+  const router = adminRouter();
   const now = deps.now ?? Date.now;
 
-  router.get("/jobs", async (req: Request, res: Response) => {
+  router.get("/jobs", async (req: AdminRequest, res: AdminResponse) => {
     const context = adminOf(req);
     const state = queryOf(req, "state", (text) => AiJobState.type(text));
     const kind = queryOf(req, "kind", (text) => AiJobKind.type(text));
@@ -245,8 +245,8 @@ export function createJobPagesRouter(deps: AdminAppDependencies): Router {
   });
 
   /** The job named in the path, when the admin may see it; otherwise answers 404. */
-  async function loadJob(req: Request<{ id: string }>, res: Response, context: AdminContext) {
-    const id = AiJobId.type(req.params.id);
+  async function loadJob(req: AdminRequest, res: AdminResponse, context: AdminContext) {
+    const id = AiJobId.type(req.params["id"]);
     const job = id instanceof type.errors ? undefined : await getAiJob(deps.db, id);
     if (job === undefined || !canOnJob(context, "view_identity", job)) {
       notFound(res, "AI job", "There is no such AI job.");
@@ -255,7 +255,7 @@ export function createJobPagesRouter(deps: AdminAppDependencies): Router {
     return job;
   }
 
-  router.get("/jobs/:id", async (req: Request<{ id: string }>, res: Response) => {
+  router.get("/jobs/:id", async (req: AdminRequest, res: AdminResponse) => {
     const context = adminOf(req);
     const job = await loadJob(req, res, context);
     if (job === undefined) return;
@@ -390,7 +390,7 @@ export function createJobPagesRouter(deps: AdminAppDependencies): Router {
     ["resume", "ai_job_resumed"],
     ["stop", "ai_job_stopped"],
   ] as const) {
-    router.post(`/jobs/:id/${event}`, async (req: Request<{ id: string }>, res: Response) => {
+    router.post(`/jobs/:id/${event}`, async (req: AdminRequest, res: AdminResponse) => {
       const context = adminOf(req);
       if (!allowChange(req, res, deps, context)) return;
       const job = await loadJob(req, res, context);
@@ -412,7 +412,7 @@ export function createJobPagesRouter(deps: AdminAppDependencies): Router {
     });
   }
 
-  router.post("/jobs/:id/delete-results", async (req: Request<{ id: string }>, res: Response) => {
+  router.post("/jobs/:id/delete-results", async (req: AdminRequest, res: AdminResponse) => {
     const context = adminOf(req);
     if (!allowChange(req, res, deps, context)) return;
     const job = await loadJob(req, res, context);
