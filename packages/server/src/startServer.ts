@@ -13,7 +13,7 @@ import {
 import { KEY_REFRESH_MS } from "./api/openApiApp.ts";
 import { NODE_ADAPTER_OPTIONS } from "./http/createHttpApp.ts";
 import { exitOnStartupFailure, openAdminDb } from "./admin/openAdminDb.ts";
-import type { AiRunner } from "./ai/aiRunner.ts";
+import type { AiRunner } from "@recipe-book/ai";
 import { createApp } from "./app.ts";
 import { openSigningKeyHolder } from "./auth/signingKeyHolder.ts";
 import { loadAndPublishSigningKeys, signingKeyOptions } from "./auth/signingKeys.ts";

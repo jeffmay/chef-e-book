@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mentionsEquipment } from "../prompts/mentionsEquipment.ts";
+import { mentionsEquipment } from "../mentionsEquipment.ts";
 
 describe("mentionsEquipment", () => {
   it.each([

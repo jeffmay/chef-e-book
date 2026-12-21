@@ -3,8 +3,8 @@ import { getRequestListener } from "@hono/node-server";
 import { Hono } from "hono";
 import request from "supertest";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { AiRunnerError, createDisabledRunner, type AiRunner } from "../../ai/aiRunner.ts";
-import { fakeRunner } from "../../testing/fakeAiRunner.ts";
+import { AiRunnerError, createDisabledRunner, type AiRunner } from "@recipe-book/ai";
+import { fakeRunner } from "@recipe-book/ai/testing";
 import { NODE_ADAPTER_OPTIONS } from "../../http/createHttpApp.ts";
 import { createAiRoutes } from "../ai.ts";
 

@@ -1,0 +1,26 @@
+{
+  "name": "@recipe-book/ai-worker",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env src/main.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --passWithNoTests",
+    "lint": "eslint src"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "@recipe-book/ai": "^0.0.1",
+    "@recipe-book/shared": "^0.0.1",
+    "arktype": "^3.0.6",
+    "type-fest": "^6.0.3"
+  }
+}

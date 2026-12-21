@@ -16,6 +16,7 @@
     "bench:edge": "node src/bench/edgeBench.ts"
   },
   "devDependencies": {
+    "@recipe-book/ai-worker": "^0.0.1",
     "@types/node": "^26.6.11",
     "@types/supertest": "^7.2.1",
     "supertest": "^7.3.2",
@@ -29,6 +30,7 @@
     "@noble/hashes": "^2.5.0",
     "@noble/post-quantum": "^0.8.0",
     "@recipe-book/admin": "^0.0.1",
+    "@recipe-book/ai": "^0.0.1",
     "@recipe-book/shared": "^0.0.1",
     "@simplewebauthn/server": "^14.2.0",
     "arkenv": "^1.0.0-rc.3",

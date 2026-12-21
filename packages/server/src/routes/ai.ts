@@ -22,10 +22,14 @@ import { type } from "arktype";
 import { Hono, type Context } from "hono";
 import type { ReadonlyDeep } from "type-fest";
 import { type AiJobRegistry, tracedRunner } from "../ai/aiJobs.ts";
-import { AiRunnerError, type AiRunner } from "../ai/aiRunner.ts";
-import { interpretRecipe } from "../ai/prompts/interpretRecipe.ts";
-import { organizeIngredients } from "../ai/prompts/organizeIngredients.ts";
+import {
+  AiRunnerError,
+  type AiRunner,
+  interpretRecipe,
+  organizeIngredients,
+} from "@recipe-book/ai";
 import { readBody } from "../http/readBody.ts";
+import { createAiWorkerRoutes } from "./aiWorker.ts";
 import {
   createAuthenticate,
   authOf,
@@ -109,6 +113,8 @@ export function createAiRoutes(runner: AiRunner, jobs?: AiJobOptions): Hono<Auth
 
   if (jobs !== undefined) {
     const options = jobs;
+    // Workers pull from the queue with a secret of their own, not a user's session
+    routes.route("/worker", createAiWorkerRoutes({ db: options.db, now: options.now }));
     const required = createAuthenticate(options.auth, true);
     const optional = createAuthenticate(options.auth, false);
 

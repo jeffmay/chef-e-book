@@ -318,6 +318,21 @@ VerifyKeyRing`) is never imported by the edge, which a test checks. `loadAndPubl
     `POST /ai/worker/claim` (a long poll, up to about 25 s, then 204), heartbeats every few seconds
     with its status, loaded models and queue depth, renews the lease of what it runs, and posts the
     answer with the steps it took (system prompt, prompt, tokens, timings) for `ai_job_steps`.
+    **Built** (`packages/ai`, `packages/ai-worker`, `docs/ai-worker.md`). Choices made here:
+    - The runner, prompts, their tests and the fake runner moved to a package of their own,
+      `@recipe-book/ai`, which the server and the worker share. The server still runs AI itself
+      until PR 11, through the same code.
+    - The worker API (`/ai/worker/claim`, `/heartbeat`, `/requests/:id/answer`, `/release`) is on the
+      server now, with a plain claim (queued, the model served, the job running, nobody else
+      preferred, within the worker's concurrency), lease renewal on heartbeat, and
+      cancel-on-pause/stop. Work stealing, lease expiry sweeps, enqueueing, and the license and token
+      checks at enqueue and claim are PR 11. The heartbeat carries the running request ids instead of
+      a separate renew call.
+    - A worker that is told to stop, or is shut down, gives its requests back (`/release`) so
+      another can take them without waiting for a lease.
+    - The claim's wait is a loop that looks every second on the server, because a Netlify Function
+      cannot be woken by an insert; its longest wait (25 s) must stay under the function's timeout,
+      which is unchecked until a deploy.
 11. **Queue, leases and work stealing.** `POST /ai/*` enqueues and answers 202 with a request id.
     A claim is one `UPDATE … WHERE id = (SELECT … FOR UPDATE SKIP LOCKED)`, so exactly one worker gets a
     request. A worker may claim a request when it has the model and either nothing is preferred, it
