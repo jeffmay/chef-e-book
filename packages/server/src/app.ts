@@ -21,8 +21,8 @@ import type { ServerConfig } from "./config.ts";
 import { createHttpApp, NODE_ADAPTER_OPTIONS, type HttpApp } from "./http/createHttpApp.ts";
 import { parseCorsOrigins } from "./middleware/cors.ts";
 import { createAiRouter } from "./routes/ai.ts";
-import { createAuthRouter } from "./routes/auth.ts";
-import { createOAuthRouter } from "./routes/oauth.ts";
+import { createAuthRoutes } from "./routes/auth.ts";
+import { createOAuthRoutes } from "./routes/oauth.ts";
 import { createServerUserRouter } from "./routes/serverUser.ts";
 import { BookAccessRepository } from "./books/bookAccessRepository.ts";
 import { BookService } from "./books/bookService.ts";
@@ -93,8 +93,6 @@ export function createApp(deps: AppDependencies): {
   );
   const legacy = express();
   legacy.use(express.json({ limit: "10mb" }));
-  legacy.use("/auth", createAuthRouter(auth));
-  legacy.use("/oauth", createOAuthRouter(auth));
   legacy.use("/users", createUsersRouter(auth));
   legacy.use("/sync", createSyncRouter(auth, books));
   const adminDb = deps.adminDb;
@@ -140,6 +138,10 @@ export function createApp(deps: AppDependencies): {
   const app = createHttpApp({
     corsOrigins: parseCorsOrigins(deps.config.CORS_ORIGINS),
     wellKnown: { ring: deps.ring, issuer: deps.config.PUBLIC_URL },
+    routes: (http) => {
+      http.route("/auth", createAuthRoutes(auth));
+      http.route("/oauth", createOAuthRoutes(auth));
+    },
     legacy,
   });
   return {
