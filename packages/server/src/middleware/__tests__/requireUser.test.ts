@@ -3,12 +3,7 @@ import { Hono } from "hono";
 import { describe, expect, it } from "vitest";
 import { issueAccessToken } from "../../auth/jwt.ts";
 import { SigningKeyRing } from "../../auth/signingKeys.ts";
-import {
-  createHonoAuthenticate,
-  honoAuthOf,
-  optionalHonoAuthOf,
-  type AuthEnv,
-} from "../honoAuth.ts";
+import { createAuthenticate, authOf, optionalAuthOf, type AuthEnv } from "../requireUser.ts";
 
 const ISSUER = "https://sync.example.com";
 const NOW = 1_800_000_000_000;
@@ -29,13 +24,13 @@ const token = issueAccessToken(ring, {
 
 function createTestApp(required: boolean) {
   const app = new Hono<AuthEnv>();
-  app.use(createHonoAuthenticate(options, required));
-  app.get("/me", (c) => c.json({ user_id: required ? honoAuthOf(c).user_id : null }));
-  app.get("/maybe", (c) => c.json({ user_id: optionalHonoAuthOf(c)?.user_id ?? null }));
+  app.use(createAuthenticate(options, required));
+  app.get("/me", (c) => c.json({ user_id: required ? authOf(c).user_id : null }));
+  app.get("/maybe", (c) => c.json({ user_id: optionalAuthOf(c)?.user_id ?? null }));
   return app;
 }
 
-describe("createHonoAuthenticate", () => {
+describe("createAuthenticate", () => {
   it("gives a route the user a bearer token names", async () => {
     const res = await createTestApp(true).request("/me", {
       headers: { Authorization: `Bearer ${token}` },
@@ -84,7 +79,7 @@ describe("createHonoAuthenticate", () => {
 
   it("throws when a route asks for the user and the middleware did not run", async () => {
     const app = new Hono<AuthEnv>();
-    app.get("/me", (c) => c.json({ user_id: honoAuthOf(c).user_id }));
+    app.get("/me", (c) => c.json({ user_id: authOf(c).user_id }));
     const res = await app.request("/me");
     expect(res.status).toBe(500);
   });

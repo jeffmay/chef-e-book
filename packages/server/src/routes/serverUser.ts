@@ -14,10 +14,11 @@ import {
 } from "@recipe-book/admin";
 import { LinkRequest, type LinkCodeResponse, type UserId } from "@recipe-book/shared";
 import { type } from "arktype";
-import { Router, type Request, type Response } from "express";
+import { Hono } from "hono";
 import { serverUserSummary } from "../admin/serverUsers.ts";
 import type { AuthServices } from "../auth/services.ts";
-import { authOf, createAuthenticate } from "../middleware/requireUser.ts";
+import { readBody } from "../http/readBody.ts";
+import { createAuthenticate, authOf, type AuthEnv } from "../middleware/requireUser.ts";
 import { addLicenseRoutes } from "./licenseRoutes.ts";
 
 /** Wrong link codes a book user may enter before a 15-minute wait. */
@@ -31,18 +32,18 @@ const LINK_LOCKOUT_MS = 15 * 60 * 1000;
  * enters (`POST /link`) to share it. `DELETE /link` unlinks. Contacts and license requests are
  * in `licenseRoutes.ts`.
  */
-export function createServerUserRouter(
+export function createServerUserRoutes(
   services: AuthServices,
   db: Db,
   delivery: ContactDelivery,
-): Router {
-  const router = Router();
+): Hono<AuthEnv> {
+  const routes = new Hono<AuthEnv>();
   const attempts = services.coordination.limiter("link-codes", {
     max: MAX_LINK_ATTEMPTS,
     windowMs: LINK_LOCKOUT_MS,
     now: services.now,
   });
-  router.use(
+  routes.use(
     createAuthenticate(
       {
         ring: services.ring,
@@ -56,16 +57,13 @@ export function createServerUserRouter(
 
   const summary = (userId: UserId) => serverUserSummary(db, userId, services.now());
 
-  router.get("/", async (req: Request, res: Response) => {
-    res.json(await summary(authOf(req).user_id));
-  });
+  routes.get("/", async (c) => c.json(await summary(authOf(c).user_id)));
 
-  router.post("/link-codes", async (req: Request, res: Response) => {
-    const { user_id } = authOf(req);
+  routes.post("/link-codes", async (c) => {
+    const { user_id } = authOf(c);
     const row = await getBookUser(db, user_id);
     if (row?.server_user_id === null || row?.server_user_id === undefined) {
-      res.status(409).json({ error: "You are not linked to a server user here yet." });
-      return;
+      return c.json({ error: "You are not linked to a server user here yet." }, 409);
     }
     const serverUserId = row.server_user_id;
     const now = services.now();
@@ -86,19 +84,17 @@ export function createServerUserRouter(
       code: formatLinkCode(code),
       expires_at: now + LINK_CODE_TTL_MS,
     };
-    res.json(body);
+    return c.json(body);
   });
 
-  router.post("/link", async (req: Request, res: Response) => {
-    const body = LinkRequest.type(req.body ?? {});
-    if (body instanceof type.errors) {
-      res.status(400).json({ error: body.summary });
-      return;
-    }
-    const { user_id } = authOf(req);
+  routes.post("/link", async (c) => {
+    const read = await readBody(c);
+    if (!read.ok) return c.json({ error: read.error }, read.status);
+    const body = LinkRequest.type(read.body ?? {});
+    if (body instanceof type.errors) return c.json({ error: body.summary }, 400);
+    const { user_id } = authOf(c);
     if (await attempts.blocked(user_id)) {
-      res.status(429).json({ error: "Too many wrong codes. Wait 15 minutes, then try again." });
-      return;
+      return c.json({ error: "Too many wrong codes. Wait 15 minutes, then try again." }, 429);
     }
     const now = services.now();
     const outcome = await db.transaction(async (tx) => {
@@ -134,24 +130,21 @@ export function createServerUserRouter(
       return "done" as const;
     });
     if (outcome === "linked") {
-      res.status(409).json({ error: "You are already linked to a server user here." });
-      return;
+      return c.json({ error: "You are already linked to a server user here." }, 409);
     }
     if (outcome === "wrong") {
       await attempts.fail(user_id);
-      res.status(400).json({ error: "That code is wrong, used or expired." });
-      return;
+      return c.json({ error: "That code is wrong, used or expired." }, 400);
     }
     if (outcome === "stale") {
-      res.status(400).json({ error: "That code no longer works. Ask for a new one." });
-      return;
+      return c.json({ error: "That code no longer works. Ask for a new one." }, 400);
     }
     await attempts.reset(user_id);
-    res.json(await summary(user_id));
+    return c.json(await summary(user_id));
   });
 
-  router.delete("/link", async (req: Request, res: Response) => {
-    const { user_id } = authOf(req);
+  routes.delete("/link", async (c) => {
+    const { user_id } = authOf(c);
     const now = services.now();
     await db.transaction(async (tx) => {
       const current = await getBookUser(tx, user_id);
@@ -167,9 +160,9 @@ export function createServerUserRouter(
         now,
       );
     });
-    res.json({ server_user: null });
+    return c.json({ server_user: null });
   });
 
-  addLicenseRoutes(router, services, db, delivery);
-  return router;
+  addLicenseRoutes(routes, services, db, delivery);
+  return routes;
 }

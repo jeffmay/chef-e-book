@@ -5,6 +5,7 @@ import {
   RecipeExtractorError,
   type RecipeExtractor,
 } from "@recipe-book/shared";
+import { createServer } from "node:http";
 import request from "supertest";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FAKE_WEB_RECIPE, fakeRecipeExtractor } from "../../testing/fakeRecipeExtractor.ts";
@@ -96,5 +97,48 @@ describe("POST /recipes/extract", () => {
       status: 422,
       error: "No recipe was found on that page.",
     });
+  });
+});
+
+describe("a client that goes away", () => {
+  it("stops the page being read", async () => {
+    let started!: () => void;
+    const reading = new Promise<void>((resolve) => (started = resolve));
+    let signal: AbortSignal | undefined;
+    const extractor: RecipeExtractor = {
+      extract(_url, given) {
+        signal = given;
+        started();
+        return new Promise(() => {});
+      },
+    };
+    const { server, ada } = await setup(extractor);
+    const http = createServer(server.app);
+    await new Promise<void>((resolve) => http.listen(0, "127.0.0.1", resolve));
+    try {
+      const address = http.address();
+      if (address === null || typeof address === "string")
+        throw new Error("Not listening on a port");
+      const { port } = address;
+      const controller = new AbortController();
+      const asked = fetch(`http://127.0.0.1:${port}/recipes/extract`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Cookie: ada.cookie,
+          Origin: "https://app.example.com",
+        },
+        body: JSON.stringify({ url: "https://recipes.example.com/bread" }),
+        signal: controller.signal,
+      }).catch(() => undefined);
+      await reading;
+      expect(signal?.aborted).toBe(false);
+      controller.abort();
+      await asked;
+      await vi.waitFor(() => expect(signal?.aborted).toBe(true));
+    } finally {
+      http.closeAllConnections();
+      await new Promise((resolve) => http.close(resolve));
+    }
   });
 });
