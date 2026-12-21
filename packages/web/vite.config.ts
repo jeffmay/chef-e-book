@@ -13,7 +13,8 @@ const proxy = {
 export default defineConfig({
   plugins: [reactRouter()],
   envPrefix: "VITE_",
-  server: { proxy },
+  // `.ts.net` lets a Tailscale name reach the dev server (`tailscale serve`); Vite refuses other hosts.
+  server: { proxy, allowedHosts: [".ts.net"] },
   preview: { proxy },
   optimizeDeps: {
     // Bundled before the first page load. Vite's scan misses these (the shared workspace package
