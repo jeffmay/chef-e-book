@@ -1,7 +1,6 @@
 import { Companion, type UserId } from "@recipe-book/shared";
 import { type } from "arktype";
 import { Hono, type Context } from "hono";
-import { bodyLimit } from "hono/body-limit";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import {
   clearAuthCookies,
@@ -11,7 +10,7 @@ import {
 } from "../auth/cookies.ts";
 import { issueAccessToken } from "../auth/jwt.ts";
 import type { AuthServices } from "../auth/services.ts";
-import { MAX_BODY_BYTES, readBody } from "../http/readBody.ts";
+import { readBody } from "../http/readBody.ts";
 
 /**
  * `delivery: "cookie"` (what the web app sends) puts the tokens only in `HttpOnly` cookies, so page
@@ -57,7 +56,6 @@ function oauthError(
  */
 export function createOAuthRoutes(services: AuthServices): Hono {
   const routes = new Hono();
-  routes.use(bodyLimit({ maxSize: MAX_BODY_BYTES }));
   routes.use(async (c, next) => {
     c.header("Cache-Control", "no-store");
     await next();
@@ -91,7 +89,7 @@ export function createOAuthRoutes(services: AuthServices): Hono {
 
   routes.post("/token", async (c) => {
     const read = await readBody(c);
-    if (!read.ok) return oauthError(c, 400, "invalid_request", read.error);
+    if (!read.ok) return oauthError(c, read.status, "invalid_request", read.error);
     const body = TokenRequest.type(read.body);
     if (body instanceof type.errors) {
       return oauthError(c, 400, "invalid_request", body.summary);

@@ -26,10 +26,10 @@ import { createOAuthRoutes } from "./routes/oauth.ts";
 import { createServerUserRouter } from "./routes/serverUser.ts";
 import { BookAccessRepository } from "./books/bookAccessRepository.ts";
 import { BookService } from "./books/bookService.ts";
-import { createBooksRouter } from "./routes/books.ts";
+import { createBooksRoutes } from "./routes/books.ts";
 import { createRecipesRouter } from "./routes/recipes.ts";
-import { createSyncRouter } from "./routes/sync.ts";
-import { createUsersRouter } from "./routes/users.ts";
+import { createSyncRoutes } from "./routes/sync.ts";
+import { createUsersRoutes } from "./routes/users.ts";
 import type { DocumentStore } from "./storage/types.ts";
 
 export type AppStores = {
@@ -93,17 +93,7 @@ export function createApp(deps: AppDependencies): {
   );
   const legacy = express();
   legacy.use(express.json({ limit: "10mb" }));
-  legacy.use("/users", createUsersRouter(auth));
-  legacy.use("/sync", createSyncRouter(auth, books));
   const adminDb = deps.adminDb;
-  legacy.use(
-    "/books",
-    createBooksRouter(
-      auth,
-      books,
-      adminDb === undefined ? undefined : (ids) => licensedBookUsers(adminDb, ids, auth.now()),
-    ),
-  );
   legacy.use(
     "/recipes",
     createRecipesRouter(auth, deps.recipeExtractor ?? createJustTheRecipeExtractor()),
@@ -141,6 +131,16 @@ export function createApp(deps: AppDependencies): {
     routes: (http) => {
       http.route("/auth", createAuthRoutes(auth));
       http.route("/oauth", createOAuthRoutes(auth));
+      http.route("/users", createUsersRoutes(auth));
+      http.route("/sync", createSyncRoutes(auth, books));
+      http.route(
+        "/books",
+        createBooksRoutes(
+          auth,
+          books,
+          adminDb === undefined ? undefined : (ids) => licensedBookUsers(adminDb, ids, auth.now()),
+        ),
+      );
     },
     legacy,
   });
