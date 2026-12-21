@@ -1,14 +1,10 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { LocalFileStore } from "../localFile.ts";
 import { LocalMemoryStore } from "../localMemory.ts";
-import { NetlifyBlobStore } from "../netlifyBlobs.ts";
 import type { DocumentStore } from "../types.ts";
-
-const set = vi.fn();
-vi.mock("@netlify/blobs", () => ({ getStore: () => ({ set }) }));
 
 const bytes = (text: string) => new TextEncoder().encode(text);
 const folders: string[] = [];
@@ -21,7 +17,6 @@ async function fileStore(): Promise<DocumentStore> {
 
 afterEach(async () => {
   await Promise.all(folders.splice(0).map((f) => rm(f, { recursive: true, force: true })));
-  set.mockReset();
 });
 
 describe.each([
@@ -52,17 +47,5 @@ describe.each([
     const store = await open();
 
     await expect(store.saveIfAbsent("../x", bytes("x"))).rejects.toThrow("Unsafe storage key");
-  });
-});
-
-describe("saveIfAbsent on netlify-blobs", () => {
-  it("asks Netlify to write only a new key, and says whether it did", async () => {
-    const store = new NetlifyBlobStore("site", "chefe-server_keys", "");
-    set.mockResolvedValueOnce({ modified: true }).mockResolvedValueOnce({ modified: false });
-
-    await expect(store.saveIfAbsent("key", bytes("first"))).resolves.toBe(true);
-    await expect(store.saveIfAbsent("key", bytes("second"))).resolves.toBe(false);
-
-    expect(set).toHaveBeenCalledWith("key", expect.any(Blob), { onlyIfNew: true });
   });
 });

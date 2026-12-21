@@ -129,12 +129,7 @@ export function createAuthServices(
       now,
       coordination.ephemeral("auth-codes", AuthorizationCodeCodec),
     ),
-    refresh: new RefreshTokens(
-      stores.auth_state,
-      refreshTtlMs,
-      now,
-      coordination.locks("refresh-tokens"),
-    ),
+    refresh: new RefreshTokens(stores.auth_state, refreshTtlMs, now),
     registrations: coordination.ephemeral("registrations", PendingRegistrationCodec),
     logins: coordination.ephemeral("logins", LoginChallengeCodec),
     device_requests: new DeviceRequestStore(

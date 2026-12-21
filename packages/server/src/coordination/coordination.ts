@@ -12,8 +12,7 @@ import { MemoryKeyedLock, type KeyedLock } from "./keyedLock.ts";
  * values and attempt limits. Each is asked for by namespace, so two uses never share keys (they
  * did not before either: each class owned its own mutex).
  *
- * Today's namespaces: locks `users`, `device-requests`, `refresh-tokens`, `books`,
- * `book-access-index`; ephemeral `auth-codes`, `registrations`, `logins`; limiters
+ * Today's namespaces: locks `users`, `device-requests`, `books`; ephemeral `auth-codes`, `registrations`, `logins`; limiters
  * `console-login-username`, `console-login-address`, `link-codes`, `contact-code-sends`.
  */
 export type Coordination = {
