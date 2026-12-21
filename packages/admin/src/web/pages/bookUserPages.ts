@@ -1,6 +1,6 @@
 import { BookUserId, Companion, Username } from "@recipe-book/shared";
 import { type } from "arktype";
-import { type Request, type Response, Router } from "express";
+import { type AdminRequest, type AdminResponse, adminRouter, type AdminRouter } from "../http.ts";
 import { recordAudit } from "../../audit/auditLog.ts";
 import { licensedBookUsers } from "../../licenses/groupLicenses.ts";
 import type { BookUserDirectory } from "../../bookUsers/bookUserDirectory.ts";
@@ -169,12 +169,12 @@ function detailSection(
 }
 
 /** `/book-users`: the accounts people made on their devices that this server has seen. */
-export function createBookUserPagesRouter(deps: AdminAppDependencies): Router {
-  const router = Router();
+export function createBookUserPagesRouter(deps: AdminAppDependencies): AdminRouter {
+  const router = adminRouter();
   const now = deps.now ?? Date.now;
 
-  async function loadRow(req: Request<{ id: string }>, res: Response) {
-    const id = BookUserId.type(req.params.id);
+  async function loadRow(req: AdminRequest, res: AdminResponse) {
+    const id = BookUserId.type(req.params["id"]);
     const row = id instanceof type.errors ? undefined : await getBookUser(deps.db, id);
     if (
       row === undefined ||
@@ -186,7 +186,7 @@ export function createBookUserPagesRouter(deps: AdminAppDependencies): Router {
     return row;
   }
 
-  router.get("/book-users", async (req: Request, res: Response) => {
+  router.get("/book-users", async (req: AdminRequest, res: AdminResponse) => {
     const context = adminOf(req);
     const text = queryText(req, "q");
     const group = GroupId.type(queryText(req, "group"));
@@ -244,7 +244,7 @@ export function createBookUserPagesRouter(deps: AdminAppDependencies): Router {
     );
   });
 
-  router.get("/book-users/:id", async (req: Request<{ id: string }>, res: Response) => {
+  router.get("/book-users/:id", async (req: AdminRequest, res: AdminResponse) => {
     const context = adminOf(req);
     const row = await loadRow(req, res);
     if (row === undefined) return;
@@ -388,7 +388,7 @@ export function createBookUserPagesRouter(deps: AdminAppDependencies): Router {
     );
   });
 
-  router.post("/book-users/:id/link", async (req: Request<{ id: string }>, res: Response) => {
+  router.post("/book-users/:id/link", async (req: AdminRequest, res: AdminResponse) => {
     const context = adminOf(req);
     if (!allowChange(req, res, deps, context)) return;
     const form = readForm(req, res, LinkForm);
@@ -462,7 +462,7 @@ export function createBookUserPagesRouter(deps: AdminAppDependencies): Router {
     res.redirect(303, `/book-users/${row.id}`);
   });
 
-  router.post("/book-users/:id/unlink", async (req: Request<{ id: string }>, res: Response) => {
+  router.post("/book-users/:id/unlink", async (req: AdminRequest, res: AdminResponse) => {
     const context = adminOf(req);
     if (!allowChange(req, res, deps, context)) return;
     const row = await loadRow(req, res);
@@ -487,38 +487,35 @@ export function createBookUserPagesRouter(deps: AdminAppDependencies): Router {
     res.redirect(303, `/book-users/${row.id}`);
   });
 
-  router.post(
-    "/book-users/:id/decline-device",
-    async (req: Request<{ id: string }>, res: Response) => {
-      const context = adminOf(req);
-      if (!allowChange(req, res, deps, context)) return;
-      const form = readForm(req, res, DeclineForm);
-      if (form === undefined) return;
-      const row = await loadRow(req, res);
-      if (row === undefined || deps.directory === undefined) return;
-      if (
-        !can(context.grants, "decline_device_request", bookUserTarget(context, row.server_user_id))
-      ) {
-        return refused(res, "Decline", "You cannot decline this book user's devices.");
-      }
-      if (await deps.directory.declinePendingDevice(row.id, form.device_id)) {
-        await recordAudit(
-          deps.db,
-          {
-            actor: context.user.id,
-            action: "device_request_declined",
-            target_kind: "book_user",
-            target_id: row.id,
-            detail: { device_id: form.device_id },
-          },
-          now(),
-        );
-      }
-      res.redirect(303, `/book-users/${row.id}`);
-    },
-  );
+  router.post("/book-users/:id/decline-device", async (req: AdminRequest, res: AdminResponse) => {
+    const context = adminOf(req);
+    if (!allowChange(req, res, deps, context)) return;
+    const form = readForm(req, res, DeclineForm);
+    if (form === undefined) return;
+    const row = await loadRow(req, res);
+    if (row === undefined || deps.directory === undefined) return;
+    if (
+      !can(context.grants, "decline_device_request", bookUserTarget(context, row.server_user_id))
+    ) {
+      return refused(res, "Decline", "You cannot decline this book user's devices.");
+    }
+    if (await deps.directory.declinePendingDevice(row.id, form.device_id)) {
+      await recordAudit(
+        deps.db,
+        {
+          actor: context.user.id,
+          action: "device_request_declined",
+          target_kind: "book_user",
+          target_id: row.id,
+          detail: { device_id: form.device_id },
+        },
+        now(),
+      );
+    }
+    res.redirect(303, `/book-users/${row.id}`);
+  });
 
-  router.post("/book-users/:id/remove", async (req: Request<{ id: string }>, res: Response) => {
+  router.post("/book-users/:id/remove", async (req: AdminRequest, res: AdminResponse) => {
     const context = adminOf(req);
     if (!allowChange(req, res, deps, context)) return;
     if (readForm(req, res, ConfirmForm) === undefined) return;

@@ -1,7 +1,7 @@
 import { Companion, fixedId } from "@recipe-book/shared";
 import { type } from "arktype";
 import request from "supertest";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { totpCode } from "../../crypto/totp.ts";
 import { readRows } from "../../db/rows.ts";
 import {
@@ -13,6 +13,7 @@ import {
 import {
   CONSOLE_URL,
   consoleKit,
+  consoleListener,
   csrfOf,
   TEST_PASSWORD,
   type ConsoleKit,
@@ -141,7 +142,7 @@ describe("the admin console", () => {
     });
 
     it("counts every visitor behind a proxy it does not trust as the proxy", async () => {
-      const app = createAdminApp({ ...kit.deps, trustProxy: "10.0.0.0/8" });
+      const app = consoleListener(createAdminApp({ ...kit.deps, trustProxy: "10.0.0.0/8" }));
       const failFrom = (address: string, username: string) =>
         request(app)
           .post("/login")
@@ -319,10 +320,12 @@ describe("the admin console", () => {
       await kit.makeAdmin("root", ["owner/*"]);
       const session = await kit.login("root");
       await insertServerUser(kit.db, { username: "bob" }, kit.now());
-      const stale = createAdminApp({
-        ...kit.deps,
-        db: staleView(kit.db, /FROM server_users WHERE username/),
-      });
+      const stale = consoleListener(
+        createAdminApp({
+          ...kit.deps,
+          db: staleView(kit.db, /FROM server_users WHERE username/),
+        }),
+      );
 
       const answer = await session
         .postTo(stale, "/admins/grants", { username: "bob", grant: "monitor/*" })
@@ -401,5 +404,53 @@ describe("the admin console", () => {
     await request(kit.app).get("/nowhere").expect(303).expect("Location", "/login");
     await kit.makeAdmin("root", ["monitor/*"]);
     await (await kit.login("root")).get("/nowhere").expect(404);
+  });
+
+  it("asks for its stylesheet again each time, answering 304 while it is unchanged", async () => {
+    const first = await request(kit.app).get("/assets/admin.css").expect(200);
+    expect(first.headers["cache-control"]).toBe("no-cache");
+    expect(first.headers["x-content-type-options"]).toBe("nosniff");
+    const tag = first.headers["etag"];
+    expect(tag).toBeTruthy();
+    await request(kit.app)
+      .get("/assets/admin.css")
+      .set("If-None-Match", tag ?? "")
+      .expect(304);
+  });
+
+  it("never lets a page or an error be stored, and says so in every answer", async () => {
+    await kit.makeAdmin("root", ["monitor/*"]);
+    const session = await kit.login("root");
+    for (const answer of [
+      await request(kit.app).get("/login"),
+      await request(kit.app).get("/healthz"),
+      await session.get("/nowhere"),
+      await session.get("/"),
+    ]) {
+      expect(answer.headers["cache-control"]).toBe("no-store");
+      expect(answer.headers["content-security-policy"]).toContain("frame-ancestors 'none'");
+    }
+  });
+
+  it("answers 500 with a plain page, and keeps the detail to the log", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const broken = consoleListener(
+        createAdminApp({
+          ...kit.deps,
+          db: {
+            ...kit.deps.db,
+            query: () => Promise.reject(new Error("connection string leaked: postgres://u:p@h/d")),
+          },
+        }),
+      );
+      const answer = await request(broken).get("/healthz").expect(500);
+      expect(answer.text).toContain("Something went wrong");
+      expect(answer.text).not.toContain("postgres://");
+      expect(answer.headers["cache-control"]).toBe("no-store");
+      expect(log).toHaveBeenCalled();
+    } finally {
+      log.mockRestore();
+    }
   });
 });

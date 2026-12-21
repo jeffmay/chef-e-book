@@ -4,9 +4,12 @@ import type { DocumentStore } from "./types.ts";
 /**
  * The server's stores on the site's Netlify Blobs, named as `createDocumentStore` names them, for
  * code that has a site id from its own settings rather than from the global config (the edge and
- * the API function). `server_keys` holds the token signing seeds, so only code that signs opens it.
+ * the API function; `token` for code outside the site, see `blobsTokenFrom`). `server_keys` holds the token signing seeds, so only code that signs opens it.
  */
-export function createNetlifyStores(siteId: string): {
+export function createNetlifyStores(
+  siteId: string,
+  token?: string,
+): {
   books: DocumentStore;
   users: DocumentStore;
   auth_state: DocumentStore;
@@ -14,7 +17,8 @@ export function createNetlifyStores(siteId: string): {
   public_keys: DocumentStore;
   server_keys: () => DocumentStore;
 } {
-  const store = (name: string, prefix = "") => new NetlifyBlobStore(siteId, name, prefix);
+  const store = (name: string, prefix = "") =>
+    new NetlifyBlobStore(siteId, name, prefix, undefined, token);
   return {
     books: store("recipe-books", "book-"),
     users: store("chefe-users"),

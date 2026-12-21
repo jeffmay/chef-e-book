@@ -151,7 +151,7 @@ e2e suite working.
    well-known and a bridge that hands every other path to the Express routers (**done**, see "Moving
    to Hono" in `AGENTS.md`); (b) auth and oauth, with the cookies and the Hono `authenticate` they need (**done**);
    (c) users, sync, books (**done**); (d) server-user, license routes, recipes, ai, then delete the bridge and
-   Express (**done**; the admin console still uses Express until PR 8).
+   Express (**done**, the console too: PR 8).
 3. **Blob-backed `Coordination`.** A `VersionedStore` over Blobs (`load` returns the ETag,
    `saveIfVersion`, `saveIfAbsent`, with the guards above), then: a lease `KeyedLock` (`lock-<key>`
    created with `onlyIfNew`, holding an expiry, an expired lease taken over with `onlyIfMatch`,
@@ -260,10 +260,42 @@ VerifyKeyRing`) is never imported by the edge, which a test checks. `loadAndPubl
    time, and the function timeout against the slowest routes (`/auth/register/verify`, which
    verifies a passkey, and `/users/sync`).
 
-8. **Admin console as a Node function** on hosted Postgres: `pg` with a pooled connection string and
-   one connection per invocation, migrations run by `npm run db:migrate` at deploy (not at cold
-   start), bootstrap admin created by the existing `admin:setup` CLI against the hosted database. Sessions,
-   TOTP and the secret box already live in Postgres and the key store, so the console is stateless.
+8. **Admin console as a Node function** on hosted Postgres. **Built, not activated.**
+   - **Express is gone.** The console's handlers (about 4,000 lines) keep their Express shape over a
+     small web-standard layer (`packages/admin/src/web/http.ts`: `adminRouter`, `AdminRequest`,
+     `AdminResponse`), so the pages did not change but the app is a Hono app (`app.fetch`). The
+     server serves it with `@hono/node-server` as before. The visitor's address (login limits) comes
+     from the Node connection and `X-Forwarded-For` through `ADMIN_TRUST_PROXY` (the same walk
+     Express made, with `node:net`'s `BlockList`), or from Netlify's `x-nf-client-connection-ip`.
+   - **A site of its own.** The console answers `/*` and uses root paths (`/login`, `/groups`, ...),
+     which the app's `/` and the API's paths would collide with, and an admin origin of its own
+     keeps its cookie and CSP apart from the app's. So the console is a second Netlify site from the
+     same repository whose `functions` folder is `src/netlify/console-function/` (that file alone),
+     with `ADMIN_PUBLIC_URL` set to its address. A routing trick on one site (a base path, or an
+     edge rewrite by host) was rejected: every page hard-codes root paths, and a rewrite's effect on
+     the function's `request.url` cannot be checked without a deploy.
+   - **Blobs across sites.** Netlify Blobs belong to a site, and the console needs the data site's
+     (the book users' accounts, books and waiting devices through `BookUserDirectory`, and the secret
+     box key that seals TOTP secrets). It gets them with the data site's `NETLIFY_PROJECT_ID` and a
+     `NETLIFY_BLOBS_TOKEN` (a Netlify access token; a secret, read where used, not a server
+     setting). The same variables let `npm run admin:setup` and `admin:reset-bootstrap` run against
+     the hosted data and database from a laptop: the bootstrap admin is made by the existing wizard,
+     not by the function.
+   - **Connections:** the console holds up to 2 per instance like the API (a transaction needs a
+     second beside a query it has not awaited), not the one per invocation the plan first said;
+     `DATABASE_URL` should be the host's pooled string.
+   - **Migrations at deploy, not at cold start:** `npm run db:migrate` (PR 7) belongs in the build
+     command of the site that owns the data, ahead of the web build: `npm run db:migrate
+--workspace packages/server && npm run build --workspace packages/web`, with `DATABASE_URL`
+     set for builds. A failed migration fails the deploy, so the old functions stay live. PR 13
+     writes the `netlify.toml`.
+   - **Stop is not instant.** `createDatabaseJobControl` stores pause and stop in the database, which
+     every instance reads before its next step, but cannot abort a step already running on another
+     instance, and the loaded-models list is empty, until the HTTP job control of PR 10 or 11.
+   - **Unverified until a deploy preview:** that the function bundle starts on Netlify (the console
+     reads `admin.css` next to its source with `import.meta.url`, which a bundler may move, so the
+     stylesheet may need inlining or `included_files`), that `NETLIFY_BLOBS_TOKEN` opens another
+     site's Blobs as expected, and that `x-nf-client-connection-ip` is the visitor.
 9. **AI queue data model.** Migration: `ai_workers` (name, a hashed secret made in the console,
    models, max concurrency, `status` `up | down`, `loaded_models`, `last_heartbeat_at`) and
    `ai_requests` (the queue: job and kind, payload, required model, optional `preferred_worker`,

@@ -1,6 +1,6 @@
 import type { AnyCompanion } from "@recipe-book/shared";
 import { isInvalid, validate } from "@recipe-book/shared/src/yjs/validation.ts";
-import type { NextFunction, Request, RequestHandler, Response } from "express";
+import type { AdminMiddleware, AdminRequest, AdminResponse } from "./http.ts";
 import type { Argon2idParams } from "@recipe-book/shared";
 import type { BookUserDirectory } from "../bookUsers/bookUserDirectory.ts";
 import type { SecretBox } from "../crypto/secretBox.ts";
@@ -23,6 +23,7 @@ import type { AttemptLimiterFactory } from "./attemptLimiter.ts";
 import { html, type SafeHtml } from "./html.ts";
 import { errorPage } from "./layout.ts";
 import { clearSessionCookie, findSession, readCookie, SESSION_COOKIE } from "./sessions.ts";
+import type { ClientAddress } from "./clientAddress.ts";
 import type { TrustProxy } from "./trustProxy.ts";
 
 export type AdminAppDependencies = {
@@ -36,6 +37,12 @@ export type AdminAppDependencies = {
    * behind a proxy that is not trusted every admin shares the proxy's address.
    */
   trustProxy?: TrustProxy;
+  /**
+   * Works out the visitor's address, for the login limiter and the session record. Without it, from
+   * the connection under a Node server and `X-Forwarded-For` through `trustProxy`. A platform that
+   * names the visitor itself (Netlify's `x-nf-client-connection-ip`) passes its own.
+   */
+  clientAddress?: ClientAddress;
   now?: () => number;
   /** Cheaper argon2id settings for tests. */
   passwordParams?: Argon2idParams;
@@ -58,10 +65,10 @@ export type AdminContext = {
   groupsOf: (id: ServerUserId) => readonly GroupId[];
 };
 
-const contexts = new WeakMap<Request, AdminContext>();
+const contexts = new WeakMap<AdminRequest, AdminContext>();
 
 /** The admin `requireAdmin` found for this request. Throws if it did not run. */
-export function adminOf(req: Request): AdminContext {
+export function adminOf(req: AdminRequest): AdminContext {
   const context = contexts.get(req);
   if (context === undefined) throw new Error("requireAdmin did not run for this request");
   return context;
@@ -72,9 +79,9 @@ export function adminOf(req: Request): AdminContext {
  * disabled, with a password and TOTP, and holding at least one grant. Otherwise a page goes to the
  * login form and anything else gets 403.
  */
-export function createRequireAdmin(deps: AdminAppDependencies): RequestHandler {
+export function createRequireAdmin(deps: AdminAppDependencies): AdminMiddleware {
   const now = deps.now ?? Date.now;
-  return async (req: Request, res: Response, next: NextFunction) => {
+  return async (req, res, next) => {
     const token = readCookie(req, SESSION_COOKIE);
     const session = token === undefined ? undefined : await findSession(deps.db, token, now());
     const user =
@@ -106,7 +113,7 @@ export function createRequireAdmin(deps: AdminAppDependencies): RequestHandler {
   };
 }
 
-function refuseChange(res: Response): false {
+function refuseChange(res: AdminResponse): false {
   res.status(403).send(errorPage("Refused", "That form did not come from this console."));
   return false;
 }
@@ -117,8 +124,8 @@ function refuseChange(res: Response): false {
  * Answers 403 itself when not.
  */
 export function allowChange(
-  req: Request,
-  res: Response,
+  req: AdminRequest,
+  res: AdminResponse,
   deps: AdminAppDependencies,
   context: AdminContext,
 ): boolean {
@@ -137,8 +144,8 @@ export function allowChange(
  * Answers 403 itself when not.
  */
 export function allowChangeBeforeLogin(
-  req: Request,
-  res: Response,
+  req: AdminRequest,
+  res: AdminResponse,
   deps: AdminAppDependencies,
 ): boolean {
   return req.headers.origin === new URL(deps.publicUrl).origin || refuseChange(res);
@@ -151,8 +158,8 @@ export function csrfField(context: AdminContext): SafeHtml {
 
 /** A form's fields checked against `companion`, or `undefined` after answering 400. */
 export function readForm<C extends AnyCompanion>(
-  req: Request,
-  res: Response,
+  req: AdminRequest,
+  res: AdminResponse,
   companion: C,
 ): C["type"]["infer"] | undefined {
   const form = validate(companion, req.body);

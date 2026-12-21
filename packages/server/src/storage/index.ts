@@ -1,5 +1,6 @@
 import type { StorageEngine } from "../config.ts";
 import config from "../config.ts";
+import { blobsTokenFrom } from "./blobsToken.ts";
 import { LocalFileStore } from "./localFile.ts";
 import { LocalMemoryStore } from "./localMemory.ts";
 import { NetlifyBlobStore } from "./netlifyBlobs.ts";
@@ -33,9 +34,10 @@ export function createDocumentStore(
       if (!projectId) {
         throw new Error("NETLIFY_PROJECT_ID is required when STORAGE_ENGINE=netlify-blobs");
       }
+      const token = blobsTokenFrom(process.env);
       return namespace === "books"
-        ? new NetlifyBlobStore(projectId)
-        : new NetlifyBlobStore(projectId, `chefe-${namespace}`, "");
+        ? new NetlifyBlobStore(projectId, "recipe-books", "book-", undefined, token)
+        : new NetlifyBlobStore(projectId, `chefe-${namespace}`, "", undefined, token);
     }
     case "local-memory":
     default:

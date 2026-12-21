@@ -1,6 +1,6 @@
 import { Companion } from "@recipe-book/shared";
 import { type } from "arktype";
-import { type Request, type Response, Router } from "express";
+import { type AdminRequest, type AdminResponse, adminRouter, type AdminRouter } from "../http.ts";
 import QRCode from "qrcode";
 import { recordAudit } from "../../audit/auditLog.ts";
 import { hashPassword, passwordProblem, verifyPassword } from "../../crypto/password.ts";
@@ -147,8 +147,8 @@ async function setupPage(
 }
 
 /** Logging in and out, and the one-time setup links that let a new admin choose credentials. */
-export function createLoginRouter(deps: AdminAppDependencies): Router {
-  const router = Router();
+export function createLoginRouter(deps: AdminAppDependencies): AdminRouter {
+  const router = adminRouter();
   const now = deps.now ?? Date.now;
   const limiter: AttemptLimiterFactory =
     deps.limiter ?? ((_namespace, options) => new MemoryAttemptLimiter(options));
@@ -165,13 +165,13 @@ export function createLoginRouter(deps: AdminAppDependencies): Router {
   // Checked when there is no such user, so a wrong username takes as long as a wrong password
   const decoy = hashPassword("not anyone's password at all", deps.passwordParams);
 
-  router.get("/login", (req: Request, res: Response) => {
+  router.get("/login", (req: AdminRequest, res: AdminResponse) => {
     res.send(
       loginPage(undefined, req.query["setup"] === "done" ? "Saved. Log in now." : undefined),
     );
   });
 
-  router.post("/login", async (req: Request, res: Response) => {
+  router.post("/login", async (req: AdminRequest, res: AdminResponse) => {
     if (!allowChangeBeforeLogin(req, res, deps)) return;
     const form = readForm(req, res, LoginForm);
     if (form === undefined) return;
@@ -216,7 +216,8 @@ export function createLoginRouter(deps: AdminAppDependencies): Router {
     res.redirect(303, "/");
   });
 
-  router.post("/logout", createRequireAdmin(deps), async (req: Request, res: Response) => {
+  router.use("/logout", createRequireAdmin(deps));
+  router.post("/logout", async (req: AdminRequest, res: AdminResponse) => {
     const context = adminOf(req);
     if (!allowChange(req, res, deps, context)) return;
     await endSession(deps.db, context.token);
@@ -231,20 +232,21 @@ export function createLoginRouter(deps: AdminAppDependencies): Router {
 
   const expired = () => errorPage("Setup link", "This link has expired or was already used.");
 
-  router.get("/setup/:token", async (req: Request<{ token: string }>, res: Response) => {
-    const user = await setupUser(req.params.token);
+  router.get("/setup/:token", async (req: AdminRequest, res: AdminResponse) => {
+    const token = req.params["token"] ?? "";
+    const user = await setupUser(token);
     if (user === undefined || user.is_bootstrap) {
       res.status(404).send(expired());
       return;
     }
-    res.send(await setupPage(deps, user, req.params.token, generateTotpSecret()));
+    res.send(await setupPage(deps, user, token, generateTotpSecret()));
   });
 
-  router.post("/setup/:token", async (req: Request<{ token: string }>, res: Response) => {
+  router.post("/setup/:token", async (req: AdminRequest, res: AdminResponse) => {
     if (!allowChangeBeforeLogin(req, res, deps)) return;
     const form = readForm(req, res, SetupForm);
     if (form === undefined) return;
-    const token = req.params.token;
+    const token = req.params["token"] ?? "";
     const user = await setupUser(token);
     const secret = deps.box.open(form.sealed_secret);
     if (user === undefined || user.is_bootstrap || secret === undefined) {
