@@ -1,8 +1,10 @@
 import { Companion, DeviceRequest } from "@recipe-book/shared";
 import { type } from "arktype";
-import { Router, type Request, type Response } from "express";
+import { Hono } from "hono";
 import type { AuthServices } from "../auth/services.ts";
-import { authOf, createAuthenticate } from "../middleware/requireUser.ts";
+import { errorStatus } from "../http/errorStatus.ts";
+import { readBody } from "../http/readBody.ts";
+import { createHonoAuthenticate, honoAuthOf, type AuthEnv } from "../middleware/honoAuth.ts";
 
 const UserSyncBody = Companion("UserSyncBody", type({ "update?": "string.base64" }));
 const DeviceRequestBody = Companion("DeviceRequestBody", type({ request: DeviceRequest.type }));
@@ -17,10 +19,10 @@ const DeviceRequestBody = Companion("DeviceRequestBody", type({ request: DeviceR
  * them (`GET`) and approve one by syncing an account that signs `add_device` for it, which drops
  * it, or decline it (`DELETE /:device_id`).
  */
-export function createUsersRouter(services: AuthServices): Router {
-  const router = Router();
-  router.use(
-    createAuthenticate(
+export function createUsersRoutes(services: AuthServices): Hono<AuthEnv> {
+  const routes = new Hono<AuthEnv>();
+  routes.use(
+    createHonoAuthenticate(
       {
         ring: services.ring,
         issuer: services.issuer,
@@ -31,88 +33,64 @@ export function createUsersRouter(services: AuthServices): Router {
     ),
   );
 
-  router.get("/me", async (req: Request, res: Response) => {
-    const { user_id } = authOf(req);
+  routes.get("/me", async (c) => {
+    const { user_id } = honoAuthOf(c);
     const account = await services.users.loadAccount(user_id);
-    if (account === undefined) {
-      res.status(404).json({ error: "unknown user" });
-      return;
-    }
-    res.json({
+    if (account === undefined) return c.json({ error: "unknown user" }, 404);
+    return c.json({
       user_id,
       name: account.name,
       username: (await services.users.reservedUsername(user_id)) ?? null,
     });
   });
 
-  router.post("/sync", async (req: Request, res: Response) => {
-    const body = UserSyncBody.type(req.body ?? {});
-    if (body instanceof type.errors) {
-      res.status(400).json({ error: body.summary });
-      return;
-    }
-    const { user_id } = authOf(req);
+  routes.post("/sync", async (c) => {
+    const read = await readBody(c);
+    if (!read.ok) return c.json({ error: read.error }, read.status);
+    const body = UserSyncBody.type(read.body ?? {});
+    if (body instanceof type.errors) return c.json({ error: body.summary }, 400);
+    const { user_id } = honoAuthOf(c);
     if (body.update === undefined) {
       const state = await services.users.loadState(user_id);
-      if (state === null) {
-        res.status(404).json({ error: "unknown user" });
-        return;
-      }
-      res.json({ update: Buffer.from(state).toString("base64") });
-      return;
+      if (state === null) return c.json({ error: "unknown user" }, 404);
+      return c.json({ update: Buffer.from(state).toString("base64") });
     }
     const result = await services.users.applyUpdate(user_id, Buffer.from(body.update, "base64"), {
       allowCreate: false,
     });
-    if (!result.ok) {
-      res.status(result.status).json({ error: result.reason });
-      return;
-    }
+    if (!result.ok) return c.json({ error: result.reason }, errorStatus(result.status));
     await services.admin_hooks.bookUserSeen({ id: user_id, username: result.username });
-    res.json({ update: Buffer.from(result.state).toString("base64") });
+    return c.json({ update: Buffer.from(result.state).toString("base64") });
   });
 
-  router.post("/device-requests", async (req: Request, res: Response) => {
-    const body = DeviceRequestBody.type(req.body ?? {});
-    if (body instanceof type.errors) {
-      res.status(400).json({ error: body.summary });
-      return;
-    }
-    const { user_id } = authOf(req);
+  routes.post("/device-requests", async (c) => {
+    const read = await readBody(c);
+    if (!read.ok) return c.json({ error: read.error }, read.status);
+    const body = DeviceRequestBody.type(read.body ?? {});
+    if (body instanceof type.errors) return c.json({ error: body.summary }, 400);
+    const { user_id } = honoAuthOf(c);
     const account = await services.users.loadAccount(user_id);
-    if (account === undefined) {
-      res.status(404).json({ error: "unknown user" });
-      return;
-    }
+    if (account === undefined) return c.json({ error: "unknown user" }, 404);
     const added = await services.device_requests.add(user_id, account, body.request);
-    if (!added.ok) {
-      res.status(added.status).json({ error: added.reason });
-      return;
-    }
-    res.status(201).json({});
+    if (!added.ok) return c.json({ error: added.reason }, errorStatus(added.status));
+    return c.json({}, 201);
   });
 
-  router.get("/device-requests", async (req: Request, res: Response) => {
-    const { user_id } = authOf(req);
+  routes.get("/device-requests", async (c) => {
+    const { user_id } = honoAuthOf(c);
     const account = await services.users.loadAccount(user_id);
-    if (account === undefined) {
-      res.status(404).json({ error: "unknown user" });
-      return;
-    }
-    res.json({ requests: await services.device_requests.waiting(user_id, account) });
+    if (account === undefined) return c.json({ error: "unknown user" }, 404);
+    return c.json({ requests: await services.device_requests.waiting(user_id, account) });
   });
 
-  router.delete("/device-requests/:device_id", async (req: Request, res: Response) => {
+  routes.delete("/device-requests/:device_id", async (c) => {
     const removed = await services.device_requests.remove(
-      authOf(req).user_id,
-      String(req.params["device_id"]),
+      honoAuthOf(c).user_id,
+      c.req.param("device_id"),
     );
-    if (!removed) {
-      res.status(404).json({ error: "There is no request from that device." });
-      return;
-    }
-    res.json({});
+    if (!removed) return c.json({ error: "There is no request from that device." }, 404);
+    return c.json({});
   });
 
-  return router;
+  return routes;
 }
