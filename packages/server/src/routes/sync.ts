@@ -3,6 +3,7 @@ import { Companion } from "@recipe-book/shared";
 import { type } from "arktype";
 import { Hono } from "hono";
 import type { AuthServices } from "../auth/services.ts";
+import type { VerifyKeyRing } from "../auth/verifyKeys.ts";
 import type { BookService } from "../books/bookService.ts";
 import { errorStatus } from "../http/errorStatus.ts";
 import { readBody } from "../http/readBody.ts";
@@ -13,7 +14,11 @@ import { createAuthenticate, authOf, type AuthEnv } from "../middleware/requireU
  * whether the user is still known here. A narrow type so an edge function can build it without the
  * passkey, OAuth and admin services.
  */
-export type SyncAuth = Pick<AuthServices, "ring" | "issuer" | "allowed_origins" | "now"> & {
+export type SyncAuth = Pick<AuthServices, "issuer" | "allowed_origins" | "now"> & {
+  /** Only the public keys: a Node server's own ring qualifies, and so does the edge's cached one. */
+  ring: () => VerifyKeyRing | Promise<VerifyKeyRing>;
+  /** Reads the keys again for a token naming a key the cache lacks. */
+  reload_ring?: () => Promise<VerifyKeyRing>;
   users: Pick<AuthServices["users"], "loadState">;
 };
 
@@ -41,6 +46,7 @@ export function createSyncRoutes(auth: SyncAuth, books: BookService): Hono<AuthE
     createAuthenticate(
       {
         ring: auth.ring,
+        ...(auth.reload_ring !== undefined ? { reloadRing: auth.reload_ring } : {}),
         issuer: auth.issuer,
         allowedOrigins: auth.allowed_origins,
         now: auth.now,

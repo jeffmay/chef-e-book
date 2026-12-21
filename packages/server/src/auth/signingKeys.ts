@@ -4,13 +4,14 @@ import { ml_dsa65 } from "@noble/post-quantum/ml-dsa.js";
 import { Base64Url, Companion, fromBase64Url, toBase64Url } from "@recipe-book/shared";
 import { type } from "arktype";
 import type { DocumentStore } from "../storage/types.ts";
+import {
+  parseStoredVerifyKeys,
+  PUBLIC_KEYS_STORE_KEY,
+  VerifyKeyRing,
+  type StoredVerifyKeys,
+} from "./verifyKeys.ts";
 
-/**
- * Tokens are signed with ML-DSA-65 (FIPS 204, NIST category 3). Tokens live for an hour, so the
- * long-term strength of ML-DSA-87 (used for device keys) buys nothing here, and its signature would
- * make every request a kilobyte and a half heavier.
- */
-export const TOKEN_ALGORITHM = "ML-DSA-65" as const;
+export { TOKEN_ALGORITHM, type MlDsaPublicJwk } from "./verifyKeys.ts";
 
 const STORE_KEY = "token-signing-keys";
 const SEED_BYTES = 32;
@@ -21,15 +22,6 @@ export type SigningKey = {
   secret_key: Uint8Array;
   public_key: Uint8Array;
   created_at: number;
-};
-
-/** A public key in JWK form, as draft-ietf-cose-dilithium defines it for ML-DSA (`kty: "AKP"`). */
-export type MlDsaPublicJwk = {
-  kty: "AKP";
-  alg: typeof TOKEN_ALGORITHM;
-  use: "sig";
-  kid: string;
-  pub: string;
 };
 
 const StoredSigningKeys = Companion(
@@ -60,14 +52,15 @@ function keyFromSeed(seed: Uint8Array, createdAt: number): SigningKey {
 
 /**
  * The keys this server signs and checks tokens with. The newest signs; older ones stay to check
- * tokens they signed until those expire.
+ * tokens they signed until those expire. It holds secrets: only a process that mints tokens has
+ * one, and anything that only checks tokens takes the `VerifyKeyRing` it extends.
  */
-export class SigningKeyRing {
-  readonly keys: readonly SigningKey[];
+export class SigningKeyRing extends VerifyKeyRing {
+  declare readonly keys: readonly SigningKey[];
 
   constructor(keys: readonly SigningKey[]) {
     if (keys.length === 0) throw new Error("A signing key ring needs at least one key");
-    this.keys = [...keys].sort((a, b) => b.created_at - a.created_at);
+    super(keys);
   }
 
   /** The key new tokens are signed with. */
@@ -77,21 +70,8 @@ export class SigningKeyRing {
     return newest;
   }
 
-  find(kid: string): SigningKey | undefined {
+  override find(kid: string): SigningKey | undefined {
     return this.keys.find((k) => k.kid === kid);
-  }
-
-  /** The public keys, for `/.well-known/jwks.json`. */
-  jwks(): { keys: MlDsaPublicJwk[] } {
-    return {
-      keys: this.keys.map((k) => ({
-        kty: "AKP",
-        alg: TOKEN_ALGORITHM,
-        use: "sig",
-        kid: k.kid,
-        pub: toBase64Url(k.public_key),
-      })),
-    };
   }
 
   /**
@@ -129,6 +109,22 @@ async function readStored(store: DocumentStore): Promise<StoredSigningKeys> {
 }
 
 /**
+ * A key retired at time R (when the next key was made) can be dropped once R + retain has passed,
+ * oldest first. The newest key is never dropped.
+ */
+function withoutExpired<K extends { created_at: number }>(
+  keys: readonly K[],
+  now: number,
+  retainMs: number,
+): K[] {
+  const sorted = [...keys].sort((a, b) => a.created_at - b.created_at);
+  return sorted.filter((k, i) => {
+    const successor = sorted[i + 1];
+    return successor === undefined || now - successor.created_at < retainMs;
+  });
+}
+
+/**
  * Loads the signing keys, making the first one on a new server and rotating when the newest is
  * older than `rotate_after_ms`. Keys whose tokens can no longer be valid are dropped.
  *
@@ -150,12 +146,7 @@ export async function loadSigningKeys(
     changed = true;
   }
 
-  // A key retired at time R (when the next key was made) can be dropped once R + retain has passed.
-  const sorted = [...keys].sort((a, b) => a.created_at - b.created_at);
-  const kept = sorted.filter((k, i) => {
-    const successor = sorted[i + 1];
-    return successor === undefined || now - successor.created_at < options.retain_after_rotation_ms;
-  });
+  const kept = withoutExpired(keys, now, options.retain_after_rotation_ms);
   if (kept.length !== keys.length) changed = true;
 
   if (changed) {
@@ -173,4 +164,63 @@ export function signingKeyOptions(
     rotate_after_ms: rotationDays * DAY_MS,
     retain_after_rotation_ms: tokenTtlSeconds * 1000 + DAY_MS,
   };
+}
+
+const MAX_PUBLISH_TRIES = 20;
+
+/**
+ * Writes the ring's public keys where the edge reads them (the `public_keys` store), merged with
+ * what is already there. Merging by `kid` and dropping the expired makes the result the same
+ * whichever instance writes last, and a write is a compare-and-swap, so an instance holding an
+ * older ring (before a rotation) can add nothing that removes a newer key. Writes only on a change.
+ */
+export async function publishVerifyKeys(
+  publicStore: DocumentStore,
+  ring: VerifyKeyRing,
+  options: SigningKeyOptions,
+): Promise<void> {
+  const now = options.now ?? Date.now();
+  for (let tries = 0; tries < MAX_PUBLISH_TRIES; tries++) {
+    const found = await publicStore.loadVersioned(PUBLIC_KEYS_STORE_KEY);
+    const published: StoredVerifyKeys =
+      found === null ? { keys: [] } : parseStoredVerifyKeys(found.data);
+    const byKid = new Map(published.keys.map((k) => [k.kid, k]));
+    for (const k of ring.keys) {
+      byKid.set(k.kid, {
+        kid: k.kid,
+        public_key: toBase64Url(k.public_key),
+        created_at: k.created_at,
+      });
+    }
+    const merged = withoutExpired([...byKid.values()], now, options.retain_after_rotation_ms).sort(
+      (a, b) => b.created_at - a.created_at,
+    );
+    const next = new TextEncoder().encode(JSON.stringify({ keys: merged }));
+    if (found !== null && sameKeys(published.keys, merged)) return;
+    const saved =
+      found === null
+        ? await publicStore.saveIfAbsent(PUBLIC_KEYS_STORE_KEY, next)
+        : await publicStore.saveIfVersion(PUBLIC_KEYS_STORE_KEY, next, found.version);
+    if (saved) return;
+  }
+  throw new Error("The published token public keys kept changing under this write.");
+}
+
+function sameKeys(a: StoredVerifyKeys["keys"], b: StoredVerifyKeys["keys"]): boolean {
+  const kids = new Set(a.map((k) => k.kid));
+  return a.length === b.length && b.every((k) => kids.has(k.kid));
+}
+
+/**
+ * `loadSigningKeys`, then publishes the public keys before any token can be signed with them, so a
+ * key the edge has not seen is never in use. Every Node process that loads keys calls this.
+ */
+export async function loadAndPublishSigningKeys(
+  keyStore: DocumentStore,
+  publicStore: DocumentStore,
+  options: SigningKeyOptions,
+): Promise<SigningKeyRing> {
+  const ring = await loadSigningKeys(keyStore, options);
+  await publishVerifyKeys(publicStore, ring, options);
+  return ring;
 }
