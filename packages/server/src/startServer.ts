@@ -1,3 +1,4 @@
+import { serve } from "@hono/node-server";
 import {
   AI_JOB_IDLE_MS,
   adminIssuer,
@@ -9,6 +10,7 @@ import {
   sweepAiJobs,
   terminalPrompter,
 } from "@recipe-book/admin";
+import { NODE_ADAPTER_OPTIONS } from "./http/createHttpApp.ts";
 import { exitOnStartupFailure, openAdminDb } from "./admin/openAdminDb.ts";
 import type { AiRunner } from "./ai/aiRunner.ts";
 import { createApp } from "./app.ts";
@@ -94,7 +96,7 @@ export async function startServer(options: StartServerOptions): Promise<void> {
     }).catch((e: unknown) => console.error("Could not sweep AI jobs", e));
   }, AI_SWEEP_MS).unref();
 
-  app.listen(config.PORT, () => {
+  serve({ fetch: app.fetch, port: config.PORT, ...NODE_ADAPTER_OPTIONS }, () => {
     console.log(`Recipe Book sync server listening on port ${config.PORT}`);
   });
 
