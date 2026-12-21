@@ -34,8 +34,8 @@ export function functionConfig(env: Env): ServerConfig & { NETLIFY_PROJECT_ID: s
  * It does not migrate (`npm run db:migrate` does, at deploy). Give `DATABASE_URL` a pooled
  * connection string: every warm instance holds up to `FUNCTION_POOL_MAX` connections of its own.
  *
- * AI requests run on the model `AI_ENGINE` names, from inside the function, so they are bounded by
- * its timeout; the queue and workers that replace this are PRs 9 to 11.
+ * A function reaches no model server of yours: set `AI_ENGINE=workers` (requests are queued for AI
+ * workers) or `none`. `ollama` needs an `OLLAMA_URL` the function can reach, within its timeout.
  */
 export async function openApiAppFromEnv(env: Env): Promise<ApiApp> {
   const config = functionConfig(env);

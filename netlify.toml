@@ -1,0 +1,15 @@
+# The app site: the web app, with the server behind it once CHEFE_BACKEND=on is set on the site.
+# The runbook, including every variable, is docs/netlify-deploy.md. The admin console is a second
+# site with its own file, netlify/console/netlify.toml.
+#
+# Variables a function reads must be set in Netlify's UI: it does not give functions the ones
+# written here.
+
+[build]
+  # The web app, then the functions (and, in production, the database migration)
+  command = "npm run build --workspace packages/web && node packages/server/src/scripts/buildNetlify.ts app"
+  publish = "packages/web/build/client"
+  edge_functions = "packages/server/dist/netlify/app/edge-functions"
+
+[functions]
+  directory = "packages/server/dist/netlify/app/functions"
