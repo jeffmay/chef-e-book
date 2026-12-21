@@ -1,4 +1,5 @@
-import type { Express } from "express";
+import { getRequestListener } from "@hono/node-server";
+import type { RequestListener } from "node:http";
 import type { AiJobControl } from "../jobs/aiJobControl.ts";
 import type { BookUserDirectory } from "../bookUsers/bookUserDirectory.ts";
 import request from "supertest";
@@ -18,6 +19,11 @@ import { createAdminApp } from "../web/createAdminApp.ts";
 import { SESSION_COOKIE } from "../web/sessions.ts";
 import { migratedTestDb, type TestDb } from "./testDb.ts";
 
+/** A console app as the Node request listener `supertest` takes, as the server would serve it. */
+export function consoleListener(app: ReturnType<typeof createAdminApp>): RequestListener {
+  return getRequestListener(app.fetch, { overrideGlobalObjects: false });
+}
+
 export const CONSOLE_URL = "http://admin.test";
 export const TEST_PASSWORD = "correct horse battery";
 /** Cheap argon2id settings, so the tests do not take seconds. */
@@ -30,12 +36,12 @@ export type ConsoleSession = {
   /** Posts a form, adding the session's CSRF token unless the form names `_csrf` itself. */
   post(path: string, form?: Record<string, string>): request.Test;
   /** Posts a form to another console app on the same database, such as one over a stale view. */
-  postTo(app: Express, path: string, form?: Record<string, string>): request.Test;
+  postTo(app: RequestListener, path: string, form?: Record<string, string>): request.Test;
   cookie: string;
 };
 
 export type ConsoleKit = TestDb & {
-  app: Express;
+  app: RequestListener;
   deps: AdminAppDependencies;
   box: SecretBox;
   /** Moves the clock on, so the next TOTP code is a fresh step. */
@@ -78,7 +84,7 @@ export async function consoleKit(
     passwordParams: CHEAP_PASSWORDS,
     ...options,
   };
-  const app = createAdminApp(deps);
+  const app = consoleListener(createAdminApp(deps));
   const passwordHash = await hashPassword(TEST_PASSWORD, CHEAP_PASSWORDS);
 
   const kit: ConsoleKit = {
@@ -130,7 +136,7 @@ export async function consoleKit(
         ?.split(";")[0];
       if (cookie === undefined) throw new Error("Logging in set no session cookie");
       const csrf = csrfOf((await request(app).get("/").set("Cookie", cookie)).text);
-      const postTo = (to: Express, path: string, form: Record<string, string> = {}) =>
+      const postTo = (to: RequestListener, path: string, form: Record<string, string> = {}) =>
         request(to)
           .post(path)
           .set("Cookie", cookie)

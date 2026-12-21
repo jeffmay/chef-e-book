@@ -1,6 +1,6 @@
 import { Companion, LicenseRequestStatus } from "@recipe-book/shared";
 import { type } from "arktype";
-import { type Request, type Response, Router } from "express";
+import { type AdminRequest, type AdminResponse, adminRouter, type AdminRouter } from "../http.ts";
 import { recordAudit } from "../../audit/auditLog.ts";
 import {
   createLicenseKind,
@@ -101,22 +101,19 @@ function kindFields(prefix: string, kind?: LicenseKind): SafeHtml {
 }
 
 /** `/license-kinds` (what a license allows) and `/license-requests` (book users asking for one). */
-export function createLicensePagesRouter(deps: AdminAppDependencies): Router {
-  const router = Router();
+export function createLicensePagesRouter(deps: AdminAppDependencies): AdminRouter {
+  const router = adminRouter();
   const now = deps.now ?? Date.now;
   const GLOBAL = { kind: "global" } as const;
 
-  async function loadKind(
-    req: Request<{ id: string }>,
-    res: Response,
-  ): Promise<LicenseKind | undefined> {
-    const id = LicenseKindId.type(req.params.id);
+  async function loadKind(req: AdminRequest, res: AdminResponse): Promise<LicenseKind | undefined> {
+    const id = LicenseKindId.type(req.params["id"]);
     const kind = id instanceof type.errors ? undefined : await getLicenseKind(deps.db, id);
     if (kind === undefined) notFound(res, "License kind", "There is no such license kind.");
     return kind;
   }
 
-  router.get("/license-kinds", async (req: Request, res: Response) => {
+  router.get("/license-kinds", async (req: AdminRequest, res: AdminResponse) => {
     const context = adminOf(req);
     const kinds = await listLicenseKinds(deps.db, { withRetired: true });
     const canEdit = can(context.grants, "edit_license_kinds", GLOBAL);
@@ -173,7 +170,7 @@ export function createLicensePagesRouter(deps: AdminAppDependencies): Router {
   });
 
   /** The checked form, or `undefined` after answering. */
-  function readKindForm(req: Request, res: Response): LicenseKindFields | undefined {
+  function readKindForm(req: AdminRequest, res: AdminResponse): LicenseKindFields | undefined {
     const form = readForm(req, res, LicenseKindForm);
     if (form === undefined) return undefined;
     return {
@@ -185,7 +182,7 @@ export function createLicensePagesRouter(deps: AdminAppDependencies): Router {
     };
   }
 
-  router.post("/license-kinds", async (req: Request, res: Response) => {
+  router.post("/license-kinds", async (req: AdminRequest, res: AdminResponse) => {
     const context = adminOf(req);
     if (!allowChange(req, res, deps, context)) return;
     if (!can(context.grants, "edit_license_kinds", GLOBAL)) {
@@ -219,7 +216,7 @@ export function createLicensePagesRouter(deps: AdminAppDependencies): Router {
     res.redirect(303, "/license-kinds");
   });
 
-  router.get("/license-kinds/:id", async (req: Request<{ id: string }>, res: Response) => {
+  router.get("/license-kinds/:id", async (req: AdminRequest, res: AdminResponse) => {
     const context = adminOf(req);
     if (!can(context.grants, "edit_license_kinds", GLOBAL)) {
       return notFound(res, "License kind", "There is no such license kind.");
@@ -264,7 +261,7 @@ export function createLicensePagesRouter(deps: AdminAppDependencies): Router {
     );
   });
 
-  router.post("/license-kinds/:id", async (req: Request<{ id: string }>, res: Response) => {
+  router.post("/license-kinds/:id", async (req: AdminRequest, res: AdminResponse) => {
     const context = adminOf(req);
     if (!allowChange(req, res, deps, context)) return;
     if (!can(context.grants, "edit_license_kinds", GLOBAL)) {
@@ -302,33 +299,30 @@ export function createLicensePagesRouter(deps: AdminAppDependencies): Router {
     ["retire", true],
     ["restore", false],
   ] as const) {
-    router.post(
-      `/license-kinds/:id/${path}`,
-      async (req: Request<{ id: string }>, res: Response) => {
-        const context = adminOf(req);
-        if (!allowChange(req, res, deps, context)) return;
-        if (!can(context.grants, "edit_license_kinds", GLOBAL)) {
-          return refused(res, "License kind", "You cannot change license kinds.");
-        }
-        const kind = await loadKind(req, res);
-        if (kind === undefined) return;
-        const at = now();
-        await deps.db.transaction(async (tx) => {
-          await setLicenseKindRetired(tx, kind.id, retire ? at : null);
-          await recordAudit(
-            tx,
-            {
-              actor: context.user.id,
-              action: retire ? "license_kind_retired" : "license_kind_restored",
-              target_kind: "license_kind",
-              target_id: kind.id,
-            },
-            at,
-          );
-        });
-        res.redirect(303, `/license-kinds/${kind.id}`);
-      },
-    );
+    router.post(`/license-kinds/:id/${path}`, async (req: AdminRequest, res: AdminResponse) => {
+      const context = adminOf(req);
+      if (!allowChange(req, res, deps, context)) return;
+      if (!can(context.grants, "edit_license_kinds", GLOBAL)) {
+        return refused(res, "License kind", "You cannot change license kinds.");
+      }
+      const kind = await loadKind(req, res);
+      if (kind === undefined) return;
+      const at = now();
+      await deps.db.transaction(async (tx) => {
+        await setLicenseKindRetired(tx, kind.id, retire ? at : null);
+        await recordAudit(
+          tx,
+          {
+            actor: context.user.id,
+            action: retire ? "license_kind_retired" : "license_kind_restored",
+            target_kind: "license_kind",
+            target_id: kind.id,
+          },
+          at,
+        );
+      });
+      res.redirect(303, `/license-kinds/${kind.id}`);
+    });
   }
 
   /** The groups an approval may put a request's license in, by the actor's grants. */
@@ -387,7 +381,7 @@ export function createLicensePagesRouter(deps: AdminAppDependencies): Router {
       </form>`;
   }
 
-  router.get("/license-requests", async (req: Request, res: Response) => {
+  router.get("/license-requests", async (req: AdminRequest, res: AdminResponse) => {
     const context = adminOf(req);
     const wanted = queryText(req, "status") ?? "pending";
     const status = LicenseRequestStatus.type(wanted);
@@ -487,11 +481,11 @@ export function createLicensePagesRouter(deps: AdminAppDependencies): Router {
   });
 
   async function loadRequest(
-    req: Request<{ id: string }>,
-    res: Response,
+    req: AdminRequest,
+    res: AdminResponse,
     context: AdminContext,
   ): Promise<LicenseRequest | undefined> {
-    const id = LicenseRequestId.type(req.params.id);
+    const id = LicenseRequestId.type(req.params["id"]);
     const request = id instanceof type.errors ? undefined : await getLicenseRequest(deps.db, id);
     if (
       request === undefined ||
@@ -517,85 +511,77 @@ export function createLicensePagesRouter(deps: AdminAppDependencies): Router {
     return request;
   }
 
-  router.post(
-    "/license-requests/:id/approve",
-    async (req: Request<{ id: string }>, res: Response) => {
-      const context = adminOf(req);
-      if (!allowChange(req, res, deps, context)) return;
-      const form = readForm(req, res, ApproveForm);
-      if (form === undefined) return;
-      const request = await loadRequest(req, res, context);
-      if (request === undefined) return;
-      const where = destinations(context, request);
-      let destination: LicenseDestination;
-      if (form.destination === "personal") {
-        if (!where.personal) {
-          return refused(res, "Approve", "You cannot make a group for this license.");
-        }
-        destination = { kind: "personal" };
-      } else {
-        const groupId = form.destination;
-        if (!where.groups.includes(groupId)) {
-          return refused(res, "Approve", "You cannot give that group a license.");
-        }
-        destination = { kind: "group", id: groupId };
+  router.post("/license-requests/:id/approve", async (req: AdminRequest, res: AdminResponse) => {
+    const context = adminOf(req);
+    if (!allowChange(req, res, deps, context)) return;
+    const form = readForm(req, res, ApproveForm);
+    if (form === undefined) return;
+    const request = await loadRequest(req, res, context);
+    if (request === undefined) return;
+    const where = destinations(context, request);
+    let destination: LicenseDestination;
+    if (form.destination === "personal") {
+      if (!where.personal) {
+        return refused(res, "Approve", "You cannot make a group for this license.");
       }
-      const at = now();
-      const groupId = await deps.db.transaction(async (tx) => {
-        const approved = await approveLicenseRequest(tx, request, destination, context.user.id, at);
-        if (approved === undefined) return undefined;
-        await recordAudit(
-          tx,
-          {
-            actor: context.user.id,
-            action: "license_request_approved",
-            target_kind: "license_request",
-            target_id: request.id,
-            detail: {
-              server_user_id: request.server_user_id,
-              kind: request.kind_name,
-              group_id: approved,
-            },
+      destination = { kind: "personal" };
+    } else {
+      const groupId = form.destination;
+      if (!where.groups.includes(groupId)) {
+        return refused(res, "Approve", "You cannot give that group a license.");
+      }
+      destination = { kind: "group", id: groupId };
+    }
+    const at = now();
+    const groupId = await deps.db.transaction(async (tx) => {
+      const approved = await approveLicenseRequest(tx, request, destination, context.user.id, at);
+      if (approved === undefined) return undefined;
+      await recordAudit(
+        tx,
+        {
+          actor: context.user.id,
+          action: "license_request_approved",
+          target_kind: "license_request",
+          target_id: request.id,
+          detail: {
+            server_user_id: request.server_user_id,
+            kind: request.kind_name,
+            group_id: approved,
           },
-          at,
-        );
-        return approved;
-      });
-      if (groupId === undefined) {
-        res
-          .status(409)
-          .send(errorPage("License request", "This request has already been decided."));
-        return;
-      }
-      res.redirect(303, `/groups/${groupId}`);
-    },
-  );
+        },
+        at,
+      );
+      return approved;
+    });
+    if (groupId === undefined) {
+      res.status(409).send(errorPage("License request", "This request has already been decided."));
+      return;
+    }
+    res.redirect(303, `/groups/${groupId}`);
+  });
 
-  router.post(
-    "/license-requests/:id/decline",
-    async (req: Request<{ id: string }>, res: Response) => {
-      const context = adminOf(req);
-      if (!allowChange(req, res, deps, context)) return;
-      const request = await loadRequest(req, res, context);
-      if (request === undefined) return;
-      const at = now();
-      await deps.db.transaction(async (tx) => {
-        if (!(await decideLicenseRequest(tx, request.id, "declined", context.user.id, at))) return;
-        await recordAudit(
-          tx,
-          {
-            actor: context.user.id,
-            action: "license_request_declined",
-            target_kind: "license_request",
-            target_id: request.id,
-            detail: { server_user_id: request.server_user_id, kind: request.kind_name },
-          },
-          at,
-        );
-      });
-      res.redirect(303, "/license-requests");
-    },
-  );
+  router.post("/license-requests/:id/decline", async (req: AdminRequest, res: AdminResponse) => {
+    const context = adminOf(req);
+    if (!allowChange(req, res, deps, context)) return;
+    const request = await loadRequest(req, res, context);
+    if (request === undefined) return;
+    const at = now();
+    await deps.db.transaction(async (tx) => {
+      if (!(await decideLicenseRequest(tx, request.id, "declined", context.user.id, at))) return;
+      await recordAudit(
+        tx,
+        {
+          actor: context.user.id,
+          action: "license_request_declined",
+          target_kind: "license_request",
+          target_id: request.id,
+          detail: { server_user_id: request.server_user_id, kind: request.kind_name },
+        },
+        at,
+      );
+    });
+    res.redirect(303, "/license-requests");
+  });
 
   return router;
 }

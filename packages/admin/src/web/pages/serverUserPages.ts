@@ -1,6 +1,6 @@
 import { Companion } from "@recipe-book/shared";
 import { type } from "arktype";
-import { type Request, type Response, Router } from "express";
+import { type AdminRequest, type AdminResponse, adminRouter, type AdminRouter } from "../http.ts";
 import { recordAudit } from "../../audit/auditLog.ts";
 import { listBookUsers } from "../../bookUsers/bookUserRepository.ts";
 import { listContacts } from "../../contacts/contacts.ts";
@@ -50,15 +50,12 @@ const GroupForm = Companion("GroupForm", type({ group_id: GroupId.type }));
 const ConfirmForm = Companion("ConfirmForm", type({ confirm: "'yes'" }));
 
 /** `/server-users`: this server's own accounts, which hold roles, groups and licenses. */
-export function createServerUserPagesRouter(deps: AdminAppDependencies): Router {
-  const router = Router();
+export function createServerUserPagesRouter(deps: AdminAppDependencies): AdminRouter {
+  const router = adminRouter();
   const now = deps.now ?? Date.now;
 
-  async function loadUser(
-    req: Request<{ id: string }>,
-    res: Response,
-  ): Promise<ServerUser | undefined> {
-    const id = ServerUserId.type(req.params.id);
+  async function loadUser(req: AdminRequest, res: AdminResponse): Promise<ServerUser | undefined> {
+    const id = ServerUserId.type(req.params["id"]);
     const user = id instanceof type.errors ? undefined : await getServerUser(deps.db, id);
     if (
       user === undefined ||
@@ -70,7 +67,7 @@ export function createServerUserPagesRouter(deps: AdminAppDependencies): Router 
     return user;
   }
 
-  router.get("/server-users", async (req: Request, res: Response) => {
+  router.get("/server-users", async (req: AdminRequest, res: AdminResponse) => {
     const context = adminOf(req);
     const text = queryText(req, "q");
     const group = GroupId.type(queryText(req, "group"));
@@ -122,7 +119,7 @@ export function createServerUserPagesRouter(deps: AdminAppDependencies): Router 
     );
   });
 
-  router.get("/server-users/:id", async (req: Request<{ id: string }>, res: Response) => {
+  router.get("/server-users/:id", async (req: AdminRequest, res: AdminResponse) => {
     const context = adminOf(req);
     const user = await loadUser(req, res);
     if (user === undefined) return;
@@ -325,110 +322,101 @@ export function createServerUserPagesRouter(deps: AdminAppDependencies): Router 
     );
   });
 
-  router.post(
-    "/server-users/:id/link-code",
-    async (req: Request<{ id: string }>, res: Response) => {
-      const context = adminOf(req);
-      if (!allowChange(req, res, deps, context)) return;
-      const user = await loadUser(req, res);
-      if (user === undefined) return;
-      if (!can(context.grants, "link_book_user", serverUserTarget(context, user.id))) {
-        return refused(res, "Link code", "You cannot link book users to this server user.");
-      }
-      const at = now();
-      const code = await deps.db.transaction(async (tx) => {
-        await recordAudit(
-          tx,
-          {
-            actor: context.user.id,
-            action: "link_code_created",
-            target_kind: "server_user",
-            target_id: user.id,
-          },
-          at,
-        );
-        return createLinkCode(tx, user.id, context.user.id, at);
-      });
-      res.send(
-        page(
-          { title: "Link code", session: sessionOf(context), current: "server_users" },
-          html`<p class="admin-notice">
-              A book user enters this code in the app to link to ${user.username}. It works once,
-              for ${LINK_CODE_TTL_MS / 60_000} minutes, and is not shown again:
-              <br /><span class="admin-code">${formatLinkCode(code)}</span>
-            </p>
-            <p>
-              <a class="admin-button" href="/server-users/${user.id}">Back to ${user.username}</a>
-            </p>`,
-        ),
+  router.post("/server-users/:id/link-code", async (req: AdminRequest, res: AdminResponse) => {
+    const context = adminOf(req);
+    if (!allowChange(req, res, deps, context)) return;
+    const user = await loadUser(req, res);
+    if (user === undefined) return;
+    if (!can(context.grants, "link_book_user", serverUserTarget(context, user.id))) {
+      return refused(res, "Link code", "You cannot link book users to this server user.");
+    }
+    const at = now();
+    const code = await deps.db.transaction(async (tx) => {
+      await recordAudit(
+        tx,
+        {
+          actor: context.user.id,
+          action: "link_code_created",
+          target_kind: "server_user",
+          target_id: user.id,
+        },
+        at,
       );
-    },
-  );
+      return createLinkCode(tx, user.id, context.user.id, at);
+    });
+    res.send(
+      page(
+        { title: "Link code", session: sessionOf(context), current: "server_users" },
+        html`<p class="admin-notice">
+            A book user enters this code in the app to link to ${user.username}. It works once, for
+            ${LINK_CODE_TTL_MS / 60_000} minutes, and is not shown again:
+            <br /><span class="admin-code">${formatLinkCode(code)}</span>
+          </p>
+          <p>
+            <a class="admin-button" href="/server-users/${user.id}">Back to ${user.username}</a>
+          </p>`,
+      ),
+    );
+  });
 
-  router.post(
-    "/server-users/:id/join-group",
-    async (req: Request<{ id: string }>, res: Response) => {
-      const context = adminOf(req);
-      if (!allowChange(req, res, deps, context)) return;
-      const form = readForm(req, res, GroupForm);
-      if (form === undefined) return;
-      const user = await loadUser(req, res);
-      if (user === undefined) return;
-      const group = await getGroup(deps.db, form.group_id);
-      const grantee = await loadGrantee(deps.db, context, user);
-      if (group === undefined || !canAddGroupMember(context.grants, group.id, grantee)) {
-        return refused(res, "Add to group", "You cannot add this server user to that group.");
-      }
-      const at = now();
-      await deps.db.transaction(async (tx) => {
-        await addGroupMember(tx, group.id, user.id, context.user.id, at);
-        await recordAudit(
-          tx,
-          {
-            actor: context.user.id,
-            action: "group_member_added",
-            target_kind: "group",
-            target_id: group.id,
-            detail: { server_user_id: user.id },
-          },
-          at,
-        );
-      });
-      res.redirect(303, `/server-users/${user.id}`);
-    },
-  );
+  router.post("/server-users/:id/join-group", async (req: AdminRequest, res: AdminResponse) => {
+    const context = adminOf(req);
+    if (!allowChange(req, res, deps, context)) return;
+    const form = readForm(req, res, GroupForm);
+    if (form === undefined) return;
+    const user = await loadUser(req, res);
+    if (user === undefined) return;
+    const group = await getGroup(deps.db, form.group_id);
+    const grantee = await loadGrantee(deps.db, context, user);
+    if (group === undefined || !canAddGroupMember(context.grants, group.id, grantee)) {
+      return refused(res, "Add to group", "You cannot add this server user to that group.");
+    }
+    const at = now();
+    await deps.db.transaction(async (tx) => {
+      await addGroupMember(tx, group.id, user.id, context.user.id, at);
+      await recordAudit(
+        tx,
+        {
+          actor: context.user.id,
+          action: "group_member_added",
+          target_kind: "group",
+          target_id: group.id,
+          detail: { server_user_id: user.id },
+        },
+        at,
+      );
+    });
+    res.redirect(303, `/server-users/${user.id}`);
+  });
 
-  router.post(
-    "/server-users/:id/leave-group",
-    async (req: Request<{ id: string }>, res: Response) => {
-      const context = adminOf(req);
-      if (!allowChange(req, res, deps, context)) return;
-      const form = readForm(req, res, GroupForm);
-      if (form === undefined) return;
-      const user = await loadUser(req, res);
-      if (user === undefined) return;
-      if (!can(context.grants, "manage_group_members", { kind: "group", id: form.group_id })) {
-        return refused(res, "Leave group", "You cannot change that group's members.");
-      }
-      await deps.db.transaction(async (tx) => {
-        if (!(await removeGroupMember(tx, form.group_id, user.id))) return;
-        await recordAudit(
-          tx,
-          {
-            actor: context.user.id,
-            action: "group_member_removed",
-            target_kind: "group",
-            target_id: form.group_id,
-            detail: { server_user_id: user.id },
-          },
-          now(),
-        );
-      });
-      res.redirect(303, `/server-users/${user.id}`);
-    },
-  );
+  router.post("/server-users/:id/leave-group", async (req: AdminRequest, res: AdminResponse) => {
+    const context = adminOf(req);
+    if (!allowChange(req, res, deps, context)) return;
+    const form = readForm(req, res, GroupForm);
+    if (form === undefined) return;
+    const user = await loadUser(req, res);
+    if (user === undefined) return;
+    if (!can(context.grants, "manage_group_members", { kind: "group", id: form.group_id })) {
+      return refused(res, "Leave group", "You cannot change that group's members.");
+    }
+    await deps.db.transaction(async (tx) => {
+      if (!(await removeGroupMember(tx, form.group_id, user.id))) return;
+      await recordAudit(
+        tx,
+        {
+          actor: context.user.id,
+          action: "group_member_removed",
+          target_kind: "group",
+          target_id: form.group_id,
+          detail: { server_user_id: user.id },
+        },
+        now(),
+      );
+    });
+    res.redirect(303, `/server-users/${user.id}`);
+  });
 
-  router.post("/server-users/:id/remove", async (req: Request<{ id: string }>, res: Response) => {
+  router.post("/server-users/:id/remove", async (req: AdminRequest, res: AdminResponse) => {
     const context = adminOf(req);
     if (!allowChange(req, res, deps, context)) return;
     if (readForm(req, res, ConfirmForm) === undefined) return;

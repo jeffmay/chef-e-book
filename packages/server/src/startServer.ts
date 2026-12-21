@@ -20,6 +20,7 @@ import { loadAndPublishSigningKeys, signingKeyOptions } from "./auth/signingKeys
 import type { ServerConfig } from "./config.ts";
 import type { RecipeExtractor } from "@recipe-book/shared";
 import { createNetlifyCoordination } from "./coordination/blobs/netlifyCoordination.ts";
+import { blobsTokenFrom } from "./storage/blobsToken.ts";
 import { createDocumentStore } from "./storage/index.ts";
 
 const AI_SWEEP_MS = 60 * 60 * 1000;
@@ -81,7 +82,7 @@ export async function startServer(options: StartServerOptions): Promise<void> {
   // Instances sharing Netlify Blobs share their locks, codes and attempt counts too
   const coordination =
     config.STORAGE_ENGINE === "netlify-blobs" && config.NETLIFY_PROJECT_ID
-      ? createNetlifyCoordination(config.NETLIFY_PROJECT_ID)
+      ? createNetlifyCoordination(config.NETLIFY_PROJECT_ID, blobsTokenFrom(process.env))
       : undefined;
   const { app, auth, directory, aiJobs } = createApp({
     config,
@@ -113,7 +114,7 @@ export async function startServer(options: StartServerOptions): Promise<void> {
   });
 
   if (consoleOpen) {
-    createAdminApp({
+    const admin = createAdminApp({
       db: adminDb,
       box: secretBox,
       publicUrl: config.ADMIN_PUBLIC_URL,
@@ -121,7 +122,8 @@ export async function startServer(options: StartServerOptions): Promise<void> {
       directory,
       jobControl: aiJobs,
       limiter: (namespace, limiterOptions) => auth.coordination.limiter(namespace, limiterOptions),
-    }).listen(config.ADMIN_PORT, () => {
+    });
+    serve({ fetch: admin.fetch, port: config.ADMIN_PORT, ...NODE_ADAPTER_OPTIONS }, () => {
       console.log(`Recipe Book admin console listening on port ${config.ADMIN_PORT}`);
     });
   }

@@ -12,7 +12,7 @@ import {
   getServerUser,
   insertServerUser,
 } from "../../serverUsers/serverUserRepository.ts";
-import { consoleKit, type ConsoleKit } from "../../testing/consoleKit.ts";
+import { consoleKit, consoleListener, type ConsoleKit } from "../../testing/consoleKit.ts";
 import { FakeDirectory } from "../../testing/fakeDirectory.ts";
 import { readRow } from "../../db/rows.ts";
 import { staleView } from "../../testing/staleView.ts";
@@ -145,10 +145,12 @@ describe.each(MIGRATED_ADAPTERS)("the directory pages ($adapter)", ({ open }) =>
     it("answers that a username is taken when someone made it after the page looked", async () => {
       const root = await kit.login("root");
       await insertServerUser(kit.db, { username: "bob" }, 1);
-      const stale = createAdminApp({
-        ...kit.deps,
-        db: staleView(kit.db, /FROM server_users WHERE username/),
-      });
+      const stale = consoleListener(
+        createAdminApp({
+          ...kit.deps,
+          db: staleView(kit.db, /FROM server_users WHERE username/),
+        }),
+      );
 
       const answer = await root
         .postTo(stale, `/book-users/${BOB}/link`, { username: "bob", create: "yes" })

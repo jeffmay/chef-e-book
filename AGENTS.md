@@ -298,8 +298,10 @@ target)` is the highest role among the grants that reach a `PermissionTarget` (a
   QR code. On start the server calls `ensureBootstrapAdmin`: at a terminal it runs the wizard;
   without one the console stays closed and the log says to run `npm run admin:setup` (and
   `npm run admin:reset-bootstrap` to reset), both in `packages/server/src/scripts/`.
-- **Console app** (`web/createAdminApp.ts`, `createAdminApp({ db, box, publicUrl })`): the server
-  listens on `ADMIN_PORT` (3002) once there is a bootstrap admin; `ADMIN_PUBLIC_URL` is its origin
+- **Console app** (`web/createAdminApp.ts`, `createAdminApp({ db, box, publicUrl })`, a web-standard
+  Hono app: `app.fetch(request)`): the server serves it with `@hono/node-server` on `ADMIN_PORT`
+  (3002) once there is a bootstrap admin, and `functions/admin.ts`-style wrappers can serve it as a
+  Netlify function (see "Admin console function"). `ADMIN_PUBLIC_URL` is its origin
   and names it in authenticator apps (`adminIssuer`). Server-rendered pages and plain forms, no
   script; a strict CSP, `Referrer-Policy: same-origin` (not `no-referrer`, under which browsers
   post forms with `Origin: null`) and `no-store`.
@@ -604,6 +606,27 @@ data, version)` (`true` only for the one writer whose version is still current),
   `GET /books/:book_id/access`; the edge excludes it). `npm run db:migrate --workspace
 packages/server` (`scripts/dbMigrate.ts`) migrates the admin database and is run at deploy, never
   at a function's cold start. `createPgDb` / `openDb` take a pool size.
+- **Admin console function** (`packages/admin/src/web/http.ts`, `packages/server/src/api/openConsoleApp.ts`,
+  `consoleEnv.ts`, `src/netlify/console-function/admin.ts`, `docs/serverless-plan.md` PR 8): the console's
+  handlers keep their Express shape over a small web-standard layer, so about 4,000 lines of pages
+  did not change. `adminRouter()` (`get`, `post`, `use`) and `adminExchange` give each handler an
+  `AdminRequest` (`params`, `query`, lower-case `headers`, the decoded urlencoded `body` (64 KB,
+  else 413; undefined for anything else), `ip`) and an `AdminResponse` (`status`, `set`, `type`,
+  `send`, `json`, `redirect`, `cookie`, `clearCookie`; `finish()` makes the `Response`). One request
+  object lasts the whole request (middleware keys what it learns on it, as `adminOf` does).
+  `clientAddress` names the visitor: by default the Node connection and `X-Forwarded-For` through
+  `ADMIN_TRUST_PROXY` (`web/clientAddress.ts`, the walk Express's `trust proxy` did, with
+  `node:net`'s `BlockList`), on Netlify the `x-nf-client-connection-ip` header. `openConsoleApp`
+  builds it over the server's own stores (the `BookUserDirectory` through `createAuthServices` and
+  `BookService`, a secret box from `server_keys`, login limits in shared coordination, a signing ring
+  that throws if used, `createDatabaseJobControl`: pause and stop are stored in the database; a step
+  running on another instance is not aborted until PR 10 or 11). `openConsoleAppFromEnv` also needs
+  `ADMIN_PUBLIC_URL` (its default is local, and it is the one origin changes are accepted from).
+  **The console is a Netlify site of its own** (its function answers `/*`; its folder holds that
+  file alone), so it needs the data site's `NETLIFY_PROJECT_ID` and a `NETLIFY_BLOBS_TOKEN`
+  (`storage/blobsToken.ts`, read where used, not a server setting; `NetlifyBlobStore`,
+  `createNetlifyStores` and `createNetlifyCoordination` take it, and `createDocumentStore` reads it,
+  so `npm run admin:setup` works against the hosted data from a laptop).
 - **Key split** (`auth/verifyKeys.ts` vs `auth/signingKeys.ts`, serverless PR 5): a process that only
   checks tokens needs no secret. `VerifyKeyRing` (`find`, `jwks`; may be empty) is what `verifyJwt`,
   `authenticateRequest` and `/.well-known/jwks.json` take; `SigningKeyRing extends` it with the
@@ -648,8 +671,7 @@ packages/server` (`scripts/dbMigrate.ts`) migrates the admin database and is run
   tested with `app.request()` or through the listener. Always pass `NODE_ADAPTER_OPTIONS`
   (`overrideGlobalObjects: false`) to `serve` and `getRequestListener`, so the adapter does not swap
   the process's global `Request` and `Response`. The app is `strict: false`, so `/books/` and
-  `/books` are one route. Express is gone from the server (the admin console in `packages/admin`
-  still uses it until it moves, PR 8).
+  `/books` are one route. Express is gone from the repository: the admin console is Hono too.
   - **Bodies:** a router reads its body with `readBody` (`http/readBody.ts`: JSON or form, `undefined`
     for none, 400 for JSON that does not parse, 413 over `MAX_BODY_BYTES`, 10 MB). It reads the
     stream in pieces and stops at the limit, because Hono's `bodyLimit` wraps the request in a native
