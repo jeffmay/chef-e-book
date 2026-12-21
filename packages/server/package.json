@@ -6,6 +6,7 @@
   "scripts": {
     "start": "node src/index.ts",
     "dev": "node --watch --env-file-if-exists=.env src/index.ts",
+    "db:migrate": "node --env-file-if-exists=.env src/scripts/dbMigrate.ts",
     "admin:setup": "node --env-file-if-exists=.env src/scripts/adminSetup.ts",
     "admin:reset-bootstrap": "node --env-file-if-exists=.env src/scripts/adminResetBootstrap.ts",
     "build": "tsc",

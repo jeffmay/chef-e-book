@@ -160,7 +160,10 @@ export function testClient(user: TestUser, username: string): TestClient {
 export type JoinResult = { code: string; verifier: string; passkey: Passkey };
 
 /** Runs the three join requests as the web app would, expecting each to succeed. */
-export async function join(server: TestServer, client: TestClient): Promise<JoinResult> {
+export async function join(
+  server: Pick<TestServer, "app">,
+  client: TestClient,
+): Promise<JoinResult> {
   const { verifier, challenge } = pkce();
   const sent = Y.encodeStateAsUpdate(client.doc);
   const options = await request(server.app)
@@ -195,7 +198,11 @@ export async function join(server: TestServer, client: TestClient): Promise<Join
 }
 
 /** Exchanges a code for tokens delivered as cookies, returning the `Cookie` header to send. */
-export async function redeem(server: TestServer, code: string, verifier: string): Promise<string> {
+export async function redeem(
+  server: Pick<TestServer, "app">,
+  code: string,
+  verifier: string,
+): Promise<string> {
   const res = await request(server.app)
     .post("/oauth/token")
     .send({
@@ -211,7 +218,7 @@ export async function redeem(server: TestServer, code: string, verifier: string)
 
 /** Logs in with the client's passkey, returning a code and its verifier. */
 export async function login(
-  server: TestServer,
+  server: Pick<TestServer, "app">,
   client: TestClient,
   username?: string,
 ): Promise<{ code: string; verifier: string }> {
@@ -238,7 +245,7 @@ export type SignedIn = TestClient & { cookie: string };
 
 /** Creates a user, joins the server and logs them in, returning the `Cookie` header to send. */
 export async function signUp(
-  server: TestServer,
+  server: Pick<TestServer, "app">,
   user: TestUser,
   username: string,
 ): Promise<SignedIn> {
@@ -249,7 +256,7 @@ export async function signUp(
 
 /** A cookie-authenticated request from the web app's origin. */
 export function asUser(
-  server: TestServer,
+  server: Pick<TestServer, "app">,
   who: { cookie: string },
   method: "get" | "post" | "put" | "delete",
   path: string,
@@ -258,7 +265,12 @@ export function asUser(
 }
 
 /** Syncs a book as `who`, sending `doc`'s whole state (or nothing). */
-export function syncBook(server: TestServer, who: { cookie: string }, bookId: string, doc?: Y.Doc) {
+export function syncBook(
+  server: Pick<TestServer, "app">,
+  who: { cookie: string },
+  bookId: string,
+  doc?: Y.Doc,
+) {
   return asUser(server, who, "post", "/sync").send({
     book_id: bookId,
     ...(doc !== undefined ? { update: b64(Y.encodeStateAsUpdate(doc)) } : {}),

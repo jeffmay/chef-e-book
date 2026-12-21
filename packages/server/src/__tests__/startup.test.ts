@@ -96,4 +96,48 @@ describe("server startup", () => {
       await rm(folder, { recursive: true, force: true });
     }
   }, 30_000);
+
+  it("`db:migrate` brings a database up to date and says so, with plain node", async () => {
+    const run = (): Promise<{ code: number | null; out: string }> =>
+      new Promise((resolve) => {
+        const child = spawn(process.execPath, ["src/scripts/dbMigrate.ts"], {
+          cwd: SERVER_ROOT,
+          env: { ...process.env, DATABASE_URL: "memory://" },
+        });
+        let out = "";
+        child.stdout.on("data", (chunk: Buffer) => (out += chunk.toString()));
+        child.stderr.on("data", (chunk: Buffer) => (out += chunk.toString()));
+        child.on("close", (code) => resolve({ code, out }));
+      });
+    const { code, out } = await run();
+    expect(code).toBe(0);
+    expect(out).toContain("Migrated: 0001_init");
+  }, 20_000);
+
+  it("`db:migrate` exits 1 with the reason alone when the database is newer than this build", async () => {
+    const folder = await mkdtemp(join(tmpdir(), "chefe-admin-db-"));
+    try {
+      const db = openDb(`pglite://${folder}`);
+      await migrate(db);
+      await db.query("INSERT INTO schema_migrations (version, applied_at) VALUES ($1, $2)", [
+        "9999_from_the_future",
+        0,
+      ]);
+      await db.close();
+      const result = await new Promise<{ code: number | null; err: string }>((resolve) => {
+        const child = spawn(process.execPath, ["src/scripts/dbMigrate.ts"], {
+          cwd: SERVER_ROOT,
+          env: { ...process.env, DATABASE_URL: `pglite://${folder}` },
+        });
+        let err = "";
+        child.stderr.on("data", (chunk: Buffer) => (err += chunk.toString()));
+        child.on("close", (code) => resolve({ code, err }));
+      });
+      expect(result.code).toBe(1);
+      expect(result.err).toMatch(/Run a newer build/);
+      expect(result.err).not.toMatch(/^\s+at /m);
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
+  }, 20_000);
 });

@@ -571,8 +571,8 @@ data, version)` (`true` only for the one writer whose version is still current),
   no passkey, OAuth, admin, AI or Postgres code. `buildSyncApp(env)` wires it to the site's Netlify
   Blobs (documents, accounts, access lists, the public keys, blob-backed locks) from `NETLIFY_PROJECT_ID`,
   `PUBLIC_URL`, `CORS_ORIGINS` and `SERVER_TIMING`; `src/netlify/edge-functions/sync.ts` and
-  `src/netlify/functions/sync.ts` are the two thin wrappers (edge, and the Node fallback), inert until
-  `netlify.toml` names their folder. **What it does not serve it passes on:** an empty 404 with
+  `src/netlify/fallback-functions/sync.ts` are the two thin wrappers (edge, and the Node fallback),
+  inert until `netlify.toml` names their folder. **What it does not serve it passes on:** an empty 404 with
   `x-chefe-passthrough` (`edge/passthrough.ts`: `passthrough`, `isPassthrough`, `handleEdge`, which
   calls `context.next()`), for `/users`, `/auth`, `/oauth`, `/recipes`, `/ai`, `/server-user` and
   `GET /books/:id/access` (its `licensed` flags need the admin database). A real 404 from a books
@@ -586,6 +586,24 @@ data, version)` (`true` only for the one writer whose version is still current),
   size; results and the verdict are in the plan. Server code that must stay edge-safe imports
   `MemoryAttemptLimiter` from `@recipe-book/admin/attemptLimiter` (a subpath export), never the
   package barrel, and `Buffer` from `node:buffer`.
+- **API function** (`packages/server/src/api/`, `src/netlify/functions/`, `docs/serverless-plan.md` PR 7):
+  everything the edge does not serve, as a Netlify Function with no listener, console or timers.
+  `openApiApp({ config, db, stores, ... })` builds the full app (`createApp`) over shared stores and
+  the hosted admin database, and `handle(request)` answers one request after `refreshIfStale` on the
+  `SigningKeyHolder` (`auth/signingKeyHolder.ts`, also what `startServer` uses: `ring()`, `refresh()`,
+  and `refreshIfStale()`, which never rejects, keeps the old keys on a failed load and waits 5 s to
+  retry). `openApiAppFromEnv(env)` (`api/apiEnv.ts`) checks a function's settings (Blobs and a
+  `postgres://` `DATABASE_URL`), opens the database with `FUNCTION_POOL_MAX` (2) connections, never
+  migrates, and builds the stores with `createNetlifyStores(siteId)` (`storage/netlifyStores.ts`;
+  `server_keys`, the signing seeds, is a function so only code that signs opens it).
+  `functions/api.ts` opens the app on its first request and forgets a failed open;
+  `functions/sweep.ts` is `@hourly` and calls `runSweep` (rotate and publish the token keys, finish
+  idle AI jobs, clear old prompts and answers; any number may run at once). Each function declares
+  its `path` in its own `config`, and `netlify/__tests__/functions.test.ts` checks that every route
+  is claimed by exactly one of the edge and the API, and of the fallback and the API (the API takes
+  `GET /books/:book_id/access`; the edge excludes it). `npm run db:migrate --workspace
+packages/server` (`scripts/dbMigrate.ts`) migrates the admin database and is run at deploy, never
+  at a function's cold start. `createPgDb` / `openDb` take a pool size.
 - **Key split** (`auth/verifyKeys.ts` vs `auth/signingKeys.ts`, serverless PR 5): a process that only
   checks tokens needs no secret. `VerifyKeyRing` (`find`, `jwks`; may be empty) is what `verifyJwt`,
   `authenticateRequest` and `/.well-known/jwks.json` take; `SigningKeyRing extends` it with the
