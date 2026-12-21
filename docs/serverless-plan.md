@@ -369,7 +369,16 @@ VerifyKeyRing`) is never imported by the edge, which a test checks. `loadAndPubl
       0004).
     - The server still needs no model: `createQueueRunner` only reports whether a worker serves
       the model (`GET /ai/status` is `available` then) and the job's model is `OLLAMA_MODEL`.
-    - **Unverified until a deploy:** that Netlify runs `* * * * *` schedules and its limits.12. **Web app: async AI.** `UserServerApi` AI methods become submit + poll
+    - **Unverified until a deploy:** that Netlify runs `* * * * *` schedules and its limits.12. **Web app: async AI.** **Built.** The wait lives in the shared `createUserServerApi` (`aiStep`),
+      so the web app, the server's flow tests and any other client get it: a step that answers 202
+      `{ request_id }` is polled at `GET /ai/requests/:id` every `aiPollMs` (1 s) until it is `done`
+      (the answer is checked against the same schema as a synchronous one) or `failed` (the server's
+      reason and words, so `paused` is still retried by the import dialog). A synchronous answer is
+      taken as it is, so the app works against `ollama` and `workers` servers alike. Three dropped
+      connections in a row end the wait; an abort ends it at once. The methods take an optional
+      `onState` (`queued` | `running`), which `ImportAiProgress` shows as "Waiting for an AI worker on
+      <server>…" while the request is queued. The server does not report a queue position, so there is
+      no "(n ahead)". The original plan text follows. `UserServerApi` AI methods become submit + poll
       (`GET /ai/requests/:id`), still returning `ServerResult` so `ImportAiProgress` is unchanged apart
       from showing "Waiting for a server (n ahead)". Fake server in tests follows.
 12. **Deployment and runbook.** `netlify.toml`, env vars per function, `netlify dev` for local, CI

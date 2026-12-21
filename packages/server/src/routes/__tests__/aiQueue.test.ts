@@ -22,14 +22,17 @@ import { createWorker, createWorkerServerApi } from "@recipe-book/ai-worker";
 import { fakeRunner, organizeEveryItem } from "@recipe-book/ai/testing";
 import {
   AiRequestStatus,
+  createUserServerApi,
   EnqueuedAiRequest,
   StartAiJobResponse,
   testUser,
 } from "@recipe-book/shared";
 import { afterEach, describe, expect, it } from "vitest";
+import { testTransport } from "../../testing/testTransport.ts";
 import {
   asUser,
   createAdminTestServer,
+  ISSUER,
   type SignedIn,
   signUp,
   type TestServer,
@@ -289,5 +292,54 @@ describe("AI requests queued for workers", { timeout: 30_000 }, () => {
       reason: "unavailable",
       error: "No AI worker is available for gemma4.",
     });
+  });
+
+  it("is waited for by the app's own client, which gets the same answer a synchronous server gives", async () => {
+    const setup = await setUp();
+    server = setup.server;
+    const worker = await workerUp(server);
+    const jobId = await startedJob(server, setup.ada);
+    // The app's client, with the session cookies a browser would hold
+    const jar = new Map(
+      setup.ada.cookie.split("; ").map((pair) => {
+        const eq = pair.indexOf("=");
+        return [pair.slice(0, eq), pair.slice(eq + 1)] as const;
+      }),
+    );
+    const api = createUserServerApi({
+      server: ISSUER,
+      clientId: "chefe-web",
+      transport: testTransport(server, jar),
+      userId: setup.ada.user.user_id,
+      aiPollMs: 10,
+    });
+    const { runner } = fakeRunner(organizeEveryItem);
+    const stop = new AbortController();
+    const running = createWorker({
+      api: createWorkerServerApi({
+        url: "http://sync.test",
+        secret: worker.secret,
+        fetch: (input, init) => Promise.resolve(server!.fetch(new Request(input, init))),
+      }),
+      runners: new Map([["gemma4", runner]]),
+      maxConcurrency: 1,
+      heartbeatMs: 20,
+      claimWaitMs: 1000,
+    }).run(stop.signal);
+    const states: string[] = [];
+
+    const result = await api.organizeIngredients(
+      { ...ORGANIZE, job_id: jobId },
+      undefined,
+      (state) => states.push(state),
+    );
+    stop.abort();
+    await running;
+
+    expect(result).toEqual({
+      ok: true,
+      value: { suggestions: [{ item_id: "a", decision: "existing", parent_id: "c" }], skipped: [] },
+    });
+    expect(states[0]).toBe("queued");
   });
 });
