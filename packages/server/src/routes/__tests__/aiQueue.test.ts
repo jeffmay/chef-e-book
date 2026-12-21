@@ -87,7 +87,8 @@ const submit = (server: Server, who: SignedIn, jobId?: string) =>
 const poll = (server: Server, who: SignedIn, id: string) =>
   asUser(server, who, "get", `/ai/requests/${id}`);
 
-describe("AI requests queued for workers", () => {
+// Each test signs two users up (post-quantum keys), which takes seconds on a CI runner
+describe("AI requests queued for workers", { timeout: 30_000 }, () => {
   let server: Server | undefined;
 
   afterEach(async () => {
