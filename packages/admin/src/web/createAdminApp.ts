@@ -10,6 +10,7 @@ import { createBookUserPagesRouter } from "./pages/bookUserPages.ts";
 import { createGroupPagesRouter } from "./pages/groupPages.ts";
 import { createJobPagesRouter } from "./pages/jobPages.ts";
 import { createLicensePagesRouter } from "./pages/licensePages.ts";
+import { createWorkerPagesRouter } from "./pages/workerPages.ts";
 import { createServerUserPagesRouter } from "./pages/serverUserPages.ts";
 import { createLoginRouter } from "./pages/loginPages.ts";
 
@@ -69,6 +70,7 @@ export function createAdminApp(deps: AdminAppDependencies): AdminApp {
   app.route("/", createGroupPagesRouter(deps).hono);
   app.route("/", createLicensePagesRouter(deps).hono);
   app.route("/", createJobPagesRouter(deps).hono);
+  app.route("/", createWorkerPagesRouter(deps).hono);
 
   app.notFound((c) => {
     const { res } = c.get("exchange");
