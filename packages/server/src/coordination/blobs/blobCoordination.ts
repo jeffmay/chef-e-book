@@ -1,4 +1,4 @@
-import type { AttemptLimiter } from "@recipe-book/admin";
+import type { AttemptLimiter } from "@recipe-book/admin/attemptLimiter";
 import type { Codec } from "../codec.ts";
 import { castStore, type Coordination } from "../coordination.ts";
 import type { EphemeralStore } from "../ephemeralStore.ts";

@@ -1,4 +1,4 @@
-import { type AttemptLimiter, type AttemptLimiterOptions } from "@recipe-book/admin";
+import type { AttemptLimiter, AttemptLimiterOptions } from "@recipe-book/admin/attemptLimiter";
 import { hashedKey } from "../../auth/storeKeys.ts";
 import type { VersionedStore } from "./versionedStore.ts";
 
