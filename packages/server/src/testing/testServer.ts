@@ -17,7 +17,7 @@ import {
   type RecipeExtractor,
 } from "@recipe-book/shared";
 import { type } from "arktype";
-import type { Express } from "express";
+import type { RequestListener } from "node:http";
 import request, { type Response } from "supertest";
 import * as Y from "yjs";
 import type { AiJobRegistry } from "../ai/aiJobs.ts";
@@ -39,7 +39,8 @@ export const CLIENT_ID = "chefe-web";
 const Text = type("string > 0");
 
 export type TestServer = {
-  app: Express;
+  /** The whole server as a Node request listener, which `supertest` drives. */
+  app: RequestListener;
   auth: AuthServices;
   ring: SigningKeyRing;
   books: BookService;
@@ -84,7 +85,7 @@ export function createTestServer(
     auth_state: new LocalMemoryStore(),
     book_access: new LocalMemoryStore(),
   };
-  const { app, auth, books, directory, aiJobs } = createApp({
+  const { listener, auth, books, directory, aiJobs } = createApp({
     config,
     stores,
     ring: () => ring,
@@ -92,7 +93,7 @@ export function createTestServer(
     now: () => clock.now,
     ...options,
   });
-  return { app, auth, books, directory, aiJobs, ring, stores, clock };
+  return { app: listener, auth, books, directory, aiJobs, ring, stores, clock };
 }
 
 /**

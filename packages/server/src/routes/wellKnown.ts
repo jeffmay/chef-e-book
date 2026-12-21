@@ -1,4 +1,4 @@
-import { Router, type Request, type Response } from "express";
+import { Hono } from "hono";
 import type { SigningKeyRing } from "../auth/signingKeys.ts";
 
 export type WellKnownOptions = {
@@ -8,22 +8,23 @@ export type WellKnownOptions = {
 };
 
 /**
- * - `/.well-known/jwks.json`: the public keys this server's access tokens are signed with
- *   (ML-DSA-65, `kty: "AKP"`), so anyone holding a token can check it.
- * - `/.well-known/oauth-authorization-server` (RFC 8414): where the token endpoint is and what it
- *   supports. There is no browser-redirect `authorization_endpoint`: the user authenticates with a
- *   passkey through the JSON endpoints named under `passkey_*`, which return the authorization code.
+ * Mounted at `/.well-known`:
+ * - `/jwks.json`: the public keys this server's access tokens are signed with (ML-DSA-65,
+ *   `kty: "AKP"`), so anyone holding a token can check it.
+ * - `/oauth-authorization-server` (RFC 8414): where the token endpoint is and what it supports.
+ *   There is no browser-redirect `authorization_endpoint`: the user authenticates with a passkey
+ *   through the JSON endpoints named under `passkey_*`, which return the authorization code.
  */
-export function createWellKnownRouter(options: WellKnownOptions): Router {
-  const router = Router();
-  router.get("/jwks.json", (_req: Request, res: Response) => {
-    res.setHeader("Cache-Control", "public, max-age=300");
-    res.json(options.ring().jwks());
+export function createWellKnownRoutes(options: WellKnownOptions): Hono {
+  const routes = new Hono();
+  routes.get("/jwks.json", (c) => {
+    c.header("Cache-Control", "public, max-age=300");
+    return c.json(options.ring().jwks());
   });
-  router.get("/oauth-authorization-server", (_req: Request, res: Response) => {
+  routes.get("/oauth-authorization-server", (c) => {
     const base = options.issuer;
-    res.setHeader("Cache-Control", "public, max-age=300");
-    res.json({
+    c.header("Cache-Control", "public, max-age=300");
+    return c.json({
       issuer: base,
       token_endpoint: `${base}/oauth/token`,
       revocation_endpoint: `${base}/oauth/logout`,
@@ -37,5 +38,5 @@ export function createWellKnownRouter(options: WellKnownOptions): Router {
       passkey_login_endpoint: `${base}/auth/login/options`,
     });
   });
-  return router;
+  return routes;
 }

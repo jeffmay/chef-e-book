@@ -71,8 +71,11 @@ e2e suite working.
 2. **Web-standard HTTP layer.** Move the Express routers and middleware to Hono (`Request` →
    `Response`), which runs on Node, Deno and Netlify. Node serves it with `@hono/node-server`, so
    `npm run server`, `startup.test.ts` and e2e stay. Tests use `app.request()` instead of supertest.
-   Split by router so each review is small: (a) middleware, CORS, cookies, well-known; (b) auth and
-   oauth; (c) users, sync, books; (d) server-user, license routes, recipes, ai. **(open: Hono)**
+   Split so each review is small, each PR leaving a working server: (a) the Hono app, CORS,
+   well-known and a bridge that hands every other path to the Express routers (**done**, see "Moving
+   to Hono" in `AGENTS.md`); (b) auth and oauth, with the cookies and `createAuthenticate` they need;
+   (c) users, sync, books; (d) server-user, license routes, recipes, ai, then delete the bridge and
+   Express.
 3. **Blob-backed `Coordination`.** A `VersionedStore` over Blobs (`load` returns the ETag,
    `saveIfVersion`, `saveIfAbsent`, with the guards above), then: a lease `KeyedLock` (`lock-<key>`
    created with `onlyIfNew`, holding an expiry, an expired lease taken over with `onlyIfMatch`,

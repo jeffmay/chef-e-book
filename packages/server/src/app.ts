@@ -7,7 +7,9 @@ import {
   licensedBookUsers,
   NO_ADMIN_HOOKS,
 } from "@recipe-book/admin";
-import express, { type Express } from "express";
+import { getRequestListener } from "@hono/node-server";
+import express from "express";
+import type { RequestListener } from "node:http";
 import { createBookUserDirectory } from "./admin/bookUserDirectory.ts";
 import { AiJobRegistry } from "./ai/aiJobs.ts";
 import { createJustTheRecipeExtractor, type RecipeExtractor } from "@recipe-book/shared";
@@ -16,7 +18,8 @@ import { createMemoryCoordination, type Coordination } from "./coordination/coor
 import { createAuthServices, type AuthServices } from "./auth/services.ts";
 import type { SigningKeyRing } from "./auth/signingKeys.ts";
 import type { ServerConfig } from "./config.ts";
-import { createCors, parseCorsOrigins } from "./middleware/cors.ts";
+import { createHttpApp, NODE_ADAPTER_OPTIONS, type HttpApp } from "./http/createHttpApp.ts";
+import { parseCorsOrigins } from "./middleware/cors.ts";
 import { createAiRouter } from "./routes/ai.ts";
 import { createAuthRouter } from "./routes/auth.ts";
 import { createOAuthRouter } from "./routes/oauth.ts";
@@ -27,7 +30,6 @@ import { createBooksRouter } from "./routes/books.ts";
 import { createRecipesRouter } from "./routes/recipes.ts";
 import { createSyncRouter } from "./routes/sync.ts";
 import { createUsersRouter } from "./routes/users.ts";
-import { createWellKnownRouter } from "./routes/wellKnown.ts";
 import type { DocumentStore } from "./storage/types.ts";
 
 export type AppStores = {
@@ -59,9 +61,14 @@ export type AppDependencies = {
   contactDelivery?: ContactDelivery;
 };
 
-/** The whole server as an Express app, so tests can drive it with in-memory stores. */
+/**
+ * The whole server, so tests can drive it with in-memory stores. `app` is the Hono app (CORS, the
+ * routes already moved to Hono, and a bridge to the Express routers not yet moved); `listener` is
+ * the same thing as a Node request listener, which `supertest` and `http.createServer` take.
+ */
 export function createApp(deps: AppDependencies): {
-  app: Express;
+  app: HttpApp;
+  listener: RequestListener;
   auth: AuthServices;
   books: BookService;
   directory: BookUserDirectory;
@@ -84,19 +91,14 @@ export function createApp(deps: AppDependencies): {
     deps.now,
     coordination.locks("books"),
   );
-  const app = express();
-  app.use(createCors(parseCorsOrigins(deps.config.CORS_ORIGINS)));
-  app.use(express.json({ limit: "10mb" }));
-  app.use(
-    "/.well-known",
-    createWellKnownRouter({ ring: deps.ring, issuer: deps.config.PUBLIC_URL }),
-  );
-  app.use("/auth", createAuthRouter(auth));
-  app.use("/oauth", createOAuthRouter(auth));
-  app.use("/users", createUsersRouter(auth));
-  app.use("/sync", createSyncRouter(auth, books));
+  const legacy = express();
+  legacy.use(express.json({ limit: "10mb" }));
+  legacy.use("/auth", createAuthRouter(auth));
+  legacy.use("/oauth", createOAuthRouter(auth));
+  legacy.use("/users", createUsersRouter(auth));
+  legacy.use("/sync", createSyncRouter(auth, books));
   const adminDb = deps.adminDb;
-  app.use(
+  legacy.use(
     "/books",
     createBooksRouter(
       auth,
@@ -104,12 +106,12 @@ export function createApp(deps: AppDependencies): {
       adminDb === undefined ? undefined : (ids) => licensedBookUsers(adminDb, ids, auth.now()),
     ),
   );
-  app.use(
+  legacy.use(
     "/recipes",
     createRecipesRouter(auth, deps.recipeExtractor ?? createJustTheRecipeExtractor()),
   );
   const aiJobs = new AiJobRegistry(deps.aiRunner);
-  app.use(
+  legacy.use(
     "/ai",
     createAiRouter(
       deps.aiRunner,
@@ -133,7 +135,19 @@ export function createApp(deps: AppDependencies): {
     const delivery =
       deps.contactDelivery ??
       createConsoleDelivery({ outboxFile: deps.config.CONTACT_OUTBOX_FILE });
-    app.use("/server-user", createServerUserRouter(auth, adminDb, delivery));
+    legacy.use("/server-user", createServerUserRouter(auth, adminDb, delivery));
   }
-  return { app, auth, books, directory: createBookUserDirectory(auth, books), aiJobs };
+  const app = createHttpApp({
+    corsOrigins: parseCorsOrigins(deps.config.CORS_ORIGINS),
+    wellKnown: { ring: deps.ring, issuer: deps.config.PUBLIC_URL },
+    legacy,
+  });
+  return {
+    app,
+    listener: getRequestListener(app.fetch, NODE_ADAPTER_OPTIONS),
+    auth,
+    books,
+    directory: createBookUserDirectory(auth, books),
+    aiJobs,
+  };
 }

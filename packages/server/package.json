@@ -23,6 +23,7 @@
     "vitest": "^5.1.2"
   },
   "dependencies": {
+    "@hono/node-server": "^2.1.13",
     "@netlify/blobs": "^11.1.12",
     "@noble/hashes": "^2.5.0",
     "@noble/post-quantum": "^0.8.0",
@@ -32,6 +33,7 @@
     "arkenv": "^1.0.0-rc.3",
     "arktype": "^3.0.6",
     "express": "^5.3.0",
+    "hono": "^5.0.4",
     "nanoid": "^6.0.2",
     "yjs": "^13.6.33"
   }
