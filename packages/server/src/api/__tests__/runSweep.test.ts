@@ -62,6 +62,30 @@ describe("runSweep", () => {
     ]);
   });
 
+  it("tidies the AI queue: silent workers down, requests no worker serves failed", async () => {
+    const { db, stores, config, addJob } = await setup();
+    await addJob("job", NOW, NOW);
+    await db.query(
+      `INSERT INTO ai_workers (id, name, secret_hash, models, max_concurrency, status, last_heartbeat_at, created_at, secret_rotated_at)
+       VALUES ('w', 'attic', 'h', '["gemma4"]', 1, 'up', $1, $1, $1)`,
+      [NOW - HOUR],
+    );
+    await db.query(
+      `INSERT INTO ai_requests (id, job_id, kind, payload, model, created_at, updated_at)
+       VALUES ('r', 'job', 'organize_ingredients', '{}', 'gemma4', $1, $1)`,
+      [NOW - HOUR],
+    );
+
+    const result = await runSweep(config, db, stores, () => NOW);
+
+    // The silent worker goes down first, so nothing that is up serves the request's model
+    expect(result.queue).toEqual({ workers_down: 1, exhausted: 0, unserved: 1 });
+    const rows = type({ state: "string", error_reason: "string | null" })
+      .array()
+      .assert((await db.query("SELECT state, error_reason FROM ai_requests")).rows);
+    expect(rows).toEqual([{ state: "failed", error_reason: "unavailable" }]);
+  });
+
   it("makes the first signing key and publishes its public half, without the seed", async () => {
     const { db, stores, config } = await setup();
 

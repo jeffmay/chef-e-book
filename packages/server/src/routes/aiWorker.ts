@@ -4,6 +4,9 @@ import {
   authenticateAiWorker,
   claimAiRequest,
   completeAiRequest,
+  failAiRequest,
+  getAiJob,
+  stepRefusal,
   DEFAULT_LEASE_MS,
   type Db,
   recordWorkerHeartbeat,
@@ -27,6 +30,8 @@ import { readBody } from "../http/readBody.ts";
 export type AiWorkerRoutesOptions = {
   db: Db;
   now: () => number;
+  /** Whether a job without a license is refused (`AI_REQUIRE_LICENSE`). */
+  requireLicense?: boolean;
   /** How long a claim holds a request without a heartbeat (`DEFAULT_LEASE_MS`). */
   leaseMs?: number;
   /** How often a waiting claim looks for a request (1 s). */
@@ -67,6 +72,7 @@ export function createAiWorkerRoutes(options: AiWorkerRoutesOptions): Hono<Worke
   const { db, now } = options;
   const leaseMs = options.leaseMs ?? DEFAULT_LEASE_MS;
   const pollMs = options.pollMs ?? 1000;
+  const requireLicense = options.requireLicense ?? false;
   const routes = new Hono<WorkerEnv>();
 
   routes.use(async (c, next) => {
@@ -98,6 +104,15 @@ export function createAiWorkerRoutes(options: AiWorkerRoutesOptions): Hono<Worke
     for (;;) {
       const claimed = await claimAiRequest(db, worker, now(), leaseMs);
       if (claimed !== undefined) {
+        // The license may have ended or run out of tokens since the request was queued
+        const job = await getAiJob(db, claimed.job_id);
+        if (job !== undefined && (job.license_id !== null || requireLicense)) {
+          const limit = await stepRefusal(db, job, now());
+          if (limit !== undefined) {
+            await failAiRequest(db, claimed.id, limit.reason, limit.message, now());
+            continue;
+          }
+        }
         const reply: ClaimedRequest = {
           id: claimed.id,
           job_id: claimed.job_id,

@@ -1,11 +1,11 @@
 import { AiFailureReason, AiJobKind, Companion, randomId } from "@recipe-book/shared";
 import { type } from "arktype";
-import type { JsonObject, ReadonlyDeep } from "type-fest";
+import type { ReadonlyDeep } from "type-fest";
 import type { Db, Queryable } from "../db/db.ts";
 import { recordAiJobStep } from "../jobs/aiJobs.ts";
 import { readRow, readRows } from "../db/rows.ts";
 import { AiJobId, AiRequestId, AiWorkerId } from "../types/ids.ts";
-import type { AiWorker } from "./aiWorkers.ts";
+import { type AiWorker, markStaleWorkersDown } from "./aiWorkers.ts";
 
 /** One model request of a job. `payload` and `answer` are cleared with the job's results. */
 export const AiRequest = Companion(
@@ -23,6 +23,7 @@ export const AiRequest = Companion(
     attempts: "number.integer >= 0",
     answer: type("object").or(type.null),
     error_reason: AiFailureReason.type.or(type.null),
+    error_message: type("string").or(type.null),
     created_at: "number.epoch",
     updated_at: "number.epoch",
     finished_at: "number.epoch | null",
@@ -33,13 +34,13 @@ export type AiRequest = typeof AiRequest.type.infer;
 export type NewAiRequest = {
   job_id: AiJobId;
   kind: AiJobKind;
-  payload: JsonObject;
+  payload: object;
   model: string;
   preferred_worker_id?: AiWorkerId | undefined;
 };
 
 const COLUMNS = `id, job_id, kind, payload, model, preferred_worker_id, state, claimed_by,
-  lease_expires_at, attempts, answer, error_reason, created_at, updated_at, finished_at`;
+  lease_expires_at, attempts, answer, error_reason, error_message, created_at, updated_at, finished_at`;
 
 /** Puts a request in the queue. */
 export async function enqueueAiRequest(
@@ -62,6 +63,8 @@ export async function enqueueAiRequest(
   );
   const stored = readRow(AiRequest, result.rows);
   if (stored === undefined) throw new Error("The queue did not return the request it stored");
+  // The job is in use, so the hourly sweep does not finish it as idle
+  await q.query("UPDATE ai_jobs SET updated_at = $2 WHERE id = $1", [request.job_id, now]);
   return stored;
 }
 
@@ -99,20 +102,34 @@ export async function queueDepth(q: Queryable): Promise<{ queued: number; runnin
 /** How long a claim holds a request without a heartbeat to renew it. */
 export const DEFAULT_LEASE_MS = 60_000;
 
+/** A worker whose last heartbeat is older than this is failing its heartbeat checks: its work may be stolen. */
+export const WORKER_STALE_MS = 30_000;
+
+/** How many times a request is handed out before it fails as `unavailable` (workers keep dying on it). */
+export const MAX_REQUEST_ATTEMPTS = 3;
+
+/** How long a request waits when no worker is up for its model, before it fails as `unavailable`. */
+export const QUEUE_TIMEOUT_MS = 2 * 60_000;
+
 const WORKER_LOCK_SQL = "SELECT pg_advisory_xact_lock(hashtext($1))";
 
 /**
- * Hands `worker` the oldest queued request it can run, or `undefined` when there is none or the
- * worker is already running as many as it may. It can run a request when it serves the model, the
- * job is running, and no other worker is preferred. One `UPDATE … FOR UPDATE SKIP LOCKED`, so two
- * workers (on any instance) never get the same request, and a lock on the worker keeps one worker's
- * claims from racing past its concurrency.
+ * Hands `worker` the oldest request it can run, or `undefined` when there is none or the worker is
+ * already running as many as it may. It can run a request when it serves the model, the job is
+ * running, and either the request is queued and nothing is preferred, it is the preferred worker,
+ * or it is **stealing**: the preferred worker is down, disabled or has not sent a heartbeat since
+ * `now - staleMs`; or the request is running but its lease has run out (its worker went silent), and
+ * it has been handed out fewer than `MAX_REQUEST_ATTEMPTS` times. Steps are pure, so running one
+ * again is safe, and the first answer wins. One `UPDATE … FOR UPDATE SKIP LOCKED`, so two workers
+ * (on any instance) never get the same request, and a lock on the worker keeps one worker's claims
+ * from racing past its concurrency.
  */
 export async function claimAiRequest(
   db: Db,
   worker: ReadonlyDeep<Pick<AiWorker, "id" | "models" | "max_concurrency">>,
   now: number,
   leaseMs: number = DEFAULT_LEASE_MS,
+  staleMs: number = WORKER_STALE_MS,
 ): Promise<AiRequest | undefined> {
   return db.transaction(async (tx) => {
     await tx.query(WORKER_LOCK_SQL, [worker.id]);
@@ -127,11 +144,17 @@ export async function claimAiRequest(
          attempts = attempts + 1, updated_at = $3
        WHERE id = (
          SELECT r.id FROM ai_requests r JOIN ai_jobs j ON j.id = r.job_id
-         WHERE r.state = 'queued' AND j.state = 'running' AND r.model = ANY($4::text[])
-           AND (r.preferred_worker_id IS NULL OR r.preferred_worker_id = $1)
+         WHERE j.state = 'running' AND r.model = ANY($4::text[])
+           AND ((r.state = 'queued' AND (
+                   r.preferred_worker_id IS NULL OR r.preferred_worker_id = $1
+                   OR NOT EXISTS (
+                     SELECT 1 FROM ai_workers p
+                     WHERE p.id = r.preferred_worker_id AND p.status = 'up'
+                       AND p.disabled_at IS NULL AND p.last_heartbeat_at >= $5)))
+                OR (r.state = 'running' AND r.lease_expires_at < $3 AND r.attempts < $6))
          ORDER BY r.created_at, r.id LIMIT 1 FOR UPDATE OF r SKIP LOCKED)
        RETURNING ${COLUMNS}`,
-      [worker.id, now + leaseMs, now, [...worker.models]],
+      [worker.id, now + leaseMs, now, [...worker.models], now - staleMs, MAX_REQUEST_ATTEMPTS],
     );
     return readRow(AiRequest, claimed.rows);
   });
@@ -198,8 +221,8 @@ export async function renewAiRequests(
 
 /** What a worker made of a request. */
 export type AiRequestOutcome =
-  | { answer: object; error_reason?: undefined }
-  | { answer?: undefined; error_reason: AiFailureReason };
+  | { answer: object; error_reason?: undefined; error?: undefined }
+  | { answer?: undefined; error_reason: AiFailureReason; error?: string | undefined };
 
 /** One prompt a worker ran, as recorded in the job's steps. */
 export type WorkerStepRecord = {
@@ -232,7 +255,7 @@ export async function completeAiRequest(
 ): Promise<boolean> {
   return db.transaction(async (tx) => {
     const result = await tx.query(
-      `UPDATE ai_requests SET state = $3, answer = $4::jsonb, error_reason = $5,
+      `UPDATE ai_requests SET state = $3, answer = $4::jsonb, error_reason = $5, error_message = $7,
          lease_expires_at = NULL, updated_at = $6, finished_at = $6
        WHERE id = $1 AND claimed_by = $2 AND state = 'running' RETURNING job_id`,
       [
@@ -242,6 +265,7 @@ export async function completeAiRequest(
         outcome.answer === undefined ? null : JSON.stringify(outcome.answer),
         outcome.error_reason ?? null,
         now,
+        outcome.error ?? null,
       ],
     );
     const row = readRow(Companion("Completed", type({ job_id: AiJobId.type })), result.rows);
@@ -267,4 +291,67 @@ export async function releaseAiRequest(
     [requestId, workerId, now],
   );
   return result.affected === 1;
+}
+
+/** Ends a request that is waiting or running with `reason`, unless it already ended. */
+export async function failAiRequest(
+  q: Queryable,
+  requestId: AiRequestId,
+  reason: AiFailureReason,
+  message: string,
+  now: number,
+): Promise<boolean> {
+  const result = await q.query(
+    `UPDATE ai_requests SET state = 'failed', error_reason = $2, error_message = $3,
+       lease_expires_at = NULL, updated_at = $4, finished_at = $4
+     WHERE id = $1 AND state IN ('queued', 'running')`,
+    [requestId, reason, message, now],
+  );
+  return result.affected === 1;
+}
+
+/** What `sweepAiQueue` did. */
+export type AiQueueSweep = { workers_down: number; exhausted: number; unserved: number };
+
+/**
+ * The queue's upkeep, run often (every minute or so, by a scheduled function or a timer). Nothing
+ * here is needed for a request to be stolen (a claim looks at heartbeats and leases itself); this
+ * is what makes a silent worker show as `down`, and what ends requests nothing will ever run:
+ * - workers with no heartbeat since `now - staleMs` are marked down;
+ * - a running request whose lease ran out after `MAX_REQUEST_ATTEMPTS` hand-outs fails as `unavailable`;
+ * - a queued request that waited `queueTimeoutMs` while no worker that is up serves its model fails
+ *   as `unavailable`, so the app is told rather than left waiting.
+ * Safe to run on any number of instances at once.
+ */
+export async function sweepAiQueue(
+  db: Db,
+  now: number,
+  options: { staleMs?: number; queueTimeoutMs?: number } = {},
+): Promise<AiQueueSweep> {
+  const staleMs = options.staleMs ?? WORKER_STALE_MS;
+  const queueTimeoutMs = options.queueTimeoutMs ?? QUEUE_TIMEOUT_MS;
+  const workers_down = await markStaleWorkersDown(db, now - staleMs);
+  const exhausted = (
+    await db.query(
+      `UPDATE ai_requests SET state = 'failed', error_reason = 'unavailable',
+         error_message = 'Every AI worker that took this request stopped answering.',
+         lease_expires_at = NULL, updated_at = $1, finished_at = $1
+       WHERE state = 'running' AND lease_expires_at < $1 AND attempts >= $2`,
+      [now, MAX_REQUEST_ATTEMPTS],
+    )
+  ).affected;
+  const unserved = (
+    await db.query(
+      `UPDATE ai_requests r SET state = 'failed', error_reason = 'unavailable',
+         error_message = 'No AI worker is available for ' || r.model || '.',
+         updated_at = $1, finished_at = $1
+       WHERE r.state = 'queued' AND r.created_at < $2
+         AND NOT EXISTS (
+           SELECT 1 FROM ai_workers w
+           WHERE w.status = 'up' AND w.disabled_at IS NULL
+             AND w.models @> jsonb_build_array(r.model))`,
+      [now, now - queueTimeoutMs],
+    )
+  ).affected;
+  return { workers_down, exhausted, unserved };
 }

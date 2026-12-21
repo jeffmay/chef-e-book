@@ -29,7 +29,7 @@ const STEP = {
 };
 
 async function setUp(models: readonly string[] = ["gemma4"], maxConcurrency = 1) {
-  const server = await createAdminTestServer();
+  const server = await createAdminTestServer({ AI_REQUIRE_LICENSE: "false" });
   const made = await createAiWorker(
     server.adminDb,
     { name: "attic", models, max_concurrency: maxConcurrency },

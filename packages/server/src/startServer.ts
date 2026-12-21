@@ -8,6 +8,7 @@ import {
   loadSecretBox,
   type SecretBox,
   sweepAiJobs,
+  sweepAiQueue,
   terminalPrompter,
 } from "@recipe-book/admin";
 import { KEY_REFRESH_MS } from "./api/openApiApp.ts";
@@ -24,6 +25,8 @@ import { blobsTokenFrom } from "./storage/blobsToken.ts";
 import { createDocumentStore } from "./storage/index.ts";
 
 const AI_SWEEP_MS = 60 * 60 * 1000;
+/** How often the AI queue is tidied: silent workers marked down, hopeless requests ended. */
+const AI_QUEUE_SWEEP_MS = 15 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 export type StartServerOptions = {
@@ -108,6 +111,12 @@ export async function startServer(options: StartServerOptions): Promise<void> {
       resultsBefore: now - config.AI_JOB_RETENTION_DAYS * DAY_MS,
     }).catch((e: unknown) => console.error("Could not sweep AI jobs", e));
   }, AI_SWEEP_MS).unref();
+
+  setInterval(() => {
+    sweepAiQueue(adminDb, Date.now()).catch((e: unknown) =>
+      console.error("Could not sweep the AI queue", e),
+    );
+  }, AI_QUEUE_SWEEP_MS).unref();
 
   serve({ fetch: app.fetch, port: config.PORT, ...NODE_ADAPTER_OPTIONS }, () => {
     console.log(`Recipe Book sync server listening on port ${config.PORT}`);

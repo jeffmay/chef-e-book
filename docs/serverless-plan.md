@@ -344,10 +344,35 @@ VerifyKeyRing`) is never imported by the edge, which a test checks. `loadAndPubl
     limits (`admitAiJob`, `stepRefusal`) are checked when a request is enqueued and again at claim;
     pause and stop at claim and at each heartbeat; the token count is settled when the answer is
     posted (it is a soft limit already). Failures keep today's `AiFailureReason`s.
-12. **Web app: async AI.** `UserServerApi` AI methods become submit + poll
-    (`GET /ai/requests/:id`), still returning `ServerResult` so `ImportAiProgress` is unchanged apart
-    from showing "Waiting for a server (n ahead)". Fake server in tests follows.
-13. **Deployment and runbook.** `netlify.toml`, env vars per function, `netlify dev` for local, CI
+    **Built** (`AI_ENGINE=workers`; docs/ai-worker.md). Choices made here:
+    - **Opt-in by engine, so nothing breaks before PR 12.** `AI_ENGINE` gains `workers`. With
+      `ollama` (the default) `POST /ai/*` still runs the model and waits, as the web app expects.
+      With `workers`, the two steps answer 202 `{ request_id }` and `GET /ai/requests/:id` answers
+      `{ state, answer? | reason?, error? }` (`shared/src/ai/aiRequests.ts`); the answer is exactly
+      what the synchronous call would have returned. A step then needs a job (`job_id`).
+    - **At enqueue:** the job must be running (else 409 `paused` / `stopped`), its license must be
+      active with tokens left (`stepRefusal`), and a worker that is up for the model must exist
+      (else 503 `unavailable`: fail now rather than wait). The request prefers the worker that has
+      the model loaded, then the least busy (`pickPreferredWorker`).
+    - **Stealing is in the claim query, not in a sweep:** a queued request whose preferred worker is
+      down, disabled or has no heartbeat for `WORKER_STALE_MS` (30 s) may be claimed by any worker
+      that serves the model, and so may a running one whose lease (60 s) ran out, up to
+      `MAX_REQUEST_ATTEMPTS` (3) hand-outs. The first answer wins; the late worker's is dropped.
+    - **At claim:** the license is checked again (ended or out of tokens fails the request with
+      that reason). Pause and stop are read at the claim (the request waits) and at each heartbeat
+      (a paused job's request goes back to `queued`, a stopped one's fails `stopped`); a waiting
+      request of a job paused since is failed `paused` when the app polls it.
+    - **`sweepAiQueue` (every 15 s on the Node server, every minute as the scheduled function
+      `queueSweep`, and inside the hourly sweep):** marks silent workers down, fails a request that
+      ran out of attempts, and fails one that waited `QUEUE_TIMEOUT_MS` (2 min) with no worker up
+      for its model. A request's failure words are stored (`ai_requests.error_message`, migration
+      0004).
+    - The server still needs no model: `createQueueRunner` only reports whether a worker serves
+      the model (`GET /ai/status` is `available` then) and the job's model is `OLLAMA_MODEL`.
+    - **Unverified until a deploy:** that Netlify runs `* * * * *` schedules and its limits.12. **Web app: async AI.** `UserServerApi` AI methods become submit + poll
+      (`GET /ai/requests/:id`), still returning `ServerResult` so `ImportAiProgress` is unchanged apart
+      from showing "Waiting for a server (n ahead)". Fake server in tests follows.
+12. **Deployment and runbook.** `netlify.toml`, env vars per function, `netlify dev` for local, CI
     deploy previews, a cutover checklist (storage already Blobs; set `DATABASE_URL`), update
     `AGENTS.md` and `PROJECT_SUMMARY.md`.
 

@@ -68,7 +68,7 @@ export class AiJobRegistry implements AiJobControl {
 }
 
 /** Why a job of this state refuses a step, or `undefined` when it takes one. */
-function stateRefusal(job: AiJob): AiRunnerError | undefined {
+export function stateRefusal(job: AiJob): AiRunnerError | undefined {
   switch (job.state) {
     case "running":
       return undefined;
