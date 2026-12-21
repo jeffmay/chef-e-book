@@ -1,6 +1,8 @@
 import { Companion, type UserId } from "@recipe-book/shared";
 import { type } from "arktype";
-import express, { Router, type Request, type Response } from "express";
+import { Hono, type Context } from "hono";
+import { bodyLimit } from "hono/body-limit";
+import type { ContentfulStatusCode } from "hono/utils/http-status";
 import {
   clearAuthCookies,
   readRefreshTokenCookie,
@@ -9,6 +11,7 @@ import {
 } from "../auth/cookies.ts";
 import { issueAccessToken } from "../auth/jwt.ts";
 import type { AuthServices } from "../auth/services.ts";
+import { MAX_BODY_BYTES, readBody } from "../http/readBody.ts";
 
 /**
  * `delivery: "cookie"` (what the web app sends) puts the tokens only in `HttpOnly` cookies, so page
@@ -39,28 +42,33 @@ const TokenRequest = Companion(
 const LogoutRequest = Companion("LogoutRequest", type({ "refresh_token?": "string" }));
 
 /** An OAuth 2 error response (RFC 6749 §5.2). */
-function oauthError(res: Response, status: number, error: string, description: string): void {
-  res.status(status).json({ error, error_description: description });
+function oauthError(
+  c: Context,
+  status: ContentfulStatusCode,
+  error: string,
+  description: string,
+): Response {
+  return c.json({ error, error_description: description }, status);
 }
 
 /**
  * The OAuth 2 token endpoint (authorization code with PKCE, and refresh tokens) and logout.
  * Access tokens are ML-DSA-65 JWTs; refresh tokens are opaque and replaced on every use.
  */
-export function createOAuthRouter(services: AuthServices): Router {
-  const router = Router();
-  router.use(express.urlencoded({ extended: false }));
-  router.use((_req: Request, res: Response, next) => {
-    res.setHeader("Cache-Control", "no-store");
-    next();
+export function createOAuthRoutes(services: AuthServices): Hono {
+  const routes = new Hono();
+  routes.use(bodyLimit({ maxSize: MAX_BODY_BYTES }));
+  routes.use(async (c, next) => {
+    c.header("Cache-Control", "no-store");
+    await next();
   });
 
-  async function respondWithTokens(
-    res: Response,
+  function respondWithTokens(
+    c: Context,
     userId: UserId,
     refreshToken: string,
     delivery: "cookie" | "body",
-  ): Promise<void> {
+  ): Response {
     const { token, claims } = issueAccessToken(services.ring(), {
       issuer: services.issuer,
       user_id: userId,
@@ -74,33 +82,34 @@ export function createOAuthRouter(services: AuthServices): Router {
       user_id: userId,
     };
     if (delivery === "cookie") {
-      setAccessTokenCookies(res, token, services.cookies, services.access_ttl_seconds * 1000);
-      setRefreshTokenCookie(res, refreshToken, services.cookies, services.refresh_ttl_ms);
-      res.json(base);
-    } else {
-      res.json({ ...base, access_token: token, refresh_token: refreshToken });
+      setAccessTokenCookies(c, token, services.cookies, services.access_ttl_seconds * 1000);
+      setRefreshTokenCookie(c, refreshToken, services.cookies, services.refresh_ttl_ms);
+      return c.json(base);
     }
+    return c.json({ ...base, access_token: token, refresh_token: refreshToken });
   }
 
-  router.post("/token", async (req: Request, res: Response) => {
-    const body = TokenRequest.type(req.body);
+  routes.post("/token", async (c) => {
+    const read = await readBody(c);
+    if (!read.ok) return oauthError(c, 400, "invalid_request", read.error);
+    const body = TokenRequest.type(read.body);
     if (body instanceof type.errors) {
-      return oauthError(res, 400, "invalid_request", body.summary);
+      return oauthError(c, 400, "invalid_request", body.summary);
     }
     if (body.client_id !== services.client_id) {
-      return oauthError(res, 401, "invalid_client", "Unknown client.");
+      return oauthError(c, 401, "invalid_client", "Unknown client.");
     }
     if (body.grant_type === "authorization_code") {
       const userId = await services.codes.redeem(body.code, body.client_id, body.code_verifier);
       if (userId === undefined) {
-        return oauthError(res, 400, "invalid_grant", "The code is not valid for this verifier.");
+        return oauthError(c, 400, "invalid_grant", "The code is not valid for this verifier.");
       }
       const refreshToken = await services.refresh.issue(userId, body.client_id);
-      return respondWithTokens(res, userId, refreshToken, body.delivery);
+      return respondWithTokens(c, userId, refreshToken, body.delivery);
     }
-    const presented = body.refresh_token ?? readRefreshTokenCookie(req);
+    const presented = body.refresh_token ?? readRefreshTokenCookie(c.req.header("Cookie"));
     if (presented === undefined) {
-      return oauthError(res, 400, "invalid_request", "No refresh token.");
+      return oauthError(c, 400, "invalid_request", "No refresh token.");
     }
     const rotated = await services.refresh.rotate(presented, body.client_id);
     // A user removed from this server keeps no session here, whatever tokens they still hold
@@ -108,20 +117,22 @@ export function createOAuthRouter(services: AuthServices): Router {
       rotated !== undefined && (await services.users.loadState(rotated.user_id)) === null;
     if (removed) await services.refresh.revoke(rotated.token);
     if (rotated === undefined || removed) {
-      clearAuthCookies(res, services.cookies);
-      return oauthError(res, 400, "invalid_grant", "The refresh token is not valid.");
+      clearAuthCookies(c, services.cookies);
+      return oauthError(c, 400, "invalid_grant", "The refresh token is not valid.");
     }
-    return respondWithTokens(res, rotated.user_id, rotated.token, body.delivery);
+    return respondWithTokens(c, rotated.user_id, rotated.token, body.delivery);
   });
 
-  router.post("/logout", async (req: Request, res: Response) => {
-    const body = LogoutRequest.type(req.body ?? {});
+  routes.post("/logout", async (c) => {
+    const read = await readBody(c);
+    const body = LogoutRequest.type((read.ok ? read.body : undefined) ?? {});
     const presented =
-      (body instanceof type.errors ? undefined : body.refresh_token) ?? readRefreshTokenCookie(req);
+      (body instanceof type.errors ? undefined : body.refresh_token) ??
+      readRefreshTokenCookie(c.req.header("Cookie"));
     if (presented !== undefined) await services.refresh.revoke(presented);
-    clearAuthCookies(res, services.cookies);
-    res.status(204).end();
+    clearAuthCookies(c, services.cookies);
+    return c.body(null, 204);
   });
 
-  return router;
+  return routes;
 }
