@@ -12,7 +12,8 @@ import {
 import { type } from "arktype";
 import * as Y from "yjs";
 import type { DocumentStore } from "../storage/types.ts";
-import { KeyedMutex } from "./keyedMutex.ts";
+import { type KeyedLock } from "../coordination/keyedLock.ts";
+import { createMemoryCoordination } from "../coordination/coordination.ts";
 import { hashedKey, loadJson, saveJson } from "./storeKeys.ts";
 
 const USERNAMES_LOCK = "\u0000usernames";
@@ -51,7 +52,7 @@ export class UserRepository {
   private readonly users: DocumentStore;
   private readonly authState: DocumentStore;
   private readonly server: ServerUrl;
-  private readonly locks = new KeyedMutex();
+  private readonly locks: KeyedLock;
   private readonly now: () => number;
 
   constructor(
@@ -59,7 +60,9 @@ export class UserRepository {
     authState: DocumentStore,
     server: ServerUrl,
     now: () => number = Date.now,
+    locks: KeyedLock = createMemoryCoordination(now).locks("users"),
   ) {
+    this.locks = locks;
     this.users = users;
     this.authState = authState;
     this.server = server;

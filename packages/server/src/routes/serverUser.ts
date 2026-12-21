@@ -1,5 +1,4 @@
 import {
-  AttemptLimiter,
   createLinkCode,
   type ContactDelivery,
   type Db,
@@ -38,7 +37,7 @@ export function createServerUserRouter(
   delivery: ContactDelivery,
 ): Router {
   const router = Router();
-  const attempts = new AttemptLimiter({
+  const attempts = services.coordination.limiter("link-codes", {
     max: MAX_LINK_ATTEMPTS,
     windowMs: LINK_LOCKOUT_MS,
     now: services.now,
@@ -97,7 +96,7 @@ export function createServerUserRouter(
       return;
     }
     const { user_id } = authOf(req);
-    if (attempts.blocked(user_id)) {
+    if (await attempts.blocked(user_id)) {
       res.status(429).json({ error: "Too many wrong codes. Wait 15 minutes, then try again." });
       return;
     }
@@ -139,7 +138,7 @@ export function createServerUserRouter(
       return;
     }
     if (outcome === "wrong") {
-      attempts.fail(user_id);
+      await attempts.fail(user_id);
       res.status(400).json({ error: "That code is wrong, used or expired." });
       return;
     }
@@ -147,7 +146,7 @@ export function createServerUserRouter(
       res.status(400).json({ error: "That code no longer works. Ask for a new one." });
       return;
     }
-    attempts.reset(user_id);
+    await attempts.reset(user_id);
     res.json(await summary(user_id));
   });
 

@@ -20,32 +20,32 @@ describe("pkceChallenge", () => {
 });
 
 describe("AuthorizationCodes", () => {
-  it("redeems a code once, for the matching client and verifier", () => {
+  it("redeems a code once, for the matching client and verifier", async () => {
     const codes = new AuthorizationCodes();
-    const code = codes.issue(userId, pkce);
-    expect(codes.redeem(code, "web", verifier)).toBe(userId);
-    expect(codes.redeem(code, "web", verifier)).toBeUndefined();
+    const code = await codes.issue(userId, pkce);
+    expect(await codes.redeem(code, "web", verifier)).toBe(userId);
+    expect(await codes.redeem(code, "web", verifier)).toBeUndefined();
   });
 
-  it("spends a code even when the verifier is wrong", () => {
+  it("spends a code even when the verifier is wrong", async () => {
     const codes = new AuthorizationCodes();
-    const code = codes.issue(userId, pkce);
-    expect(codes.redeem(code, "web", "w".repeat(43))).toBeUndefined();
-    expect(codes.redeem(code, "web", verifier)).toBeUndefined();
+    const code = await codes.issue(userId, pkce);
+    expect(await codes.redeem(code, "web", "w".repeat(43))).toBeUndefined();
+    expect(await codes.redeem(code, "web", verifier)).toBeUndefined();
   });
 
-  it("refuses another client and a malformed verifier", () => {
+  it("refuses another client and a malformed verifier", async () => {
     const codes = new AuthorizationCodes();
-    expect(codes.redeem(codes.issue(userId, pkce), "other", verifier)).toBeUndefined();
-    expect(codes.redeem(codes.issue(userId, pkce), "web", "short")).toBeUndefined();
+    expect(await codes.redeem(await codes.issue(userId, pkce), "other", verifier)).toBeUndefined();
+    expect(await codes.redeem(await codes.issue(userId, pkce), "web", "short")).toBeUndefined();
   });
 
-  it("expires a code after a minute", () => {
+  it("expires a code after a minute", async () => {
     const clock = { now: 0 };
     const codes = new AuthorizationCodes(() => clock.now);
-    const code = codes.issue(userId, pkce);
+    const code = await codes.issue(userId, pkce);
     clock.now = 60_000;
-    expect(codes.redeem(code, "web", verifier)).toBeUndefined();
+    expect(await codes.redeem(code, "web", verifier)).toBeUndefined();
   });
 });
 

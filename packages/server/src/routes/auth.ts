@@ -117,7 +117,7 @@ export function createAuthRouter(services: AuthServices): Router {
       username: account.username,
     });
     const registrationId = nanoid(21);
-    services.registrations.put(
+    await services.registrations.put(
       registrationId,
       {
         user_id: body.user_id,
@@ -138,7 +138,7 @@ export function createAuthRouter(services: AuthServices): Router {
   router.post("/register/verify", async (req: Request, res: Response) => {
     const body = RegisterVerifyBody.type(req.body);
     if (body instanceof type.errors) return invalid(res, body.summary);
-    const pending = services.registrations.peek(body.registration_id);
+    const pending = await services.registrations.peek(body.registration_id);
     if (pending === undefined || pending.verified !== undefined) {
       return invalid(res, "This registration has expired. Start again.");
     }
@@ -150,7 +150,7 @@ export function createAuthRouter(services: AuthServices): Router {
       services.now(),
     );
     if (verified === undefined) {
-      services.registrations.take(body.registration_id);
+      await services.registrations.take(body.registration_id);
       res.status(401).json({ error: "The passkey could not be verified." });
       return;
     }
@@ -158,14 +158,20 @@ export function createAuthRouter(services: AuthServices): Router {
       res.status(409).json({ error: "This passkey is already registered." });
       return;
     }
-    pending.verified = verified;
+    // Put back, not changed in place: a shared store hands out a copy. This restarts the
+    // registration's time limit, so the whole join may take up to twice `CEREMONY_TTL_MS`.
+    await services.registrations.put(
+      body.registration_id,
+      { ...pending, verified },
+      CEREMONY_TTL_MS,
+    );
     res.json({ passkey: verified.passkey });
   });
 
   router.post("/register/complete", async (req: Request, res: Response) => {
     const body = RegisterCompleteBody.type(req.body);
     if (body instanceof type.errors) return invalid(res, body.summary);
-    const pending = services.registrations.peek(body.registration_id);
+    const pending = await services.registrations.peek(body.registration_id);
     const verified = pending?.verified;
     if (pending === undefined || verified === undefined) {
       return invalid(res, "This registration has expired or its passkey was not verified.");
@@ -181,7 +187,7 @@ export function createAuthRouter(services: AuthServices): Router {
       return invalid(res, "The update does not add the verified passkey to the account.");
     }
 
-    services.registrations.take(body.registration_id);
+    await services.registrations.take(body.registration_id);
     const result = await services.users.applyUpdate(
       pending.user_id,
       merged(pending.state, update),
@@ -203,7 +209,7 @@ export function createAuthRouter(services: AuthServices): Router {
     });
     await services.admin_hooks.bookUserSeen({ id: pending.user_id, username: result.username });
     res.json({
-      code: services.codes.issue(pending.user_id, pending.pkce),
+      code: await services.codes.issue(pending.user_id, pending.pkce),
       user_doc: Buffer.from(result.state).toString("base64"),
     });
   });
@@ -220,7 +226,7 @@ export function createAuthRouter(services: AuthServices): Router {
     }
     const options = await authenticationOptions(services.rp, account);
     const loginId = nanoid(21);
-    services.logins.put(loginId, { challenge: options.challenge }, CEREMONY_TTL_MS);
+    await services.logins.put(loginId, { challenge: options.challenge }, CEREMONY_TTL_MS);
     res.json({ login_id: loginId, options });
   });
 
@@ -228,7 +234,7 @@ export function createAuthRouter(services: AuthServices): Router {
     const body = LoginVerifyBody.type(req.body);
     if (body instanceof type.errors) return invalid(res, body.summary);
     if (body.client_id !== services.client_id) return invalid(res, "unknown client_id");
-    const pending = services.logins.take(body.login_id);
+    const pending = await services.logins.take(body.login_id);
     const refuse = () => res.status(401).json({ error: "The passkey was not accepted." });
     if (pending === undefined) return refuse();
 
@@ -260,7 +266,7 @@ export function createAuthRouter(services: AuthServices): Router {
       id: record.user_id,
       username: await services.users.reservedUsername(record.user_id),
     });
-    res.json({ code: services.codes.issue(record.user_id, body) });
+    res.json({ code: await services.codes.issue(record.user_id, body) });
   });
 
   return router;

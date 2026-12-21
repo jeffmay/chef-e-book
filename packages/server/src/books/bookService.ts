@@ -11,7 +11,8 @@ import {
   type UserId,
 } from "@recipe-book/shared";
 import * as Y from "yjs";
-import { KeyedMutex } from "../auth/keyedMutex.ts";
+import { createMemoryCoordination } from "../coordination/coordination.ts";
+import type { KeyedLock } from "../coordination/keyedLock.ts";
 import type { DocumentStore } from "../storage/types.ts";
 import type { BookAccessRepository } from "./bookAccessRepository.ts";
 
@@ -35,14 +36,16 @@ export class BookService {
   private readonly access: BookAccessRepository;
   private readonly server: ServerUrl;
   private readonly now: () => number;
-  private readonly locks = new KeyedMutex();
+  private readonly locks: KeyedLock;
 
   constructor(
     books: DocumentStore,
     access: BookAccessRepository,
     server: ServerUrl,
     now: () => number = Date.now,
+    locks: KeyedLock = createMemoryCoordination(now).locks("books"),
   ) {
+    this.locks = locks;
     this.books = books;
     this.access = access;
     this.server = server;
