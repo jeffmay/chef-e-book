@@ -1,9 +1,11 @@
 import { AiFailureReason, AiJobKind, Companion, randomId } from "@recipe-book/shared";
 import { type } from "arktype";
-import type { JsonObject } from "type-fest";
-import type { Queryable } from "../db/db.ts";
+import type { JsonObject, ReadonlyDeep } from "type-fest";
+import type { Db, Queryable } from "../db/db.ts";
+import { recordAiJobStep } from "../jobs/aiJobs.ts";
 import { readRow, readRows } from "../db/rows.ts";
 import { AiJobId, AiRequestId, AiWorkerId } from "../types/ids.ts";
+import type { AiWorker } from "./aiWorkers.ts";
 
 /** One model request of a job. `payload` and `answer` are cleared with the job's results. */
 export const AiRequest = Companion(
@@ -92,4 +94,177 @@ export async function queueDepth(q: Queryable): Promise<{ queued: number; runnin
     result.rows,
   );
   return depth ?? { queued: 0, running: 0 };
+}
+
+/** How long a claim holds a request without a heartbeat to renew it. */
+export const DEFAULT_LEASE_MS = 60_000;
+
+const WORKER_LOCK_SQL = "SELECT pg_advisory_xact_lock(hashtext($1))";
+
+/**
+ * Hands `worker` the oldest queued request it can run, or `undefined` when there is none or the
+ * worker is already running as many as it may. It can run a request when it serves the model, the
+ * job is running, and no other worker is preferred. One `UPDATE … FOR UPDATE SKIP LOCKED`, so two
+ * workers (on any instance) never get the same request, and a lock on the worker keeps one worker's
+ * claims from racing past its concurrency.
+ */
+export async function claimAiRequest(
+  db: Db,
+  worker: ReadonlyDeep<Pick<AiWorker, "id" | "models" | "max_concurrency">>,
+  now: number,
+  leaseMs: number = DEFAULT_LEASE_MS,
+): Promise<AiRequest | undefined> {
+  return db.transaction(async (tx) => {
+    await tx.query(WORKER_LOCK_SQL, [worker.id]);
+    const held = await tx.query(
+      "SELECT count(*) AS held FROM ai_requests WHERE claimed_by = $1 AND state = 'running'",
+      [worker.id],
+    );
+    const count = readRow(Companion("Held", type({ held: "number.integer >= 0" })), held.rows);
+    if ((count?.held ?? 0) >= worker.max_concurrency) return undefined;
+    const claimed = await tx.query(
+      `UPDATE ai_requests SET state = 'running', claimed_by = $1, lease_expires_at = $2,
+         attempts = attempts + 1, updated_at = $3
+       WHERE id = (
+         SELECT r.id FROM ai_requests r JOIN ai_jobs j ON j.id = r.job_id
+         WHERE r.state = 'queued' AND j.state = 'running' AND r.model = ANY($4::text[])
+           AND (r.preferred_worker_id IS NULL OR r.preferred_worker_id = $1)
+         ORDER BY r.created_at, r.id LIMIT 1 FOR UPDATE OF r SKIP LOCKED)
+       RETURNING ${COLUMNS}`,
+      [worker.id, now + leaseMs, now, [...worker.models]],
+    );
+    return readRow(AiRequest, claimed.rows);
+  });
+}
+
+/**
+ * A worker's heartbeat for the requests it says it is running. Renews the lease of those it holds
+ * and tells which to stop: those it does not hold (taken over, or finished), and those whose job is
+ * no longer running. A paused job's request goes back in the queue, and a stopped (or finished) job's
+ * fails as `stopped`, so neither waits for a lease to run out.
+ */
+export async function renewAiRequests(
+  db: Db,
+  workerId: AiWorkerId,
+  running: readonly AiRequestId[],
+  now: number,
+  leaseMs: number = DEFAULT_LEASE_MS,
+): Promise<AiRequestId[]> {
+  if (running.length === 0) return [];
+  return db.transaction(async (tx) => {
+    const result = await tx.query(
+      `SELECT r.id, j.state AS job_state FROM ai_requests r JOIN ai_jobs j ON j.id = r.job_id
+       WHERE r.id = ANY($1::text[]) AND r.claimed_by = $2 AND r.state = 'running'`,
+      [[...running], workerId],
+    );
+    const held = readRows(
+      Companion("HeldRequest", type({ id: AiRequestId.type, job_state: "string" })),
+      result.rows,
+    );
+    const cancel = new Set<AiRequestId>(running);
+    const keep: AiRequestId[] = [];
+    const requeue: AiRequestId[] = [];
+    const stop: AiRequestId[] = [];
+    for (const { id, job_state } of held) {
+      if (job_state === "running") {
+        keep.push(id);
+        cancel.delete(id);
+      } else if (job_state === "paused") requeue.push(id);
+      else stop.push(id);
+    }
+    if (keep.length > 0) {
+      await tx.query(
+        "UPDATE ai_requests SET lease_expires_at = $2, updated_at = $3 WHERE id = ANY($1::text[])",
+        [keep, now + leaseMs, now],
+      );
+    }
+    if (requeue.length > 0) {
+      await tx.query(
+        `UPDATE ai_requests SET state = 'queued', claimed_by = NULL, lease_expires_at = NULL,
+           updated_at = $2 WHERE id = ANY($1::text[])`,
+        [requeue, now],
+      );
+    }
+    if (stop.length > 0) {
+      await tx.query(
+        `UPDATE ai_requests SET state = 'failed', error_reason = 'stopped', lease_expires_at = NULL,
+           updated_at = $2, finished_at = $2 WHERE id = ANY($1::text[])`,
+        [stop, now],
+      );
+    }
+    return [...cancel];
+  });
+}
+
+/** What a worker made of a request. */
+export type AiRequestOutcome =
+  | { answer: object; error_reason?: undefined }
+  | { answer?: undefined; error_reason: AiFailureReason };
+
+/** One prompt a worker ran, as recorded in the job's steps. */
+export type WorkerStepRecord = {
+  model: string;
+  system: string;
+  prompt: string;
+  answer?: string | undefined;
+  error_reason?: string | undefined;
+  total_ms?: number | undefined;
+  load_ms?: number | undefined;
+  prompt_tokens: number;
+  answer_tokens: number;
+  started_at: number;
+  finished_at: number;
+};
+
+/**
+ * Takes a worker's answer, only if the worker still holds the request: the first answer to arrive
+ * wins, and a late one (from a worker whose request was taken over) is dropped, steps and all.
+ * Records the steps against the job and adds their tokens to its totals, which is when the
+ * license's token count is settled. A job whose results were deleted keeps no text.
+ */
+export async function completeAiRequest(
+  db: Db,
+  requestId: AiRequestId,
+  workerId: AiWorkerId,
+  outcome: ReadonlyDeep<AiRequestOutcome>,
+  steps: ReadonlyDeep<WorkerStepRecord[]>,
+  now: number,
+): Promise<boolean> {
+  return db.transaction(async (tx) => {
+    const result = await tx.query(
+      `UPDATE ai_requests SET state = $3, answer = $4::jsonb, error_reason = $5,
+         lease_expires_at = NULL, updated_at = $6, finished_at = $6
+       WHERE id = $1 AND claimed_by = $2 AND state = 'running' RETURNING job_id`,
+      [
+        requestId,
+        workerId,
+        outcome.answer === undefined ? "failed" : "done",
+        outcome.answer === undefined ? null : JSON.stringify(outcome.answer),
+        outcome.error_reason ?? null,
+        now,
+      ],
+    );
+    const row = readRow(Companion("Completed", type({ job_id: AiJobId.type })), result.rows);
+    if (row === undefined) return false;
+    for (const step of steps) {
+      await recordAiJobStep(tx, row.job_id, requestId, step);
+    }
+    await tx.query("UPDATE ai_jobs SET updated_at = $2 WHERE id = $1", [row.job_id, now]);
+    return true;
+  });
+}
+
+/** Puts a request the worker holds back in the queue, for another (or the same) worker. */
+export async function releaseAiRequest(
+  q: Queryable,
+  requestId: AiRequestId,
+  workerId: AiWorkerId,
+  now: number,
+): Promise<boolean> {
+  const result = await q.query(
+    `UPDATE ai_requests SET state = 'queued', claimed_by = NULL, lease_expires_at = NULL, updated_at = $3
+     WHERE id = $1 AND claimed_by = $2 AND state = 'running'`,
+    [requestId, workerId, now],
+  );
+  return result.affected === 1;
 }

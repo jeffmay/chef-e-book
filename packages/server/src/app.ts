@@ -12,7 +12,7 @@ import type { RequestListener } from "node:http";
 import { createBookUserDirectory } from "./admin/bookUserDirectory.ts";
 import { AiJobRegistry } from "./ai/aiJobs.ts";
 import { createJustTheRecipeExtractor, type RecipeExtractor } from "@recipe-book/shared";
-import type { AiRunner } from "./ai/aiRunner.ts";
+import type { AiRunner } from "@recipe-book/ai";
 import { createMemoryCoordination, type Coordination } from "./coordination/coordination.ts";
 import { createAuthServices, type AuthServices } from "./auth/services.ts";
 import type { SigningKeyRing } from "./auth/signingKeys.ts";

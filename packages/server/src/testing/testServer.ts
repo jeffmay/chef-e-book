@@ -22,7 +22,7 @@ import type { RequestListener } from "node:http";
 import request, { type Response } from "supertest";
 import * as Y from "yjs";
 import type { AiJobRegistry } from "../ai/aiJobs.ts";
-import { type AiRunner, createDisabledRunner } from "../ai/aiRunner.ts";
+import { type AiRunner, createDisabledRunner } from "@recipe-book/ai";
 import { createApp } from "../app.ts";
 import { pkceChallenge } from "../auth/oauth.ts";
 import type { AuthServices } from "../auth/services.ts";
@@ -42,6 +42,8 @@ const Text = type("string > 0");
 export type TestServer = {
   /** The whole server as a Node request listener, which `supertest` drives. */
   app: RequestListener;
+  /** The same server as a web-standard `fetch`, which a client under test can be given. */
+  fetch: (request: globalThis.Request) => globalThis.Response | Promise<globalThis.Response>;
   auth: AuthServices;
   ring: SigningKeyRing;
   books: BookService;
@@ -88,7 +90,7 @@ export function createTestServer(
     auth_state: new LocalMemoryStore(),
     book_access: new LocalMemoryStore(),
   };
-  const { listener, auth, books, directory, aiJobs } = createApp({
+  const { app, listener, auth, books, directory, aiJobs } = createApp({
     config,
     stores,
     ring: () => ring,
@@ -96,7 +98,7 @@ export function createTestServer(
     now: () => clock.now,
     ...options,
   });
-  return { app: listener, auth, books, directory, aiJobs, ring, stores, clock };
+  return { app: listener, fetch: app.fetch, auth, books, directory, aiJobs, ring, stores, clock };
 }
 
 /**

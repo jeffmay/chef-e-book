@@ -1,6 +1,5 @@
 import type { ServerConfig } from "../config.ts";
-import { createDisabledRunner, type AiRunner } from "./aiRunner.ts";
-import { createOllamaRunner } from "./ollamaRunner.ts";
+import { createDisabledRunner, createOllamaRunner, type AiRunner } from "@recipe-book/ai";
 
 export type AiRunnerConfig = Readonly<
   Pick<

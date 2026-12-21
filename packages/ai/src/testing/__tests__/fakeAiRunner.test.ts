@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { organizeIngredients } from "../../ai/prompts/organizeIngredients.ts";
+import { organizeIngredients } from "../../prompts/organizeIngredients.ts";
 import { fakeRunner, organizeEveryItem } from "../fakeAiRunner.ts";
 
 describe("organizeEveryItem", () => {

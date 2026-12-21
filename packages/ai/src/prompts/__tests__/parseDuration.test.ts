@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseDurationSeconds } from "../prompts/parseDuration.ts";
+import { parseDurationSeconds } from "../parseDuration.ts";
 
 describe("parseDurationSeconds", () => {
   it.each([

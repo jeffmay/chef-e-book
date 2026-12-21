@@ -17,8 +17,8 @@ import {
 import { StartAiJobResponse, testUser } from "@recipe-book/shared";
 import request from "supertest";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { AiRunnerError } from "../../ai/aiRunner.ts";
-import { FAKE_ANSWER_TOKENS, FAKE_PROMPT_TOKENS, fakeRunner } from "../../testing/fakeAiRunner.ts";
+import { AiRunnerError } from "@recipe-book/ai";
+import { FAKE_ANSWER_TOKENS, FAKE_PROMPT_TOKENS, fakeRunner } from "@recipe-book/ai/testing";
 import {
   asUser,
   createAdminTestServer,

@@ -15,7 +15,7 @@ import {
   type AiRunner,
   type AiTrace,
   type GenerateObjectRequest,
-} from "./aiRunner.ts";
+} from "@recipe-book/ai";
 
 /**
  * The AI jobs with a step running on this instance, so an admin can stop one mid-step. Pausing and

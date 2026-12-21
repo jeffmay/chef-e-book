@@ -32,7 +32,7 @@ import {
 import type { ReadonlyDeep } from "type-fest";
 import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
-import { fakeRunner } from "../../testing/fakeAiRunner.ts";
+import { fakeRunner } from "@recipe-book/ai/testing";
 import { SoftAuthenticator } from "../../testing/softAuthenticator.ts";
 import {
   CLIENT_ID,
