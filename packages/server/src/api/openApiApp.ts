@@ -1,6 +1,6 @@
 import { type ContactDelivery, type Db } from "@recipe-book/admin";
 import type { RecipeExtractor } from "@recipe-book/shared";
-import type { AiRunner } from "../ai/aiRunner.ts";
+import type { AiRunner } from "@recipe-book/ai";
 import { createApp, type AppStores } from "../app.ts";
 import { openSigningKeyHolder, type SigningKeyHolder } from "../auth/signingKeyHolder.ts";
 import { loadAndPublishSigningKeys, signingKeyOptions } from "../auth/signingKeys.ts";

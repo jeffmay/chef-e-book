@@ -9,6 +9,7 @@ import {
 import { type } from "arktype";
 import type { Queryable } from "../db/db.ts";
 import { readRow, readRows } from "../db/rows.ts";
+import type { AiRequestId } from "../types/ids.ts";
 import { AiJobId, AiJobStepId, GroupId, GroupLicenseId, ServerUserId } from "../types/ids.ts";
 
 /** A job, with the names the console shows beside it. */
@@ -249,6 +250,62 @@ export async function finishAiJobStep(
     `UPDATE ai_jobs SET prompt_tokens = prompt_tokens + $2, answer_tokens = answer_tokens + $3,
        updated_at = $4 WHERE id = $1`,
     [jobId, outcome.prompt_tokens, outcome.answer_tokens, now],
+  );
+}
+
+/**
+ * Records a step that has already run (one a worker took), against the job and, when a worker ran
+ * it, its request, and adds its tokens to the job's. A job whose results were deleted keeps no text.
+ */
+export async function recordAiJobStep(
+  q: Queryable,
+  jobId: AiJobId,
+  requestId: AiRequestId | undefined,
+  step: {
+    model: string;
+    system: string;
+    prompt: string;
+    answer?: string | undefined;
+    error_reason?: string | undefined;
+    total_ms?: number | undefined;
+    load_ms?: number | undefined;
+    prompt_tokens: number;
+    answer_tokens: number;
+    started_at: number;
+    finished_at: number;
+  },
+): Promise<void> {
+  const id = randomId(AiJobStepId);
+  await q.query(
+    `INSERT INTO ai_job_steps (id, job_id, request_id, model, system, prompt, answer, error_reason,
+       total_ms, load_ms, prompt_tokens, answer_tokens, started_at, finished_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+    [
+      id,
+      jobId,
+      requestId ?? null,
+      step.model,
+      step.system,
+      step.prompt,
+      step.answer ?? null,
+      step.error_reason ?? null,
+      step.total_ms === undefined ? null : Math.round(step.total_ms),
+      step.load_ms === undefined ? null : Math.round(step.load_ms),
+      step.prompt_tokens,
+      step.answer_tokens,
+      step.started_at,
+      step.finished_at,
+    ],
+  );
+  await q.query(
+    `UPDATE ai_job_steps SET system = NULL, prompt = NULL, answer = NULL
+     WHERE id = $1 AND (SELECT results_deleted_at FROM ai_jobs WHERE id = $2) IS NOT NULL`,
+    [id, jobId],
+  );
+  await q.query(
+    `UPDATE ai_jobs SET prompt_tokens = prompt_tokens + $2, answer_tokens = answer_tokens + $3,
+       updated_at = $4 WHERE id = $1`,
+    [jobId, step.prompt_tokens, step.answer_tokens, step.finished_at],
   );
 }
 
