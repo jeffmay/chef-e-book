@@ -547,7 +547,22 @@ options)`: `console-login-username`, `console-login-address`, `link-codes`, `con
   and `getRequestListener`: by default the adapter swaps the global `Response` when it starts, and
   `RESPONSE_ALREADY_SENT` then depends on module load order and headers get written twice. A router
   that moves is a `Hono` instance mounted with `app.route` before the bridge, tested with
-  `app.request()`; the bridge and Express go when the last one moves.
+  `app.request()`; the bridge and Express go when the last one moves. Moved so far: `/.well-known`,
+  `/auth` (`createAuthRoutes`) and `/oauth` (`createOAuthRoutes`), mounted by `createApp`'s `routes`
+  option. A moved router reads its body with `readBody` (`http/readBody.ts`: JSON or form, `undefined`
+  for none, an error for JSON that does not parse; 10 MB by `bodyLimit`, which also applies to the
+  token endpoint's forms, where Express allowed 100 KB), answers with `c.json`, and turns a service's
+  numeric status into one `c.json` accepts with `errorStatus` (`http/errorStatus.ts`).
+- **Two forms of `authenticate` until Express goes.** The check is `authenticateRequest`
+  (`middleware/authenticateRequest.ts`), a pure function of the request's method, `Authorization`,
+  `Cookie`, `Origin` and `X-Chefe-User` headers that answers `ok`, `anonymous` or `refused` with a
+  status. `createAuthenticate` / `authOf` / `optionalAuthOf` (`middleware/requireUser.ts`) adapt it to
+  Express for the routers not yet moved; `createHonoAuthenticate` / `honoAuthOf` /
+  `optionalHonoAuthOf` (`middleware/honoAuth.ts`, a `Hono<AuthEnv>`) adapt it to Hono. A router that
+  moves swaps one for the other, and the Express pair is deleted last. The cookie functions
+  (`auth/cookies.ts`) take a Hono `Context` (the Hono `setCookie`/`deleteCookie`, with `Max-Age`
+  capped at 400 days, which Hono otherwise refuses, and an epoch `Expires` kept on clearing) and read
+  the `Cookie` header as a string.
 - **Storage namespaces** (`createDocumentStore(engine, namespace)`): `books` keeps its original
   layout (`./data/<id>.yjs`, Netlify `recipe-books`); `users`, `server_keys`, `book_access` and
   `auth_state` get `./data/<namespace>/` or a `chefe-<namespace>` Netlify store. Every store refuses

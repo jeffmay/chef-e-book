@@ -486,3 +486,48 @@ describe("syncing the user document", () => {
     expect(res.body.error).toBe("Invalid access token: token expired");
   });
 });
+
+describe("request bodies", () => {
+  it("answers 400 with a JSON error for a body that is not JSON", async () => {
+    const server = createTestServer();
+    for (const path of ["/auth/login/options", "/auth/register/options", "/oauth/token"]) {
+      const res = await request(server.app)
+        .post(path)
+        .set("Content-Type", "application/json")
+        .send("{oops")
+        .expect(400);
+      expect(JSON.stringify(res.body)).toContain("not valid JSON");
+    }
+  });
+
+  it("answers an OAuth error for a token request with no body", async () => {
+    const server = createTestServer();
+    const res = await request(server.app).post("/oauth/token").expect(400);
+    expect(res.body.error).toBe("invalid_request");
+    expect(res.headers["cache-control"]).toBe("no-store");
+  });
+
+  it("offers login options to a request with no body", async () => {
+    const server = createTestServer();
+    const res = await request(server.app).post("/auth/login/options").expect(200);
+    expect(res.body.login_id).toBeTruthy();
+  });
+
+  it("logs out a request with no body, clearing the cookies", async () => {
+    const server = createTestServer();
+    const res = await request(server.app).post("/oauth/logout").expect(204);
+    const raw = res.headers["set-cookie"];
+    const cleared: string[] = Array.isArray(raw) ? raw : [];
+    expect(cleared.some((c) => c.startsWith("chefe_rt=;"))).toBe(true);
+  });
+
+  it("lets the web app's origin read the answers, with its cookies", async () => {
+    const server = createTestServer();
+    const res = await request(server.app)
+      .post("/auth/login/options")
+      .set("Origin", WEB_ORIGIN)
+      .expect(200);
+    expect(res.headers["access-control-allow-origin"]).toBe(WEB_ORIGIN);
+    expect(res.headers["access-control-allow-credentials"]).toBe("true");
+  });
+});
