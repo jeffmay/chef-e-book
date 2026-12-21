@@ -19,6 +19,7 @@ import {
   type StoredGrant,
 } from "../serverUsers/serverUserRepository.ts";
 import type { GroupId, ServerUserId } from "../types/ids.ts";
+import type { AttemptLimiterFactory } from "./attemptLimiter.ts";
 import { html, type SafeHtml } from "./html.ts";
 import { errorPage } from "./layout.ts";
 import { clearSessionCookie, findSession, readCookie, SESSION_COOKIE } from "./sessions.ts";
@@ -42,6 +43,8 @@ export type AdminAppDependencies = {
   directory?: BookUserDirectory;
   /** The sync server's AI: stops a job's step in flight and lists loaded models. */
   jobControl?: AiJobControl;
+  /** Makes the login attempt limiters. Without it they count in this process's memory. */
+  limiter?: AttemptLimiterFactory;
 };
 
 /** The logged-in admin a request acts for. */

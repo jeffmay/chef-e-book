@@ -91,7 +91,7 @@ export function createOAuthRouter(services: AuthServices): Router {
       return oauthError(res, 401, "invalid_client", "Unknown client.");
     }
     if (body.grant_type === "authorization_code") {
-      const userId = services.codes.redeem(body.code, body.client_id, body.code_verifier);
+      const userId = await services.codes.redeem(body.code, body.client_id, body.code_verifier);
       if (userId === undefined) {
         return oauthError(res, 400, "invalid_grant", "The code is not valid for this verifier.");
       }

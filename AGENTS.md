@@ -318,8 +318,9 @@ target)` is the highest role among the grants that reach a `PermissionTarget` (a
     session yet, so they use `allowChangeBeforeLogin`, the origin check alone (a form posted from
     another site carries that site's `Origin`, and none is refused).
   - **Login** (`pages/loginPages.ts`): username, password and a TOTP code, each code once
-    (`useTotpStep`); every failure gives the same answer, and `AttemptLimiter` locks a username after
-    5 failures and an address after 20, for 15 minutes (in memory, per instance). The address is
+    (`useTotpStep`); every failure gives the same answer, and an `AttemptLimiter` (`console-login-username`,
+    `console-login-address`, from `AdminAppDependencies.limiter`, memory by default) locks a username after
+    5 failures and an address after 20, for 15 minutes (in memory, per instance, until a shared one is injected). The address is
     the one `X-Forwarded-For` gives through the proxies `ADMIN_TRUST_PROXY` lists (`loopback` by
     default; `TrustProxy` in `web/trustProxy.ts` checks it), so behind a proxy it does not list
     every admin shares one address. `/setup/:token`
@@ -483,8 +484,39 @@ Bearer` or the cookies, checks the token against the server's clock, and stores 
   `GET /:id/access` (members), `POST /:id/requests` `{ role }` (one per user, the latest wins),
   `POST /:id/requests/:rid/approve` `{ role? }` and `PUT|DELETE /:id/members/:uid` (owners; a member may
   also leave), `DELETE /:id/requests/:rid` (an owner, or the requester). A book always keeps an owner.
-- Challenges, pending joins and codes live in memory (`EphemeralStore`), so a login must finish on the
-  instance that started it.
+- Challenges, pending joins and codes are `EphemeralStore`s from `Coordination` (see Coordination), which
+  today live in memory, so a login must finish on the instance that started it. Joining `put`s a
+  verified registration back rather than changing it in place, which restarts its `CEREMONY_TTL_MS`.
+
+### Coordination (`packages/server/src/coordination/`)
+
+The first step toward several server instances. State that must be shared sits behind interfaces, each
+with an in-memory implementation that is today's behavior, and `createApp({ coordination? })` /
+`createAuthServices(…, coordination)` inject one `Coordination` (default `createMemoryCoordination(now)`;
+`startServer` also hands its `limiter` to the admin console). No shared implementation exists yet.
+
+- `KeyedLock` (`run(key, work)`, `MemoryKeyedLock`): serial per key, parallel across keys, a failure does
+  not poison the key, distinct keys may be nested (the user lock, then `USERNAMES_LOCK`), a key is not
+  re-entrant. `Coordination.locks(namespace)`: `users`, `device-requests`, `refresh-tokens`, `books`,
+  `book-access-index`.
+- `EphemeralStore<T>` (async `put`/`peek`/`take`, `MemoryEphemeralStore`): `take` is atomic and
+  single-use; expired values read as absent. `Coordination.ephemeral(namespace, codec)`: `auth-codes`,
+  `registrations`, `logins`. A `Codec<T>` (`encode` to a string, `decode` to the value or `undefined`,
+  never throwing; `jsonCodec`) is what a shared store would write, so values must survive it: the codecs
+  live beside the types (`AuthorizationCodeCodec` in `auth/oauth.ts`, `PendingRegistrationCodec`, whose
+  `state` bytes are base64url, and `LoginChallengeCodec` in `auth/services.ts`). A namespace is bound to
+  its first codec. Code must not change a value it got from `peek`: `put` it again.
+- `AttemptLimiter` (async `blocked`/`fail`/`reset`, `MemoryAttemptLimiter`, `AttemptLimiterFactory`) lives
+  in `packages/admin` (the server depends on admin, not the reverse). `Coordination.limiter(namespace,
+options)`: `console-login-username`, `console-login-address`, `link-codes`, `contact-code-sends`.
+- Repositories and services (`UserRepository`, `DeviceRequestStore`, `RefreshTokens`, `BookService`,
+  `BookAccessRepository`, `AuthorizationCodes`) take their lock or store as an optional trailing
+  constructor parameter defaulting to memory, so tests need not pass one; production wiring always does.
+- Each interface has a contract suite run with `describe.each` over its implementations
+  (`coordination/__tests__/keyedLockContract.test.ts`, `ephemeralStoreContract.test.ts`, and
+  `admin/src/web/__tests__/attemptLimiterContract.test.ts`): a shared implementation is added to the list
+  and must pass it. `auth/__tests__/sharedCoordination.test.ts` runs two `createAuthServices` over one
+  `Coordination`.
 - Settings: `REFRESH_TOKEN_TTL_DAYS` (30), `WEBAUTHN_RP_ID` (the web app's domain), `WEBAUTHN_RP_NAME`,
   `OAUTH_CLIENT_ID` (`chefe-web`), `COOKIE_SAME_SITE` (`lax`; `none` across sites). Ceremonies must come
   from one of `CORS_ORIGINS`.
