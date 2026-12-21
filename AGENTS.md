@@ -181,7 +181,7 @@ The sync server runs a local language model through Ollama (`packages/server/src
 - `createAiRunner(config)` picks `createOllamaRunner` or `createDisabledRunner` (`AI_ENGINE=none`). The Ollama runner caps concurrency, times out, and asks once more after a malformed answer.
 - `createAiRouter(runner, jobs?)` (`routes/ai.ts`) serves `GET /ai/status` and the two steps. Failures answer by reason (`FAILURE_STATUS`: 503 for the model, 409 `paused`/`stopped`, 403 `unlicensed`, 429 `over_limit`). Tests use `testing/fakeAiRunner.ts` (`fakeRunner(reply)`, traced like Ollama).
 - **AI jobs** (with an admin database, which `createApp` always passes): `POST /ai/jobs` (`StartAiJobRequest` in `shared/src/ai/aiJobs.ts`: `kind`, `book_id`, `book_name?`, `group_id?`) starts a job for the logged-in book user under a running license (`admitAiJob` in `admin/src/jobs/admitAiJob.ts`: their server user's groups, the first with a limit left), answering `{ job_id, group_name, license_name }`; `POST /ai/jobs/:id/finish { failed? }` ends it. A step names its `job_id` and runs through `tracedRunner` (`ai/aiJobs.ts`), which refuses it unless the job is `running` and its license has tokens left (`stepRefusal`), records it (`ai_job_steps`: system prompt, prompt, model, answer or `error_reason`, timings, tokens, which add up on the job), and registers an `AbortController` with `AiJobRegistry` so an admin's Stop aborts it in flight. Pause and stop are stored in the database (`applyAiJobEvent`), so every instance follows at the next step. A job is admitted and created in one transaction that holds an advisory lock on each group `admitAiJob` looks at, so jobs started at once cannot both take a group's last job or slot. The token limit is soft: it is checked before each step and counted after, so steps already running finish (a failed step counts what the model reported using). With `AI_REQUIRE_LICENSE` (the default) a step without a job, or a job without a license, gets 403 `unlicensed`; without it, steps run untraced and jobs may start unlicensed. Every hour `index.ts` runs `sweepAiJobs`: a job untouched for `AI_JOB_IDLE_MS` (10 minutes) is marked done, and prompts and answers older than `AI_JOB_RETENTION_DAYS` (30) are cleared (what they used is kept).
-- `middleware/cors.ts` allows only the `CORS_ORIGINS` web origins. It is not authentication (see Server Authentication).
+- `middleware/cors.ts` (a Hono middleware) allows only the `CORS_ORIGINS` web origins. It is not authentication (see Server Authentication).
 - The request and response shapes both sides validate live in `packages/shared/src/ai/`.
 - **The web app runs AI on one of the user's linked servers**, through that server's `UserServerApi` (its session cookies, `X-Chefe-User`, one refresh on 401; `aiStatus`, `startAiJob`, `finishAiJob`, `organizeIngredients`, `interpretInstructions`, each taking an `AbortSignal`). `serverAi(api)` (`server/serverAiClient.ts`) wraps it as a `ServerAi` whose calls never reject: each returns a `ServerResult` whose failure carries the server's `AiFailureReason` (or `logged_out` for a 401, `invalid_output` for an answer it cannot read). `useAiServers()` gives the linked servers and `aiFor(server)` (none outside a signed-in shell; `LinkedServersStore.apiFor` underneath). `useServerAiStatus(aiServers)` gives one `AiServerChoice` per server (`checking | ready | unusable` with the reason, which the import dialog shows after the server's name, so `besideServerName` turns this app's own "<server> could not be reached: …" or "<server> answered 502." into "It …" and logs the detail): `/ai/status` (which says `jobs` and `license_required`) and, when a license is required, the server user's licenses; `recheck` asks again and is absent with no linked server. `VITE_SERVER_URL` is now only the default address in the link form.
 - **AI requests go to one linked server** (every server is still synced with). The choice is
@@ -534,6 +534,20 @@ options)`: `console-login-username`, `console-login-address`, `link-codes`, `con
 - `GET /.well-known/jwks.json` (`routes/wellKnown.ts`) publishes the public keys (`kty: "AKP"`).
 - Settings: `PUBLIC_URL` (the server's own address: token `iss`/`aud`; must not change once in use),
   `ACCESS_TOKEN_TTL_SECONDS` (3600), `TOKEN_KEY_ROTATION_DAYS` (90).
+- **Moving to Hono** (`http/createHttpApp.ts`, `docs/serverless-plan.md` PR 2): the server's HTTP app is
+  a Hono app (web-standard `Request` → `Response`, so the same routes can run on Node, Deno and
+  Netlify). `createApp` returns `app` (the Hono app, `HttpApp`) and `listener` (a Node request
+  listener, which `supertest` and `http.createServer` take; `TestServer.app` is this listener).
+  `startServer` serves `app.fetch` with `@hono/node-server`. CORS and `/.well-known` are Hono; every
+  other path goes through `bridgeToLegacy` to an Express app that still holds the routers not yet
+  moved (`createApp` builds it as `legacy`). The bridge writes CORS's headers onto the Node response,
+  runs Express on the raw `incoming`/`outgoing`, waits for the response to close and returns
+  `RESPONSE_ALREADY_SENT`, so it works only behind the Node adapter (`app.request()` in a test gets a
+  500 for those paths). Always pass `NODE_ADAPTER_OPTIONS` (`overrideGlobalObjects: false`) to `serve`
+  and `getRequestListener`: by default the adapter swaps the global `Response` when it starts, and
+  `RESPONSE_ALREADY_SENT` then depends on module load order and headers get written twice. A router
+  that moves is a `Hono` instance mounted with `app.route` before the bridge, tested with
+  `app.request()`; the bridge and Express go when the last one moves.
 - **Storage namespaces** (`createDocumentStore(engine, namespace)`): `books` keeps its original
   layout (`./data/<id>.yjs`, Netlify `recipe-books`); `users`, `server_keys`, `book_access` and
   `auth_state` get `./data/<namespace>/` or a `chefe-<namespace>` Netlify store. Every store refuses
