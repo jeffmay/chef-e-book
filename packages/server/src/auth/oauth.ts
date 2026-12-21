@@ -2,8 +2,10 @@ import { randomBytes } from "@noble/hashes/utils.js";
 import { Companion, pkceChallenge, toBase64Url, UserId } from "@recipe-book/shared";
 import { type } from "arktype";
 import type { DocumentStore } from "../storage/types.ts";
-import { EphemeralStore } from "./ephemeral.ts";
-import { KeyedMutex } from "./keyedMutex.ts";
+import { createMemoryCoordination } from "../coordination/coordination.ts";
+import type { EphemeralStore } from "../coordination/ephemeralStore.ts";
+import { jsonCodec, type Codec } from "../coordination/codec.ts";
+import type { KeyedLock } from "../coordination/keyedLock.ts";
 import { hashedKey, loadJson, saveJson } from "./storeKeys.ts";
 
 const CODE_TTL_MS = 60_000;
@@ -25,19 +27,35 @@ const CodeVerifier = type(/^[A-Za-z0-9._~-]{43,128}$/);
 /** The S256 challenge for a verifier; the web app computes it with the same shared function. */
 export { pkceChallenge };
 
-type AuthorizationCode = { user_id: UserId; client_id: string; code_challenge: string };
+const AuthorizationCode = Companion(
+  "AuthorizationCode",
+  type({ user_id: UserId.type, client_id: "string > 0", code_challenge: "string > 0" }),
+);
+type AuthorizationCode = typeof AuthorizationCode.type.infer;
+
+/** How an authorization code is written to a shared store. */
+export const AuthorizationCodeCodec: Codec<AuthorizationCode> = jsonCodec((value) => {
+  const code = AuthorizationCode.type(value);
+  return code instanceof type.errors ? undefined : code;
+});
 
 /** Single-use authorization codes, bound to the PKCE challenge of the login that earned them. */
 export class AuthorizationCodes {
   private readonly codes: EphemeralStore<AuthorizationCode>;
 
-  constructor(now?: () => number) {
-    this.codes = new EphemeralStore(now);
+  constructor(
+    now?: () => number,
+    codes: EphemeralStore<AuthorizationCode> = createMemoryCoordination(now).ephemeral(
+      "auth-codes",
+      AuthorizationCodeCodec,
+    ),
+  ) {
+    this.codes = codes;
   }
 
-  issue(userId: UserId, pkce: PkceRequest): string {
+  async issue(userId: UserId, pkce: PkceRequest): Promise<string> {
     const code = toBase64Url(randomBytes(32));
-    this.codes.put(
+    await this.codes.put(
       code,
       { user_id: userId, client_id: pkce.client_id, code_challenge: pkce.code_challenge },
       CODE_TTL_MS,
@@ -46,8 +64,8 @@ export class AuthorizationCodes {
   }
 
   /** The user a code was issued to, when the client and verifier match. The code is spent either way. */
-  redeem(code: string, clientId: string, verifier: string): UserId | undefined {
-    const entry = this.codes.take(code);
+  async redeem(code: string, clientId: string, verifier: string): Promise<UserId | undefined> {
+    const entry = await this.codes.take(code);
     if (entry === undefined || entry.client_id !== clientId) return undefined;
     if (CodeVerifier(verifier) instanceof type.errors) return undefined;
     return pkceChallenge(verifier) === entry.code_challenge ? entry.user_id : undefined;
@@ -67,9 +85,15 @@ export class RefreshTokens {
   private readonly store: DocumentStore;
   private readonly ttlMs: number;
   private readonly now: () => number;
-  private readonly locks = new KeyedMutex();
+  private readonly locks: KeyedLock;
 
-  constructor(store: DocumentStore, ttlMs: number, now: () => number = Date.now) {
+  constructor(
+    store: DocumentStore,
+    ttlMs: number,
+    now: () => number = Date.now,
+    locks: KeyedLock = createMemoryCoordination(now).locks("refresh-tokens"),
+  ) {
+    this.locks = locks;
     this.store = store;
     this.ttlMs = ttlMs;
     this.now = now;
