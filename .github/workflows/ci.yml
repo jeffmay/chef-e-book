@@ -87,7 +87,12 @@ jobs:
             npm run format
           else
             # only run prettier on the files that have changed
-            npx prettier -u --write $(git diff --name-only --diff-filter=d -z origin/main...HEAD | xargs -0)
+            # (prettier refuses a symbolic link named on the command line, so those are left out)
+            git diff --name-only --diff-filter=d -z origin/main...HEAD |
+              while IFS= read -r -d '' file; do
+                [ -L "$file" ] || printf '%s\0' "$file"
+              done |
+              xargs -0 --no-run-if-empty npx prettier -u --write
           fi
           if ! git diff --exit-code --quiet; then
             echo "::error::Code is not formatted. Run 'npm run format' locally and commit the changes."
