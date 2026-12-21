@@ -174,3 +174,50 @@ export async function markStaleWorkersDown(q: Queryable, staleBefore: number): P
   );
   return result.affected;
 }
+
+/**
+ * The worker a new request for `model` should wait for: one that is up, not disabled, serves the
+ * model and has sent a heartbeat since `staleBefore`; preferring one that already has the model in
+ * memory (no load time), then the one with the least work per slot. `undefined` when none is
+ * available.
+ */
+export async function pickPreferredWorker(
+  q: Queryable,
+  model: string,
+  staleBefore: number,
+): Promise<AiWorkerId | undefined> {
+  const result = await q.query(
+    `SELECT w.id FROM ai_workers w
+     WHERE w.status = 'up' AND w.disabled_at IS NULL AND w.last_heartbeat_at >= $2
+       AND w.models @> jsonb_build_array($1::text)
+     ORDER BY (w.loaded_models @> jsonb_build_array($1::text)) DESC,
+       (SELECT count(*) FROM ai_requests r
+        WHERE r.state IN ('queued', 'running')
+          AND (r.claimed_by = w.id OR r.preferred_worker_id = w.id))::float
+         / w.max_concurrency ASC,
+       w.id
+     LIMIT 1`,
+    [model, staleBefore],
+  );
+  return readRow(Companion("PickedWorker", type({ id: AiWorkerId.type })), result.rows)?.id;
+}
+
+/** The models of the workers that are up now and the models they hold in memory. */
+export async function liveWorkerModels(
+  q: Queryable,
+  staleBefore: number,
+): Promise<{ models: string[]; loaded: string[] }> {
+  const result = await q.query(
+    `SELECT models, loaded_models FROM ai_workers
+     WHERE status = 'up' AND disabled_at IS NULL AND last_heartbeat_at >= $1`,
+    [staleBefore],
+  );
+  const rows = readRows(
+    Companion("LiveWorker", type({ models: "string[]", loaded_models: "string[]" })),
+    result.rows,
+  );
+  return {
+    models: [...new Set(rows.flatMap((row) => row.models))].sort(),
+    loaded: [...new Set(rows.flatMap((row) => row.loaded_models))].sort(),
+  };
+}

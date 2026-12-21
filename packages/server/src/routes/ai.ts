@@ -3,13 +3,23 @@ import {
   AiJobId,
   createAiJob,
   type Db,
+  type AiJob,
+  AiRequestId,
+  enqueueAiRequest,
+  failAiRequest,
   getAiJob,
+  getAiRequest,
   getBookUser,
   GroupId,
   applyAiJobEvent,
+  pickPreferredWorker,
+  stepRefusal,
+  WORKER_STALE_MS,
 } from "@recipe-book/admin";
 import {
   type AiFailureReason,
+  type AiRequestStatus,
+  type EnqueuedAiRequest,
   FinishAiJobRequest,
   InterpretInstructionsRequest,
   OrganizeIngredientsRequest,
@@ -21,7 +31,7 @@ import { isInvalid, validate } from "@recipe-book/shared/src/yjs/validation.ts";
 import { type } from "arktype";
 import { Hono, type Context } from "hono";
 import type { ReadonlyDeep } from "type-fest";
-import { type AiJobRegistry, tracedRunner } from "../ai/aiJobs.ts";
+import { type AiJobRegistry, stateRefusal, tracedRunner } from "../ai/aiJobs.ts";
 import {
   AiRunnerError,
   type AiRunner,
@@ -78,6 +88,11 @@ export type AiJobOptions = {
   auth: ReadonlyDeep<RequireUserOptions>;
   /** Whether a step needs a job under a running license (`AI_REQUIRE_LICENSE`). */
   requireLicense: boolean;
+  /**
+   * `AI_ENGINE=workers`: the two steps queue the request for an AI worker and answer 202, and
+   * `GET /ai/requests/:id` says where it is. Otherwise they run the model and wait for it.
+   */
+  queued?: boolean;
   now: () => number;
 };
 
@@ -104,6 +119,15 @@ export function createAiRoutes(runner: AiRunner, jobs?: AiJobOptions): Hono<Auth
    * The runner a step uses, or the response refusing it. Without `jobs`: the plain one, open and
    * untraced, as before licenses.
    */
+  /** With queued AI, what the two steps do instead of running the model. */
+  let queueStep:
+    | ((
+        c: Context<AuthEnv>,
+        kind: AiJob["kind"],
+        body: object & { job_id?: string | undefined },
+      ) => Promise<Response>)
+    | undefined;
+
   let runnerFor = async (
     _c: Context<AuthEnv>,
     _jobId: string | undefined,
@@ -114,7 +138,14 @@ export function createAiRoutes(runner: AiRunner, jobs?: AiJobOptions): Hono<Auth
   if (jobs !== undefined) {
     const options = jobs;
     // Workers pull from the queue with a secret of their own, not a user's session
-    routes.route("/worker", createAiWorkerRoutes({ db: options.db, now: options.now }));
+    routes.route(
+      "/worker",
+      createAiWorkerRoutes({
+        db: options.db,
+        now: options.now,
+        requireLicense: options.requireLicense,
+      }),
+    );
     const required = createAuthenticate(options.auth, true);
     const optional = createAuthenticate(options.auth, false);
 
@@ -222,6 +253,99 @@ export function createAiRoutes(runner: AiRunner, jobs?: AiJobOptions): Hono<Auth
     };
 
     runnerFor = stepRunner;
+
+    /**
+     * With `queued`: checks the job and the license, picks the worker that should run the request
+     * and queues it, answering 202. Without a worker up for the model, it fails now (503) rather than
+     * wait.
+     */
+    async function enqueue(
+      c: Context<AuthEnv>,
+      kind: AiJob["kind"],
+      body: object & { job_id?: string | undefined },
+    ): Promise<Response> {
+      if (body.job_id === undefined) {
+        return options.requireLicense
+          ? c.json({ error: NEEDS_JOB, reason: "unlicensed" }, 403)
+          : c.json({ error: "Queued AI requests need a job (POST /ai/jobs)." }, 400);
+      }
+      const auth = optionalAuthOf(c);
+      if (auth === undefined) return c.json({ error: "Log in to this server first." }, 401);
+      const owned = await ownJob(c, auth.user_id, body.job_id);
+      if ("refusal" in owned) return owned.refusal;
+      const { job } = owned;
+      const now = options.now();
+      const refused = stateRefusal(job);
+      if (refused !== undefined) {
+        return c.json(
+          { error: refused.message, reason: refused.reason },
+          FAILURE_STATUS[refused.reason],
+        );
+      }
+      if (job.license_id !== null || options.requireLicense) {
+        const limit = await stepRefusal(options.db, job, now);
+        if (limit !== undefined) {
+          return c.json(
+            { error: limit.message, reason: limit.reason },
+            FAILURE_STATUS[limit.reason],
+          );
+        }
+      }
+      const preferred = await pickPreferredWorker(options.db, job.model, now - WORKER_STALE_MS);
+      if (preferred === undefined) {
+        return c.json(
+          { error: `No AI worker is running for ${job.model}.`, reason: "unavailable" },
+          FAILURE_STATUS.unavailable,
+        );
+      }
+      const request = await enqueueAiRequest(
+        options.db,
+        { job_id: job.id, kind, payload: body, model: job.model, preferred_worker_id: preferred },
+        now,
+      );
+      const reply: EnqueuedAiRequest = { request_id: request.id, state: "queued" };
+      return c.json(reply, 202);
+    }
+
+    queueStep = options.queued === true ? enqueue : undefined;
+
+    if (options.queued === true) {
+      routes.get("/requests/:id", required, async (c) => {
+        const id = AiRequestId.type(c.req.param("id"));
+        const request = id instanceof type.errors ? undefined : await getAiRequest(options.db, id);
+        const owned =
+          request === undefined ? undefined : await ownJob(c, authOf(c).user_id, request.job_id);
+        if (request === undefined || owned === undefined || "refusal" in owned) {
+          return c.json({ error: "You have no such AI request here." }, 404);
+        }
+        let current = request;
+        // A request waiting on a job that an admin has since paused or stopped will not be handed
+        // out: end it, so the app is told (and may ask again after a resume)
+        if (current.state === "queued") {
+          const halted = stateRefusal(owned.job);
+          if (halted !== undefined) {
+            await failAiRequest(
+              options.db,
+              current.id,
+              halted.reason,
+              halted.message,
+              options.now(),
+            );
+            current = (await getAiRequest(options.db, current.id)) ?? current;
+          }
+        }
+        const status: AiRequestStatus = {
+          id: current.id,
+          state: current.state,
+          ...(current.state === "done" && current.answer !== null && { answer: current.answer }),
+          ...(current.state === "failed" && {
+            reason: current.error_reason ?? "unavailable",
+            error: current.error_message ?? "The AI request failed.",
+          }),
+        };
+        return c.json(status);
+      });
+    }
   }
 
   routes.post("/organize-ingredients", async (c) => {
@@ -229,6 +353,7 @@ export function createAiRoutes(runner: AiRunner, jobs?: AiJobOptions): Hono<Auth
     if (!read.ok) return c.json({ error: read.error }, read.status);
     const body = validate(OrganizeIngredientsRequest, read.body);
     if (isInvalid(body)) return c.json({ error: body.errors.summary }, 400);
+    if (queueStep !== undefined) return queueStep(c, "organize_ingredients", body);
     const step = await runnerFor(c, body.job_id);
     if ("refusal" in step) return step.refusal;
     return answer(c, (signal) => organizeIngredients(step.runner, body.items, signal));
@@ -239,6 +364,7 @@ export function createAiRoutes(runner: AiRunner, jobs?: AiJobOptions): Hono<Auth
     if (!read.ok) return c.json({ error: read.error }, read.status);
     const body = validate(InterpretInstructionsRequest, read.body);
     if (isInvalid(body)) return c.json({ error: body.errors.summary }, 400);
+    if (queueStep !== undefined) return queueStep(c, "interpret_instructions", body);
     const step = await runnerFor(c, body.job_id);
     if ("refusal" in step) return step.refusal;
     return answer(c, (signal) => interpretRecipe(step.runner, body, signal));
