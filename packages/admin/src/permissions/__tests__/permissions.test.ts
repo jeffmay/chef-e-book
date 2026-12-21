@@ -46,6 +46,17 @@ function grantee(id: ServerUserId, held: Grant[] = [], isBootstrap = false): Gra
 }
 
 describe("roleOn", () => {
+  it("keeps the AI workers to maintainers (to see) and owners (to change), on `*` only", () => {
+    const global = { kind: "global" } as const;
+    expect(can(grants("monitor/*"), "view_workers", global)).toBe(false);
+    expect(can(grants("maintainer/*"), "view_workers", global)).toBe(true);
+    expect(can(grants("maintainer/*"), "manage_workers", global)).toBe(false);
+    expect(can(grants("manager/*"), "manage_workers", global)).toBe(false);
+    expect(can(grants("owner/*"), "manage_workers", global)).toBe(true);
+    // A group's owner owns no part of the infrastructure
+    expect(can(grants(`owner/group:${FAMILY}`), "manage_workers", global)).toBe(false);
+  });
+
   it("gives monitor/* read access to every user, group and job", () => {
     const held = grants("monitor/*");
 

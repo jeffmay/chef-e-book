@@ -1,0 +1,176 @@
+import { Companion, randomId } from "@recipe-book/shared";
+import { type } from "arktype";
+import type { Queryable } from "../db/db.ts";
+import { readRow, readRows } from "../db/rows.ts";
+import { AiWorkerId } from "../types/ids.ts";
+import { hashToken, newToken } from "../web/sessions.ts";
+
+/** A worker's secret starts with this, so a leaked one is recognised for what it is. */
+export const WORKER_SECRET_PREFIX = "aiw_";
+
+/**
+ * A worker that runs AI requests next to a model server. `secret_hash` is never part of it: the
+ * secret is shown once, when it is made or rotated.
+ */
+export const AiWorker = Companion(
+  "AiWorker",
+  type({
+    id: AiWorkerId.type,
+    name: "string",
+    /** The models it can run. */
+    models: "string[]",
+    max_concurrency: "number.integer >= 1",
+    status: "'up' | 'down'",
+    /** What its model server last reported holding in memory. */
+    loaded_models: "string[]",
+    last_heartbeat_at: "number.epoch | null",
+    disabled_at: "number.epoch | null",
+    created_at: "number.epoch",
+    secret_rotated_at: "number.epoch",
+  }),
+);
+export type AiWorker = typeof AiWorker.type.infer;
+
+/** The editable part of a worker. */
+export type AiWorkerFields = {
+  name: string;
+  models: readonly string[];
+  max_concurrency: number;
+};
+
+const COLUMNS = `id, name, models, max_concurrency, status, loaded_models, last_heartbeat_at,
+  disabled_at, created_at, secret_rotated_at`;
+
+function newSecret(): string {
+  return WORKER_SECRET_PREFIX + newToken();
+}
+
+/**
+ * Makes a worker, down until its first heartbeat. Returns it with its secret (only the hash is
+ * kept), or `undefined` when the name is taken.
+ */
+export async function createAiWorker(
+  q: Queryable,
+  fields: AiWorkerFields,
+  now: number,
+): Promise<{ worker: AiWorker; secret: string } | undefined> {
+  const secret = newSecret();
+  const result = await q.query(
+    `INSERT INTO ai_workers (id, name, secret_hash, models, max_concurrency, created_at, secret_rotated_at)
+     VALUES ($1, $2, $3, $4::jsonb, $5, $6, $6) ON CONFLICT (name) DO NOTHING RETURNING ${COLUMNS}`,
+    [
+      randomId(AiWorkerId),
+      fields.name,
+      hashToken(secret),
+      JSON.stringify(fields.models),
+      fields.max_concurrency,
+      now,
+    ],
+  );
+  const worker = readRow(AiWorker, result.rows);
+  return worker === undefined ? undefined : { worker, secret };
+}
+
+export async function getAiWorker(q: Queryable, id: AiWorkerId): Promise<AiWorker | undefined> {
+  const result = await q.query(`SELECT ${COLUMNS} FROM ai_workers WHERE id = $1`, [id]);
+  return readRow(AiWorker, result.rows);
+}
+
+/** Every worker by name. */
+export async function listAiWorkers(q: Queryable): Promise<AiWorker[]> {
+  const result = await q.query(`SELECT ${COLUMNS} FROM ai_workers ORDER BY name`);
+  return readRows(AiWorker, result.rows);
+}
+
+/**
+ * The worker a secret belongs to, or `undefined` for an unknown secret or a disabled worker (a
+ * disabled worker cannot tell itself from one that never existed).
+ */
+export async function authenticateAiWorker(
+  q: Queryable,
+  secret: string,
+): Promise<AiWorker | undefined> {
+  if (!secret.startsWith(WORKER_SECRET_PREFIX)) return undefined;
+  const result = await q.query(
+    `SELECT ${COLUMNS} FROM ai_workers WHERE secret_hash = $1 AND disabled_at IS NULL`,
+    [hashToken(secret)],
+  );
+  return readRow(AiWorker, result.rows);
+}
+
+/** Changes a worker's name, models and concurrency. False when there is none or the name is taken. */
+export async function updateAiWorker(
+  q: Queryable,
+  id: AiWorkerId,
+  fields: AiWorkerFields,
+): Promise<boolean> {
+  const taken = await q.query("SELECT id FROM ai_workers WHERE name = $1 AND id <> $2", [
+    fields.name,
+    id,
+  ]);
+  if (taken.rows.length > 0) return false;
+  const result = await q.query(
+    "UPDATE ai_workers SET name = $2, models = $3::jsonb, max_concurrency = $4 WHERE id = $1",
+    [id, fields.name, JSON.stringify(fields.models), fields.max_concurrency],
+  );
+  return result.affected === 1;
+}
+
+/**
+ * Makes a new secret, which stops the old one working at once. Returns it, or `undefined` when
+ * there is no such worker.
+ */
+export async function rotateAiWorkerSecret(
+  q: Queryable,
+  id: AiWorkerId,
+  now: number,
+): Promise<string | undefined> {
+  const secret = newSecret();
+  const result = await q.query(
+    "UPDATE ai_workers SET secret_hash = $2, secret_rotated_at = $3 WHERE id = $1",
+    [id, hashToken(secret), now],
+  );
+  return result.affected === 1 ? secret : undefined;
+}
+
+/**
+ * Disables a worker (`disabledAt`) or enables it (`null`). Disabling also marks it down, so what it
+ * was running can be taken over without waiting for a heartbeat to lapse.
+ */
+export async function setAiWorkerDisabled(
+  q: Queryable,
+  id: AiWorkerId,
+  disabledAt: number | null,
+): Promise<boolean> {
+  const result = await q.query(
+    `UPDATE ai_workers SET disabled_at = $2,
+       status = CASE WHEN $2::bigint IS NULL THEN status ELSE 'down' END WHERE id = $1`,
+    [id, disabledAt],
+  );
+  return result.affected === 1;
+}
+
+/** Records a heartbeat: the worker is up and holds `loadedModels`. False for none or a disabled one. */
+export async function recordWorkerHeartbeat(
+  q: Queryable,
+  id: AiWorkerId,
+  loadedModels: readonly string[],
+  now: number,
+): Promise<boolean> {
+  const result = await q.query(
+    `UPDATE ai_workers SET status = 'up', loaded_models = $2::jsonb, last_heartbeat_at = $3
+     WHERE id = $1 AND disabled_at IS NULL`,
+    [id, JSON.stringify(loadedModels), now],
+  );
+  return result.affected === 1;
+}
+
+/** Marks every up worker whose last heartbeat is before `staleBefore` down. Returns how many. */
+export async function markStaleWorkersDown(q: Queryable, staleBefore: number): Promise<number> {
+  const result = await q.query(
+    `UPDATE ai_workers SET status = 'down'
+     WHERE status = 'up' AND (last_heartbeat_at IS NULL OR last_heartbeat_at < $1)`,
+    [staleBefore],
+  );
+  return result.affected;
+}

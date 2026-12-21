@@ -263,6 +263,9 @@ export async function aiJobSteps(q: Queryable, jobId: AiJobId): Promise<AiJobSte
   return readRows(AiJobStep, result.rows);
 }
 
+/** What a queued request carries is the job's prompts and answers too: cleared with them. */
+const CLEAR_REQUEST_TEXT = "UPDATE ai_requests SET payload = '{}'::jsonb, answer = NULL";
+
 /** Deletes a job's prompts and answers, keeping what it used. False when there is no such job. */
 export async function deleteAiJobResults(
   q: Queryable,
@@ -277,6 +280,7 @@ export async function deleteAiJobResults(
     "UPDATE ai_job_steps SET system = NULL, prompt = NULL, answer = NULL WHERE job_id = $1",
     [jobId],
   );
+  await q.query(CLEAR_REQUEST_TEXT + " WHERE job_id = $1", [jobId]);
   return result.affected === 1;
 }
 
@@ -341,6 +345,11 @@ export async function sweepAiJobs(
     `UPDATE ai_job_steps SET system = NULL, prompt = NULL, answer = NULL
      WHERE job_id IN (SELECT id FROM ai_jobs WHERE results_deleted_at IS NOT NULL)
        AND (system IS NOT NULL OR prompt IS NOT NULL OR answer IS NOT NULL)`,
+  );
+  await q.query(
+    `${CLEAR_REQUEST_TEXT}
+     WHERE job_id IN (SELECT id FROM ai_jobs WHERE results_deleted_at IS NOT NULL)
+       AND (payload <> '{}'::jsonb OR answer IS NOT NULL)`,
   );
   return { finished: finished.affected, cleared: cleared.affected };
 }

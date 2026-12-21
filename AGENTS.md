@@ -390,6 +390,28 @@ target)` is the highest role among the grants that reach a `PermissionTarget` (a
   reached through its group and its server user (`PermissionTarget` `job`), so a job with
   neither only `*` reaches. Every change is audited (`ai_job_paused`, `ai_job_resumed`,
   `ai_job_stopped`, `ai_job_results_deleted`).
+- **AI queue data model** (`workers/`, `migrations/0003_ai_queue.sql`, `docs/serverless-plan.md` PR 9;
+  the worker, the claim and the web side are PRs 10 to 12, so nothing reads the queue yet):
+  - `ai_workers` (`aiWorkers.ts`, `AiWorker`): `name` (unique), `models`, `max_concurrency`,
+    `status` (`up | down`, down until the first heartbeat), `loaded_models`, `last_heartbeat_at`,
+    `disabled_at`. The secret is `aiw_` + 256 random bits, shown once by `createAiWorker` /
+    `rotateAiWorkerSecret`; only its SHA-256 is kept (`authenticateAiWorker` finds a worker by it and
+    refuses a disabled one as if it were unknown). `recordWorkerHeartbeat` sets it up (not for a
+    disabled one), `markStaleWorkersDown(staleBefore)` is what the scheduled sweep will call, and
+    disabling marks a worker down at once so its work can be taken over.
+  - `ai_requests` (`aiRequests.ts`, `AiRequest`): one model request of a job (`job_id`, `kind`,
+    `payload`, `model`, `preferred_worker_id`, `queued | running | done | failed`, `claimed_by`,
+    `lease_expires_at`, `attempts`, `answer`, `error_reason` an `AiFailureReason`).
+    `enqueueAiRequest`, `getAiRequest`, `listAiRequestsOfJob`, `queueDepth`. A request goes with its
+    job, and survives its preferred worker being removed. Its payload and answer are job results:
+    `deleteAiJobResults` and the sweep clear them with the steps' prompts. `ai_job_steps.request_id`
+    names the request a step answered.
+  - **Console pages** (`web/pages/workerPages.ts`): `/workers` (maintainer on `*`: names, status,
+    models, loaded models, last heartbeat), and for owners on `*` (`manage_workers`; a worker's
+    secret reads every job's prompts and answers) `/workers/:id`: add, edit, disable or enable, and
+    "Make a new secret" (the old one stops at once). Secrets appear on the page that makes them and
+    nowhere else, and never in the audit log (`ai_worker_created`, `_changed`, `_disabled`,
+    `_enabled`, `_secret_rotated`). There is no delete: disable a worker instead.
 - **Console tests** use `testing/consoleKit.ts`: `consoleKit({ directory?, jobControl?, open? })` gives the app on a migrated memory
   database with a movable clock, `makeAdmin(username, grants, { bootstrap?, groups? })`, `code()`
   (the test secret's TOTP now) and `login(username)`, a session whose `post` adds the origin and CSRF

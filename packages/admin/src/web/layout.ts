@@ -7,6 +7,7 @@ export const NAV_ITEMS = [
   { key: "server_users", href: "/server-users", label: "Server users" },
   { key: "groups", href: "/groups", label: "Groups" },
   { key: "jobs", href: "/jobs", label: "AI jobs" },
+  { key: "workers", href: "/workers", label: "AI workers" },
   { key: "license_requests", href: "/license-requests", label: "License requests" },
   { key: "license_kinds", href: "/license-kinds", label: "License kinds" },
   { key: "admins", href: "/admins", label: "Admins" },
