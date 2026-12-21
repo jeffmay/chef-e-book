@@ -17,6 +17,7 @@ import { createApp } from "./app.ts";
 import { loadSigningKeys, signingKeyOptions } from "./auth/signingKeys.ts";
 import type { ServerConfig } from "./config.ts";
 import type { RecipeExtractor } from "@recipe-book/shared";
+import { createNetlifyCoordination } from "./coordination/blobs/netlifyCoordination.ts";
 import { createDocumentStore } from "./storage/index.ts";
 
 const KEY_REFRESH_MS = 60 * 60 * 1000;
@@ -72,8 +73,14 @@ export async function startServer(options: StartServerOptions): Promise<void> {
     );
   }, KEY_REFRESH_MS).unref();
 
+  // Instances sharing Netlify Blobs share their locks, codes and attempt counts too
+  const coordination =
+    config.STORAGE_ENGINE === "netlify-blobs" && config.NETLIFY_PROJECT_ID
+      ? createNetlifyCoordination(config.NETLIFY_PROJECT_ID)
+      : undefined;
   const { app, auth, directory, aiJobs } = createApp({
     config,
+    ...(coordination !== undefined && { coordination }),
     stores: {
       books: createDocumentStore(),
       users: createDocumentStore(undefined, "users"),

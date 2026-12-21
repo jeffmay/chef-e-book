@@ -84,7 +84,10 @@ e2e suite working.
    succeeds); a limiter that appends failures by compare-and-swap, best effort under contention.
    Refresh rotation, username reservation and access lists move from the lock to compare-and-swap
    loops. Runs the PR 0 contract suites, with a fake Blobs server that races writers. `startServer`
-   and the functions pick it when `STORAGE_ENGINE=netlify-blobs`.
+   and the functions pick it when `STORAGE_ENGINE=netlify-blobs`. **Done** for the store, lock,
+   ephemeral store and limiter (`coordination/blobs/`); the compare-and-swap loops for refresh
+   rotation, username reservation and access lists need a versioned `DocumentStore`, so they are
+   PR 3b.
 4. **Edge spike.** `netlify/edge-functions/sync.ts` running the PR 2 handler, plus a benchmark of
    `/sync` on a realistic book and of token verification, recorded in this doc. Decides edge vs Node
    for sync.
