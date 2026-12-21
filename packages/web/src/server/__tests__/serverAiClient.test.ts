@@ -97,6 +97,61 @@ describe("steps", () => {
   });
 });
 
+describe("steps the server queues for workers", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("waits for the worker's answer, saying where the request is", async () => {
+    vi.useFakeTimers();
+    const suggestions = [{ item_id: "a", decision: "existing", parent_id: "b" }];
+    const polls = [
+      { id: "r1", state: "queued" },
+      { id: "r1", state: "running" },
+      { id: "r1", state: "done", answer: { suggestions } },
+    ];
+    fetchStub.mockImplementation(async (url) =>
+      String(url).endsWith("/ai/organize-ingredients")
+        ? Response.json({ request_id: "r1", state: "queued" }, { status: 202 })
+        : Response.json(polls.shift()),
+    );
+    const states: string[] = [];
+
+    const result = ai().organizeIngredients(ORGANIZE, undefined, (state) => states.push(state));
+    await vi.advanceTimersByTimeAsync(5000);
+
+    await expect(result).resolves.toEqual({ ok: true, value: { suggestions } });
+    expect(states).toEqual(["queued", "running"]);
+    expect(fetchStub.mock.calls.map(([url]) => String(url))).toEqual([
+      "http://server.test/ai/organize-ingredients",
+      "http://server.test/ai/requests/r1",
+      "http://server.test/ai/requests/r1",
+      "http://server.test/ai/requests/r1",
+    ]);
+  });
+
+  it("passes on why a queued request failed", async () => {
+    vi.useFakeTimers();
+    fetchStub.mockImplementation(async (url) =>
+      String(url).endsWith("/ai/organize-ingredients")
+        ? Response.json({ request_id: "r1", state: "queued" }, { status: 202 })
+        : Response.json({
+            id: "r1",
+            state: "failed",
+            reason: "unavailable",
+            error: "No AI worker is available for gemma4.",
+          }),
+    );
+
+    const result = ai().organizeIngredients(ORGANIZE);
+    await vi.advanceTimersByTimeAsync(2000);
+
+    await expect(result).resolves.toEqual({
+      ok: false,
+      reason: "unavailable",
+      message: "No AI worker is available for gemma4.",
+    });
+  });
+});
+
 describe("jobs", () => {
   it("starts a job for a book", async () => {
     fetchStub.mockResolvedValue(

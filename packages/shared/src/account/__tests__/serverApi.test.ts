@@ -206,4 +206,120 @@ describe("createUserServerApi — books", () => {
       value: { members: [{ user_id: ME.user_id, role: "owner" }] },
     });
   });
+
+  describe("AI steps", () => {
+    const ORGANIZE = { items: [{ id: "a", name: "Cheddar", candidates: [] }] };
+    const ANSWER = { suggestions: [{ item_id: "a", decision: "existing", parent_id: "c" }] };
+    const QUEUED = { status: 202, body: { request_id: "r1", state: "queued" } };
+    const poll = (body: unknown, status = 200) => ({ status, body });
+
+    function queued(replies: { status: number; body: unknown }[]) {
+      const sent: Parameters<ServerTransport>[0][] = [];
+      const transport: ServerTransport = async (request) => {
+        sent.push(request);
+        const reply = replies.shift();
+        if (reply === undefined) throw new Error("no more replies");
+        return reply;
+      };
+      return {
+        sent,
+        api: createUserServerApi({ server: SERVER, clientId: "chefe-web", transport, aiPollMs: 1 }),
+      };
+    }
+
+    it("takes a synchronous answer as it is, asking nothing more", async () => {
+      const { api, sent } = queued([{ status: 200, body: ANSWER }]);
+
+      expect(await api.organizeIngredients(ORGANIZE)).toEqual({ ok: true, value: ANSWER });
+      expect(sent.map((request) => request.path)).toEqual(["/ai/organize-ingredients"]);
+    });
+
+    it("waits for a queued request, telling where it is, and answers with what the worker made", async () => {
+      const { api, sent } = queued([
+        QUEUED,
+        poll({ id: "r1", state: "queued" }),
+        poll({ id: "r1", state: "running" }),
+        poll({ id: "r1", state: "running" }),
+        poll({ id: "r1", state: "done", answer: ANSWER }),
+      ]);
+      const states: string[] = [];
+
+      const result = await api.organizeIngredients(ORGANIZE, undefined, (state) =>
+        states.push(state),
+      );
+
+      expect(result).toEqual({ ok: true, value: ANSWER });
+      expect(states).toEqual(["queued", "running"]);
+      expect(sent.map((request) => `${request.method} ${request.path}`)).toEqual([
+        "POST /ai/organize-ingredients",
+        "GET /ai/requests/r1",
+        "GET /ai/requests/r1",
+        "GET /ai/requests/r1",
+        "GET /ai/requests/r1",
+      ]);
+    });
+
+    it("answers a failed request with the reason and words the server gave", async () => {
+      const { api } = queued([
+        QUEUED,
+        poll({ id: "r1", state: "failed", reason: "paused", error: "An admin paused this job." }),
+      ]);
+
+      expect(
+        await api.interpretInstructions({ ingredients: [], equipment: [], blocks: [] }),
+      ).toEqual({
+        ok: false,
+        status: 503,
+        error: "An admin paused this job.",
+        reason: "paused",
+      });
+    });
+
+    it("carries on after a dropped connection, but gives up after three in a row", async () => {
+      const drop = () => Promise.reject(new Error("offline"));
+      const replies: (() => Promise<{ status: number; body: unknown }>)[] = [
+        async () => QUEUED,
+        drop,
+        async () => poll({ id: "r1", state: "running" }),
+        drop,
+        drop,
+        drop,
+      ];
+      const api = createUserServerApi({
+        server: SERVER,
+        clientId: "chefe-web",
+        transport: () => (replies.shift() ?? drop)(),
+        aiPollMs: 1,
+      });
+
+      const result = await api.organizeIngredients(ORGANIZE);
+
+      expect(result).toMatchObject({ ok: false, status: 0 });
+      expect(replies).toEqual([]);
+    });
+
+    it("refuses an answer it cannot read, and a request the server no longer knows", async () => {
+      const unreadable = queued([QUEUED, poll({ id: "r1", state: "done", answer: { nope: 1 } })]);
+      expect(await unreadable.api.organizeIngredients(ORGANIZE)).toMatchObject({
+        ok: false,
+        status: 200,
+      });
+      const gone = queued([QUEUED, poll({ error: "You have no such AI request here." }, 404)]);
+      expect(await gone.api.organizeIngredients(ORGANIZE)).toMatchObject({
+        ok: false,
+        status: 404,
+      });
+    });
+
+    it("stops waiting when told to", async () => {
+      const stop = new AbortController();
+      const { api, sent } = queued([QUEUED, poll({ id: "r1", state: "queued" })]);
+
+      const waiting = api.organizeIngredients(ORGANIZE, stop.signal);
+      stop.abort();
+
+      expect(await waiting).toMatchObject({ ok: false, status: 0 });
+      expect(sent.length).toBeLessThanOrEqual(2);
+    });
+  });
 });

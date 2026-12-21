@@ -15,6 +15,7 @@ import { AccessRequest, BookMember, BookRole, type AccessRequestId } from "../ty
 import { UserId, type RecipeBookId } from "../types/recipeBook.ts";
 import { DeviceRequest } from "./deviceRequest.ts";
 import { AiFailureReason, AiStatusResponse } from "../ai/aiStatus.ts";
+import { AiRequestStatus, EnqueuedAiRequest } from "../ai/aiRequests.ts";
 import {
   type FinishAiJobRequest,
   type StartAiJobRequest,
@@ -206,15 +207,21 @@ export type UserServerApi = {
   ): Promise<ApiResult<StartAiJobResponse>>;
   /** Tells the server the app is done with a job. */
   finishAiJob(jobId: string, request?: ReadonlyDeep<FinishAiJobRequest>): Promise<ApiResult<null>>;
-  /** One step: suggestions for up to `ORGANIZE_BATCH_SIZE` ingredients. */
+  /**
+   * One step: suggestions for up to `ORGANIZE_BATCH_SIZE` ingredients. A server that queues AI for
+   * workers (`AI_ENGINE=workers`) answers 202; the call then polls `GET /ai/requests/:id` until it
+   * is done or failed, calling `onState` when the request is `queued` and when it is `running`.
+   */
   organizeIngredients(
     request: ReadonlyDeep<OrganizeIngredientsRequest>,
     signal?: AbortSignal,
+    onState?: AiRequestStateListener,
   ): Promise<ApiResult<OrganizeIngredientsResponse>>;
-  /** One step: some of one recipe's text, as steps. */
+  /** One step: some of one recipe's text, as steps. Waits for a queued request as above. */
   interpretInstructions(
     request: ReadonlyDeep<InterpretInstructionsRequest>,
     signal?: AbortSignal,
+    onState?: AiRequestStateListener,
   ): Promise<ApiResult<InterpretInstructionsResponse>>;
   /** Reads the recipe on a web page (422: there is none; 404: the server is too old to). */
   extractRecipe(
@@ -222,6 +229,15 @@ export type UserServerApi = {
     signal?: AbortSignal,
   ): Promise<ApiResult<ExtractRecipeResponse>>;
 };
+
+/** Told where a queued AI request is, each time it changes. */
+export type AiRequestStateListener = (state: "queued" | "running") => void;
+
+/** How long to wait between asks about a queued AI request. */
+export const AI_POLL_MS = 1000;
+
+/** How many answers in a row that could not be had end the wait for a queued AI request. */
+const AI_POLL_TRIES = 3;
 
 /**
  * The user endpoints of `server` over `transport`. Every answer is checked against its schema.
@@ -234,8 +250,11 @@ export function createUserServerApi(options: {
   transport: ServerTransport;
   /** The user this device is acting for; sent with every request (see `SESSION_USER_HEADER`). */
   userId?: UserId;
+  /** How long to wait between asks about a queued AI request (`AI_POLL_MS`). */
+  aiPollMs?: number;
 }): UserServerApi {
   const { server, clientId, transport, userId } = options;
+  const aiPollMs = options.aiPollMs ?? AI_POLL_MS;
   const headers = userId === undefined ? undefined : { [SESSION_USER_HEADER]: userId };
 
   async function send<C extends AnyCompanion>(
@@ -305,6 +324,85 @@ export function createUserServerApi(options: {
     const first = await send(response, method, path, body, signal);
     if (first.ok || first.status !== 401 || signal?.aborted === true) return first;
     return (await refresh()) ? send(response, method, path, body, signal) : first;
+  }
+
+  /**
+   * An AI step: the server's answer, or, when it queued the request for a worker (202 with a
+   * request id), what the worker made of it, found by asking `GET /ai/requests/:id` until it is
+   * done or has failed. A failed request answers with its reason, as the synchronous call does.
+   */
+  async function aiStep<C extends AnyCompanion>(
+    response: C,
+    path: string,
+    request: unknown,
+    signal: AbortSignal | undefined,
+    onState: AiRequestStateListener | undefined,
+  ): Promise<ApiResult<C["type"]["infer"]>> {
+    const submitted = await authed(Anything, "POST", path, request, signal);
+    if (!submitted.ok) return submitted;
+    const queued = EnqueuedAiRequest.type(submitted.value);
+    const answer = (value: unknown): ApiResult<C["type"]["infer"]> => {
+      const checked = response.type(value);
+      return checked instanceof type.errors
+        ? {
+            ok: false,
+            status: 200,
+            error: `${server} sent an answer this app does not understand: ${checked.summary}`,
+          }
+        : { ok: true, value: checked };
+    };
+    if (queued instanceof type.errors) return answer(submitted.value);
+
+    onState?.("queued");
+    let seen: "queued" | "running" = "queued";
+    let misses = 0;
+    for (;;) {
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, aiPollMs);
+        signal?.addEventListener(
+          "abort",
+          () => {
+            clearTimeout(timer);
+            resolve();
+          },
+          { once: true },
+        );
+      });
+      if (signal?.aborted === true) {
+        return { ok: false, status: 0, error: `The wait for ${server}'s AI was stopped.` };
+      }
+      const polled = await authed(
+        AiRequestStatus,
+        "GET",
+        `/ai/requests/${encodeURIComponent(queued.request_id)}`,
+        undefined,
+        signal,
+      );
+      if (!polled.ok) {
+        // A dropped connection is tried again; anything the server said, or too many, ends the wait
+        if (polled.status === 0 && ++misses < AI_POLL_TRIES) continue;
+        return polled;
+      }
+      misses = 0;
+      const status = polled.value;
+      if (status.state === "done") {
+        return status.answer === undefined
+          ? { ok: false, status: 200, error: `${server} sent no answer for the AI request.` }
+          : answer(status.answer);
+      }
+      if (status.state === "failed") {
+        return {
+          ok: false,
+          status: 503,
+          error: status.error ?? `${server} could not answer the AI request.`,
+          ...(status.reason !== undefined && { reason: status.reason }),
+        };
+      }
+      if (status.state !== seen) {
+        seen = status.state;
+        onState?.(status.state);
+      }
+    }
   }
 
   const none = <T>(result: ApiResult<T>): ApiResult<null> =>
@@ -401,10 +499,10 @@ export function createUserServerApi(options: {
     finishAiJob: async (jobId, request = {}) =>
       none(await authed(Anything, "POST", `/ai/jobs/${encodeURIComponent(jobId)}/finish`, request)),
     // A step names its job, so its session matters: an expired one is refreshed like any other
-    organizeIngredients: (request, signal) =>
-      authed(OrganizeIngredientsResponse, "POST", "/ai/organize-ingredients", request, signal),
-    interpretInstructions: (request, signal) =>
-      authed(InterpretInstructionsResponse, "POST", "/ai/interpret-instructions", request, signal),
+    organizeIngredients: (request, signal, onState) =>
+      aiStep(OrganizeIngredientsResponse, "/ai/organize-ingredients", request, signal, onState),
+    interpretInstructions: (request, signal, onState) =>
+      aiStep(InterpretInstructionsResponse, "/ai/interpret-instructions", request, signal, onState),
     extractRecipe: (request, signal) =>
       authed(ExtractRecipeResponse, "POST", "/recipes/extract", request, signal),
   };

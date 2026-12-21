@@ -395,6 +395,25 @@ describe("organizing ingredients", () => {
     expect(screen.queryByRole("group", { name: "AI suggestions" })).not.toBeInTheDocument();
   });
 
+  it("says when the server has queued the step for a worker, until it answers", async () => {
+    let answer: (result: OrganizeResult) => void = () => {};
+    client.organizeIngredients.mockImplementation((_request, _signal, onState) => {
+      act(() => onState?.("queued"));
+      return new Promise<OrganizeResult>((resolve) => {
+        answer = resolve;
+      });
+    });
+    const user = await renderModal();
+    await organize(user);
+
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Waiting for an AI worker on https://main.example.com",
+    );
+    await act(async () => answer({ ok: true, value: { suggestions: [] } }));
+
+    expect(screen.queryByText(/Waiting for an AI worker/)).not.toBeInTheDocument();
+  });
+
   it("can go back to the options while waiting", async () => {
     client.organizeIngredients.mockReturnValue(new Promise<OrganizeResult>(() => {}));
     const user = await renderModal();
@@ -987,6 +1006,7 @@ describe("inferring containers", () => {
     expect(client.interpretInstructions).toHaveBeenCalledWith(
       expect.objectContaining({ containers_only: true }),
       expect.any(AbortSignal),
+      expect.any(Function),
     );
     await user.click(screen.getByRole("button", { name: "Import" }));
 
@@ -1085,6 +1105,7 @@ describe("the server AI requests go to", () => {
     expect(fakes.other.organizeIngredients).toHaveBeenCalledWith(
       expect.objectContaining({ job_id: "-------job-2" }),
       expect.any(AbortSignal),
+      expect.any(Function),
     );
     expect(fakes.other.finishJob).toHaveBeenCalledExactlyOnceWith("-------job-2", false);
   });
@@ -1171,6 +1192,7 @@ describe("server jobs", () => {
     expect(client.organizeIngredients).toHaveBeenCalledWith(
       expect.objectContaining({ job_id: "-------job-1" }),
       expect.any(AbortSignal),
+      expect.any(Function),
     );
     expect(client.finishJob).toHaveBeenCalledExactlyOnceWith("-------job-1", false);
   });
@@ -1189,6 +1211,7 @@ describe("server jobs", () => {
     expect(client.interpretInstructions).toHaveBeenCalledWith(
       expect.objectContaining({ job_id: "-------job-1" }),
       expect.any(AbortSignal),
+      expect.any(Function),
     );
     expect(client.finishJob).toHaveBeenCalledExactlyOnceWith("-------job-1", false);
   });
