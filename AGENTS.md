@@ -493,7 +493,8 @@ Bearer` or the cookies, checks the token against the server's clock, and stores 
 The first step toward several server instances. State that must be shared sits behind interfaces, each
 with an in-memory implementation that is today's behavior, and `createApp({ coordination? })` /
 `createAuthServices(…, coordination)` inject one `Coordination` (default `createMemoryCoordination(now)`;
-`startServer` also hands its `limiter` to the admin console). No shared implementation exists yet.
+`startServer` also hands its `limiter` to the admin console). With `STORAGE_ENGINE=netlify-blobs` it
+passes `createNetlifyCoordination(NETLIFY_PROJECT_ID)` (the Blob-backed one, below); otherwise memory.
 
 - `KeyedLock` (`run(key, work)`, `MemoryKeyedLock`): serial per key, parallel across keys, a failure does
   not poison the key, distinct keys may be nested (the user lock, then `USERNAMES_LOCK`), a key is not
@@ -514,9 +515,37 @@ options)`: `console-login-username`, `console-login-address`, `link-codes`, `con
   constructor parameter defaulting to memory, so tests need not pass one; production wiring always does.
 - Each interface has a contract suite run with `describe.each` over its implementations
   (`coordination/__tests__/keyedLockContract.test.ts`, `ephemeralStoreContract.test.ts`, and
-  `admin/src/web/__tests__/attemptLimiterContract.test.ts`): a shared implementation is added to the list
-  and must pass it. `auth/__tests__/sharedCoordination.test.ts` runs two `createAuthServices` over one
-  `Coordination`.
+  `admin/src/web/__tests__/attemptLimiterContract.test.ts`, whose blob-backed twin is
+  `coordination/__tests__/attemptLimiterContract.test.ts`: keep the two in step): a shared
+  implementation is added to the list and must pass it. `auth/__tests__/sharedCoordination.test.ts`
+  runs two `createAuthServices` over one memory `Coordination`, and over one Blobs service with a
+  `Coordination` each.
+- **Blob-backed coordination** (`coordination/blobs/`, `createBlobCoordination(store, { now?, lock? })`),
+  for instances or functions that share Netlify Blobs (`docs/serverless-plan.md` PR 3):
+  - `VersionedStore` (`versionedStore.ts`): `load` (value and version), `saveIfAbsent`,
+    `saveIfVersion` (each answers the new version, or `undefined` for a lost race) and `save`.
+    `createBlobsVersionedStore(blobs)` builds it over a `BlobsStore` (the part of Netlify's `Store`
+    it uses) and **never believes a write's answer**: it uses `set`, never `setJSON`; reads with
+    strong consistency and refuses a missing or empty ETag (an empty `onlyIfMatch` would write
+    unconditionally); stores every value with a fresh nonce and, after a write that claims to have
+    won, reads the key back and counts a win only if the nonce is its own
+    (netlify/primitives#741: a failed write reporting `modified: true`); settles a write that threw
+    by the same read-back and rethrows only when the write plainly did not land.
+  - `BlobKeyedLock`: work is queued in process first (order, one poller per key), then a lease
+    `lock-<namespace>-<hash of key>` is created with `saveIfAbsent` or taken over with `saveIfVersion`
+    once expired or released; `ttlMs` (30 s) is renewed every third of it while work runs; release
+    overwrites it with an expired lease only if its version is still ours; a waiter gives up with
+    `LockTimeoutError` after `acquireTimeoutMs` (60 s). Leases are as exact as the instances' clocks.
+  - `BlobEphemeralStore`: each entry holds its expiry; `take` wins by overwriting it with a tombstone
+    conditional on the version it read, so one racing taker (on any instance) gets the value. Keys
+    are hashed (`hashedKey`), so a secret is never a blob's name; tombstones stay until overwritten.
+  - `BlobAttemptLimiter`: a key's failure times, appended by compare-and-swap and recorded again after
+    a lost race, dropped after five (best effort: a limiter must not turn a wrong code into a 500).
+  - Tests use `testing/fakeBlobs.ts` (`FakeBlobs`: ETags, atomic `onlyIfNew`/`onlyIfMatch`, calls that
+    yield so writers interleave, and `inject(...)` faults: a write that claims a win without writing,
+    one that lands then throws, one that throws without writing). Refresh rotation, username
+    reservation and access lists still use the lock; moving them to compare-and-swap loops needs a
+    versioned `DocumentStore` and is the next PR.
 - Settings: `REFRESH_TOKEN_TTL_DAYS` (30), `WEBAUTHN_RP_ID` (the web app's domain), `WEBAUTHN_RP_NAME`,
   `OAUTH_CLIENT_ID` (`chefe-web`), `COOKIE_SAME_SITE` (`lax`; `none` across sites). Ceremonies must come
   from one of `CORS_ORIGINS`.

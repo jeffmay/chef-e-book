@@ -1,4 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { FakeBlobs } from "../../testing/fakeBlobs.ts";
+import { createBlobCoordination } from "../blobs/blobCoordination.ts";
+import { createBlobsVersionedStore } from "../blobs/versionedStore.ts";
 import { createMemoryCoordination } from "../coordination.ts";
 import type { KeyedLock } from "../keyedLock.ts";
 import { MemoryKeyedLock } from "../keyedLock.ts";
@@ -9,6 +12,13 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 1));
 const IMPLEMENTATIONS = [
   ["MemoryKeyedLock", () => new MemoryKeyedLock()],
   ["createMemoryCoordination().locks", () => createMemoryCoordination().locks("test")],
+  [
+    "createBlobCoordination().locks",
+    () =>
+      createBlobCoordination(createBlobsVersionedStore(new FakeBlobs({ yields: 2 })), {
+        lock: { pollMs: 1 },
+      }).locks("test"),
+  ],
 ] as const satisfies readonly (readonly [string, () => KeyedLock])[];
 
 describe.each(IMPLEMENTATIONS)("KeyedLock contract: %s", (_name, make) => {
