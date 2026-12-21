@@ -99,7 +99,7 @@ describe("the Netlify entry files", () => {
 
   it("run the same app as a Node function, which answers a hand-on with a plain 404", async () => {
     for (const [name, value] of Object.entries(SETTINGS)) vi.stubEnv(name, value);
-    const fn = await import("../../netlify/functions/sync.ts");
+    const fn = await import("../../netlify/fallback-functions/sync.ts");
     const edge = await import("../../netlify/edge-functions/sync.ts");
     expect(fn.config).toEqual(edge.config);
 

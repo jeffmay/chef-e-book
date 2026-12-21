@@ -24,9 +24,12 @@ export const DatabaseUrl = Companion(
 );
 export type DatabaseUrl = typeof DatabaseUrl.type.infer;
 
-/** Opens the database a {@link DatabaseUrl} names. It is not migrated: call `migrate` next. */
-export function openDb(url: DatabaseUrl): Db {
+/**
+ * Opens the database a {@link DatabaseUrl} names. It is not migrated: call `migrate` next.
+ * `pool_max` caps the connections of a Postgres pool (ignored by PGlite).
+ */
+export function openDb(url: DatabaseUrl, options: { pool_max?: number } = {}): Db {
   if (url === "memory://") return createPgliteDb();
   if (url.startsWith(PGLITE_PREFIX)) return createPgliteDb(url.slice(PGLITE_PREFIX.length));
-  return createPgDb(url);
+  return createPgDb(url, options.pool_max === undefined ? {} : { max: options.pool_max });
 }
