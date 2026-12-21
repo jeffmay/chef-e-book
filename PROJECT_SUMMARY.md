@@ -6,7 +6,7 @@
 - [x] Unit conversion tables (US customary volume/weight and metric, exact within each system)
 - [x] Default kitchenware CSV static asset (`packages/web/public/kitchenware.csv`) with 11 ingredients, 5 containers, 3 equipment; IDs left-padded to 12 chars with `"-"`; fetched and loaded by `useIngredientStore` on first page load if IndexedDB is empty
 - [x] Vite + React 19 web app scaffold with e-ink CSS design system
-- [x] Node.js + Express 5 sync server with Yjs document store endpoint
+- [x] Node.js + Hono sync server with Yjs document store endpoint
 - [x] All dependencies upgraded to their latest versions (TypeScript 7, ArkType 3, React Router 8, ESLint 10, Vitest 5, Vite 8.4); `arkenv` and `eslint-plugin-react` removed. PrimeReact 10 and PrimeIcons 7 are held because the next majors need a commercial license
 - [x] Sync server starts under plain `node` again (`npm run server`): shared code uses only erasable TypeScript, enforced by `erasableSyntaxOnly` and a startup test
 - [x] Server AI runner — the sync server can run a local model through Ollama (`AiRunner` with structured output, timeout, concurrency cap and one retry), reports readiness at `GET /ai/status`, and allows the web app's origin with CORS. See `docs/server-ai.md`

@@ -8,7 +8,6 @@ import {
   NO_ADMIN_HOOKS,
 } from "@recipe-book/admin";
 import { getRequestListener } from "@hono/node-server";
-import express from "express";
 import type { RequestListener } from "node:http";
 import { createBookUserDirectory } from "./admin/bookUserDirectory.ts";
 import { AiJobRegistry } from "./ai/aiJobs.ts";
@@ -20,14 +19,14 @@ import type { SigningKeyRing } from "./auth/signingKeys.ts";
 import type { ServerConfig } from "./config.ts";
 import { createHttpApp, NODE_ADAPTER_OPTIONS, type HttpApp } from "./http/createHttpApp.ts";
 import { parseCorsOrigins } from "./middleware/cors.ts";
-import { createAiRouter } from "./routes/ai.ts";
+import { createAiRoutes } from "./routes/ai.ts";
 import { createAuthRoutes } from "./routes/auth.ts";
 import { createOAuthRoutes } from "./routes/oauth.ts";
-import { createServerUserRouter } from "./routes/serverUser.ts";
+import { createServerUserRoutes } from "./routes/serverUser.ts";
 import { BookAccessRepository } from "./books/bookAccessRepository.ts";
 import { BookService } from "./books/bookService.ts";
 import { createBooksRoutes } from "./routes/books.ts";
-import { createRecipesRouter } from "./routes/recipes.ts";
+import { createRecipesRoutes } from "./routes/recipes.ts";
 import { createSyncRoutes } from "./routes/sync.ts";
 import { createUsersRoutes } from "./routes/users.ts";
 import type { DocumentStore } from "./storage/types.ts";
@@ -62,9 +61,8 @@ export type AppDependencies = {
 };
 
 /**
- * The whole server, so tests can drive it with in-memory stores. `app` is the Hono app (CORS, the
- * routes already moved to Hono, and a bridge to the Express routers not yet moved); `listener` is
- * the same thing as a Node request listener, which `supertest` and `http.createServer` take.
+ * The whole server, so tests can drive it with in-memory stores. `app` is the Hono app (CORS and
+ * every route); `listener` is the same thing as a Node request listener, which `supertest` and `http.createServer` take.
  */
 export function createApp(deps: AppDependencies): {
   app: HttpApp;
@@ -91,40 +89,8 @@ export function createApp(deps: AppDependencies): {
     deps.now,
     coordination.locks("books"),
   );
-  const legacy = express();
-  legacy.use(express.json({ limit: "10mb" }));
   const adminDb = deps.adminDb;
-  legacy.use(
-    "/recipes",
-    createRecipesRouter(auth, deps.recipeExtractor ?? createJustTheRecipeExtractor()),
-  );
   const aiJobs = new AiJobRegistry(deps.aiRunner);
-  legacy.use(
-    "/ai",
-    createAiRouter(
-      deps.aiRunner,
-      deps.adminDb === undefined
-        ? undefined
-        : {
-            db: deps.adminDb,
-            registry: aiJobs,
-            auth: {
-              ring: auth.ring,
-              issuer: auth.issuer,
-              allowedOrigins: auth.allowed_origins,
-              now: auth.now,
-            },
-            requireLicense: deps.config.AI_REQUIRE_LICENSE,
-            now: auth.now,
-          },
-    ),
-  );
-  if (adminDb !== undefined) {
-    const delivery =
-      deps.contactDelivery ??
-      createConsoleDelivery({ outboxFile: deps.config.CONTACT_OUTBOX_FILE });
-    legacy.use("/server-user", createServerUserRouter(auth, adminDb, delivery));
-  }
   const app = createHttpApp({
     corsOrigins: parseCorsOrigins(deps.config.CORS_ORIGINS),
     wellKnown: { ring: deps.ring, issuer: deps.config.PUBLIC_URL },
@@ -141,8 +107,37 @@ export function createApp(deps: AppDependencies): {
           adminDb === undefined ? undefined : (ids) => licensedBookUsers(adminDb, ids, auth.now()),
         ),
       );
+      http.route(
+        "/recipes",
+        createRecipesRoutes(auth, deps.recipeExtractor ?? createJustTheRecipeExtractor()),
+      );
+      http.route(
+        "/ai",
+        createAiRoutes(
+          deps.aiRunner,
+          adminDb === undefined
+            ? undefined
+            : {
+                db: adminDb,
+                registry: aiJobs,
+                auth: {
+                  ring: auth.ring,
+                  issuer: auth.issuer,
+                  allowedOrigins: auth.allowed_origins,
+                  now: auth.now,
+                },
+                requireLicense: deps.config.AI_REQUIRE_LICENSE,
+                now: auth.now,
+              },
+        ),
+      );
+      if (adminDb !== undefined) {
+        const delivery =
+          deps.contactDelivery ??
+          createConsoleDelivery({ outboxFile: deps.config.CONTACT_OUTBOX_FILE });
+        http.route("/server-user", createServerUserRoutes(auth, adminDb, delivery));
+      }
     },
-    legacy,
   });
   return {
     app,

@@ -1,16 +1,17 @@
 import type { OrganizeItem } from "@recipe-book/shared";
-import express from "express";
+import { getRequestListener } from "@hono/node-server";
+import { Hono } from "hono";
 import request from "supertest";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AiRunnerError, createDisabledRunner, type AiRunner } from "../../ai/aiRunner.ts";
 import { fakeRunner } from "../../testing/fakeAiRunner.ts";
-import { createAiRouter } from "../ai.ts";
+import { NODE_ADAPTER_OPTIONS } from "../../http/createHttpApp.ts";
+import { createAiRoutes } from "../ai.ts";
 
 function createTestApp(runner: AiRunner) {
-  const app = express();
-  app.use(express.json());
-  app.use("/ai", createAiRouter(runner));
-  return app;
+  const app = new Hono();
+  app.route("/ai", createAiRoutes(runner));
+  return getRequestListener(app.fetch, NODE_ADAPTER_OPTIONS);
 }
 
 const item = (id: string, name: string, ...candidates: [string, string][]): OrganizeItem => ({

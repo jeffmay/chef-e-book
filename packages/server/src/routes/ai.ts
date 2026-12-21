@@ -19,19 +19,20 @@ import {
 } from "@recipe-book/shared";
 import { isInvalid, validate } from "@recipe-book/shared/src/yjs/validation.ts";
 import { type } from "arktype";
-import { Router, type Request, type Response } from "express";
+import { Hono, type Context } from "hono";
 import type { ReadonlyDeep } from "type-fest";
 import { type AiJobRegistry, tracedRunner } from "../ai/aiJobs.ts";
 import { AiRunnerError, type AiRunner } from "../ai/aiRunner.ts";
 import { interpretRecipe } from "../ai/prompts/interpretRecipe.ts";
 import { organizeIngredients } from "../ai/prompts/organizeIngredients.ts";
+import { readBody } from "../http/readBody.ts";
 import {
-  authOf,
   createAuthenticate,
+  authOf,
   optionalAuthOf,
-  type RequireUserOptions,
+  type AuthEnv,
 } from "../middleware/requireUser.ts";
-import { abortOnDisconnect } from "./abortOnDisconnect.ts";
+import type { RequireUserOptions } from "../middleware/authenticateRequest.ts";
 
 /** The status each failure answers with. */
 const FAILURE_STATUS = {
@@ -47,17 +48,24 @@ const FAILURE_STATUS = {
 const NEEDS_JOB =
   "Server AI on this server needs a license and a job (POST /ai/jobs). Update the app, then ask for a license.";
 
-async function answer(res: Response, work: (signal: AbortSignal) => Promise<object>) {
-  const signal = abortOnDisconnect(res);
+/**
+ * Answers with what `work` returns. The signal aborts when the client goes away before it has been
+ * answered, so the model's work can stop.
+ */
+async function answer(c: Context, work: (signal: AbortSignal) => Promise<object>) {
+  const signal = c.req.raw.signal;
   try {
-    res.json(await work(signal));
+    return c.json(await work(signal));
   } catch (error) {
-    if (signal.aborted) return;
+    if (signal.aborted) return new Response(null, { status: 499 });
     if (!(error instanceof AiRunnerError)) throw error;
     console.warn("AI request failed:", error);
-    res.status(FAILURE_STATUS[error.reason]).json({ error: error.message, reason: error.reason });
+    return c.json({ error: error.message, reason: error.reason }, FAILURE_STATUS[error.reason]);
   }
 }
+
+/** A runner for a step to use, or the response that refuses it. */
+type StepRunner = { runner: AiRunner } | { refusal: Response };
 
 /** With these, AI requests run as traced, licensed jobs (see `docs/server-admin-plan.md`). */
 export type AiJobOptions = {
@@ -76,12 +84,12 @@ export type AiJobOptions = {
  * step that names a `job_id` is traced and can be paused or stopped. Without a `job_id` a step is
  * refused when a license is required, and runs untraced otherwise.
  */
-export function createAiRouter(runner: AiRunner, jobs?: AiJobOptions): Router {
-  const router = Router();
+export function createAiRoutes(runner: AiRunner, jobs?: AiJobOptions): Hono<AuthEnv> {
+  const routes = new Hono<AuthEnv>();
 
-  router.get("/status", async (_req: Request, res: Response) => {
+  routes.get("/status", async (c) => {
     const status = await runner.status();
-    res.json(
+    return c.json(
       jobs === undefined
         ? status
         : { ...status, jobs: true, license_required: jobs.requireLicense },
@@ -89,32 +97,31 @@ export function createAiRouter(runner: AiRunner, jobs?: AiJobOptions): Router {
   });
 
   /**
-   * The runner a step uses, or `undefined` after answering. Without `jobs`: the plain one, open and
+   * The runner a step uses, or the response refusing it. Without `jobs`: the plain one, open and
    * untraced, as before licenses.
    */
   let runnerFor = async (
-    _req: Request,
-    _res: Response,
+    _c: Context<AuthEnv>,
     _jobId: string | undefined,
-  ): Promise<AiRunner | undefined> => runner;
+  ): Promise<StepRunner> => ({
+    runner,
+  });
 
   if (jobs !== undefined) {
     const options = jobs;
     const required = createAuthenticate(options.auth, true);
     const optional = createAuthenticate(options.auth, false);
 
-    router.post("/jobs", required, async (req: Request, res: Response) => {
-      const body = StartAiJobRequest.type(req.body ?? {});
-      if (body instanceof type.errors) {
-        res.status(400).json({ error: body.summary });
-        return;
-      }
+    routes.post("/jobs", required, async (c) => {
+      const read = await readBody(c);
+      if (!read.ok) return c.json({ error: read.error }, read.status);
+      const body = StartAiJobRequest.type(read.body ?? {});
+      if (body instanceof type.errors) return c.json({ error: body.summary }, 400);
       const groupId = body.group_id === undefined ? undefined : GroupId.type(body.group_id);
       if (groupId instanceof type.errors) {
-        res.status(400).json({ error: "There is no such group." });
-        return;
+        return c.json({ error: "There is no such group." }, 400);
       }
-      const { user_id } = authOf(req);
+      const { user_id } = authOf(c);
       const now = options.now();
       // Admitted and created in one transaction, which holds the group's lock until the job is in
       const started = await options.db.transaction(async (tx) => {
@@ -145,95 +152,91 @@ export function createAiRouter(runner: AiRunner, jobs?: AiJobOptions): Router {
         return { ok: true as const, reply };
       });
       if (!started.ok) {
-        res
-          .status(FAILURE_STATUS[started.reason])
-          .json({ error: started.message, reason: started.reason });
-        return;
+        return c.json(
+          { error: started.message, reason: started.reason },
+          FAILURE_STATUS[started.reason],
+        );
       }
-      const { reply } = started;
-      res.status(201).json(reply);
+      return c.json(started.reply, 201);
     });
 
-    /** The caller's job named by `id`, or `undefined` after answering 404. */
-    async function ownJob(userId: UserId, id: unknown, res: Response) {
+    /** The caller's job named by `id`, or the 404 to answer with when they have none. */
+    async function ownJob(c: Context<AuthEnv>, userId: UserId, id: unknown) {
       const jobId = AiJobId.type(id);
       const job = jobId instanceof type.errors ? undefined : await getAiJob(options.db, jobId);
       if (job === undefined || job.book_user_id !== userId) {
-        res.status(404).json({ error: "You have no such AI job here." });
-        return undefined;
+        return { refusal: c.json({ error: "You have no such AI job here." }, 404) };
       }
-      return job;
+      return { job };
     }
 
-    router.post("/jobs/:id/finish", required, async (req: Request, res: Response) => {
-      const body = FinishAiJobRequest.type(req.body ?? {});
-      if (body instanceof type.errors) {
-        res.status(400).json({ error: body.summary });
-        return;
-      }
-      const job = await ownJob(authOf(req).user_id, req.params["id"], res);
-      if (job === undefined) return;
+    routes.post("/jobs/:id/finish", required, async (c) => {
+      const read = await readBody(c);
+      if (!read.ok) return c.json({ error: read.error }, read.status);
+      const body = FinishAiJobRequest.type(read.body ?? {});
+      if (body instanceof type.errors) return c.json({ error: body.summary }, 400);
+      const owned = await ownJob(c, authOf(c).user_id, c.req.param("id"));
+      if ("refusal" in owned) return owned.refusal;
+      const { job } = owned;
       await applyAiJobEvent(
         options.db,
         job.id,
         body.failed === true ? "fail" : "finish",
         options.now(),
       );
-      res.json({ state: (await getAiJob(options.db, job.id))?.state ?? job.state });
+      return c.json({ state: (await getAiJob(options.db, job.id))?.state ?? job.state });
     });
 
-    router.use(["/organize-ingredients", "/interpret-instructions"], optional);
+    routes.use("/organize-ingredients", optional);
+    routes.use("/interpret-instructions", optional);
     /** Traced for the step's job; the plain runner for none, unless a license is required. */
     const stepRunner = async (
-      req: Request,
-      res: Response,
+      c: Context<AuthEnv>,
       jobId: string | undefined,
-    ): Promise<AiRunner | undefined> => {
+    ): Promise<StepRunner> => {
       if (jobId === undefined) {
-        if (!options.requireLicense) return runner;
-        res.status(403).json({ error: NEEDS_JOB, reason: "unlicensed" });
-        return undefined;
+        if (!options.requireLicense) return { runner };
+        return { refusal: c.json({ error: NEEDS_JOB, reason: "unlicensed" }, 403) };
       }
-      const auth = optionalAuthOf(req);
+      const auth = optionalAuthOf(c);
       if (auth === undefined) {
-        res.status(401).json({ error: "Log in to this server first." });
-        return undefined;
+        return { refusal: c.json({ error: "Log in to this server first." }, 401) };
       }
-      const job = await ownJob(auth.user_id, jobId, res);
-      if (job === undefined) return undefined;
-      return tracedRunner(runner, {
-        db: options.db,
-        registry: options.registry,
-        jobId: job.id,
-        requireLicense: options.requireLicense,
-        now: options.now,
-      });
+      const owned = await ownJob(c, auth.user_id, jobId);
+      if ("refusal" in owned) return { refusal: owned.refusal };
+      return {
+        runner: tracedRunner(runner, {
+          db: options.db,
+          registry: options.registry,
+          jobId: owned.job.id,
+          requireLicense: options.requireLicense,
+          now: options.now,
+        }),
+      };
     };
 
     runnerFor = stepRunner;
   }
 
-  router.post("/organize-ingredients", async (req: Request, res: Response) => {
-    const body = validate(OrganizeIngredientsRequest, req.body);
-    if (isInvalid(body)) {
-      res.status(400).json({ error: body.errors.summary });
-      return;
-    }
-    const run = await runnerFor(req, res, body.job_id);
-    if (run === undefined) return;
-    await answer(res, (signal) => organizeIngredients(run, body.items, signal));
+  routes.post("/organize-ingredients", async (c) => {
+    const read = await readBody(c);
+    if (!read.ok) return c.json({ error: read.error }, read.status);
+    const body = validate(OrganizeIngredientsRequest, read.body);
+    if (isInvalid(body)) return c.json({ error: body.errors.summary }, 400);
+    const step = await runnerFor(c, body.job_id);
+    if ("refusal" in step) return step.refusal;
+    return answer(c, (signal) => organizeIngredients(step.runner, body.items, signal));
   });
 
-  router.post("/interpret-instructions", async (req: Request, res: Response) => {
-    const body = validate(InterpretInstructionsRequest, req.body);
-    if (isInvalid(body)) {
-      res.status(400).json({ error: body.errors.summary });
-      return;
-    }
-    const run = await runnerFor(req, res, body.job_id);
-    if (run === undefined) return;
-    await answer(res, (signal) => interpretRecipe(run, body, signal));
+  routes.post("/interpret-instructions", async (c) => {
+    const read = await readBody(c);
+    if (!read.ok) return c.json({ error: read.error }, read.status);
+    const body = validate(InterpretInstructionsRequest, read.body);
+    if (isInvalid(body)) return c.json({ error: body.errors.summary }, 400);
+    const step = await runnerFor(c, body.job_id);
+    if ("refusal" in step) return step.refusal;
+    return answer(c, (signal) => interpretRecipe(step.runner, body, signal));
   });
 
-  return router;
+  return routes;
 }

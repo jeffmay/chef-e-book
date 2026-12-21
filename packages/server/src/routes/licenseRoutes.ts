@@ -7,6 +7,7 @@ import {
   decideLicenseRequest,
   deleteContact,
   ensureServerUser,
+  type ServerUserId,
   getBookUser,
   getContact,
   getLicenseKind,
@@ -36,9 +37,10 @@ import {
   VerifyContactRequest,
 } from "@recipe-book/shared";
 import { type } from "arktype";
-import type { Request, Response, Router } from "express";
+import type { Context, Hono } from "hono";
 import type { AuthServices } from "../auth/services.ts";
-import { authOf } from "../middleware/requireUser.ts";
+import { readBody } from "../http/readBody.ts";
+import { authOf, type AuthEnv } from "../middleware/requireUser.ts";
 
 /** Codes a book user may have sent before a wait, and how long the wait is. */
 const MAX_CODE_SENDS = 5;
@@ -66,7 +68,7 @@ function requestSummary(request: LicenseRequest): LicenseRequestSummary {
 }
 
 /**
- * Asking for a license, on the authenticated `/server-user` router:
+ * Asking for a license, on the authenticated `/server-user` routes:
  * - `GET /license-kinds` — the kinds that may be asked for.
  * - `GET /contacts`, `POST /contacts` `{ kind, value }` (sends a code; a book user with no server
  *   user here gets one), `POST /contacts/:id/verify` `{ code }`, `DELETE /contacts/:id`.
@@ -74,7 +76,7 @@ function requestSummary(request: LicenseRequest): LicenseRequestSummary {
  *   verified contact), `DELETE /license-requests/:id` (withdraws a pending one).
  */
 export function addLicenseRoutes(
-  router: Router,
+  routes: Hono<AuthEnv>,
   services: AuthServices,
   db: Db,
   delivery: ContactDelivery,
@@ -90,7 +92,7 @@ export function addLicenseRoutes(
     return row?.server_user_id ?? undefined;
   }
 
-  router.get("/license-kinds", async (_req: Request, res: Response) => {
+  routes.get("/license-kinds", async (c) => {
     const kinds = await listLicenseKinds(db);
     const body: LicenseKindsResponse = {
       kinds: kinds.map((kind) => ({
@@ -102,36 +104,30 @@ export function addLicenseRoutes(
         max_concurrent_jobs: kind.max_concurrent_jobs,
       })),
     };
-    res.json(body);
+    return c.json(body);
   });
 
-  router.get("/contacts", async (req: Request, res: Response) => {
-    const serverUserId = await linkedServerUser(authOf(req).user_id);
+  routes.get("/contacts", async (c) => {
+    const serverUserId = await linkedServerUser(authOf(c).user_id);
     const contacts = serverUserId === undefined ? [] : await listContacts(db, serverUserId);
     const body: ContactsResponse = { contacts: contacts.map(contactSummary) };
-    res.json(body);
+    return c.json(body);
   });
 
-  router.post("/contacts", async (req: Request, res: Response) => {
-    const body = AddContactRequest.type(req.body ?? {});
-    if (body instanceof type.errors) {
-      res.status(400).json({ error: body.summary });
-      return;
-    }
+  routes.post("/contacts", async (c) => {
+    const read = await readBody(c);
+    if (!read.ok) return c.json({ error: read.error }, read.status);
+    const body = AddContactRequest.type(read.body ?? {});
+    if (body instanceof type.errors) return c.json({ error: body.summary }, 400);
     const value = normalizeContact(body.kind, body.value);
-    if (typeof value !== "string") {
-      res.status(400).json({ error: value.problem });
-      return;
-    }
-    const { user_id } = authOf(req);
+    if (typeof value !== "string") return c.json({ error: value.problem }, 400);
+    const { user_id } = authOf(c);
     if (await sends.blocked(user_id)) {
-      res.status(429).json({ error: "Too many codes sent. Wait 15 minutes, then try again." });
-      return;
+      return c.json({ error: "Too many codes sent. Wait 15 minutes, then try again." }, 429);
     }
     const username = await services.users.reservedUsername(user_id);
     if (username === undefined) {
-      res.status(409).json({ error: "Your account has no username on this server." });
-      return;
+      return c.json({ error: "Your account has no username on this server." }, 409);
     }
     const now = services.now();
     const started = await db.transaction(async (tx) => {
@@ -143,28 +139,28 @@ export function addLicenseRoutes(
       await delivery.send({ kind: body.kind, to: value, code: started.code });
     }
     const reply: ContactResponse = { contact: contactSummary(started.contact) };
-    res.status(started.code === undefined ? 200 : 201).json(reply);
+    return c.json(reply, started.code === undefined ? 200 : 201);
   });
 
   /** Reads `:id` as a contact of the caller's server user; answers 404 when it is not one. */
-  async function contactOf(req: Request, res: Response) {
-    const id = ContactId.type(req.params["id"]);
-    const serverUserId = await linkedServerUser(authOf(req).user_id);
+  async function contactOf(
+    c: Context<AuthEnv>,
+  ): Promise<{ id: ContactId; serverUserId: ServerUserId } | { refusal: Response }> {
+    const id = ContactId.type(c.req.param("id"));
+    const serverUserId = await linkedServerUser(authOf(c).user_id);
     if (id instanceof type.errors || serverUserId === undefined) {
-      res.status(404).json({ error: "You have no such contact here." });
-      return undefined;
+      return { refusal: c.json({ error: "You have no such contact here." }, 404) };
     }
     return { id, serverUserId };
   }
 
-  router.post("/contacts/:id/verify", async (req: Request, res: Response) => {
-    const body = VerifyContactRequest.type(req.body ?? {});
-    if (body instanceof type.errors) {
-      res.status(400).json({ error: body.summary });
-      return;
-    }
-    const found = await contactOf(req, res);
-    if (found === undefined) return;
+  routes.post("/contacts/:id/verify", async (c) => {
+    const read = await readBody(c);
+    if (!read.ok) return c.json({ error: read.error }, read.status);
+    const body = VerifyContactRequest.type(read.body ?? {});
+    if (body instanceof type.errors) return c.json({ error: body.summary }, 400);
+    const found = await contactOf(c);
+    if ("refusal" in found) return found.refusal;
     const outcome = await verifyContact(
       db,
       found.serverUserId,
@@ -180,59 +176,51 @@ export function addLicenseRoutes(
     } as const;
     if (outcome !== "verified") {
       const [status, error] = answers[outcome];
-      res.status(status).json({ error });
-      return;
+      return c.json({ error }, status);
     }
     const contact = await getContact(db, found.serverUserId, found.id);
-    if (contact === undefined) {
-      res.status(404).json({ error: answers.not_found[1] });
-      return;
-    }
+    if (contact === undefined) return c.json({ error: answers.not_found[1] }, 404);
     const reply: ContactResponse = { contact: contactSummary(contact) };
-    res.json(reply);
+    return c.json(reply);
   });
 
-  router.delete("/contacts/:id", async (req: Request, res: Response) => {
-    const found = await contactOf(req, res);
-    if (found === undefined) return;
+  routes.delete("/contacts/:id", async (c) => {
+    const found = await contactOf(c);
+    if ("refusal" in found) return found.refusal;
     await deleteContact(db, found.serverUserId, found.id);
-    res.json({});
+    return c.json({});
   });
 
-  router.get("/license-requests", async (req: Request, res: Response) => {
-    const serverUserId = await linkedServerUser(authOf(req).user_id);
+  routes.get("/license-requests", async (c) => {
+    const serverUserId = await linkedServerUser(authOf(c).user_id);
     const requests =
       serverUserId === undefined
         ? []
         : await listLicenseRequests(db, { server_user_id: serverUserId });
     const body: LicenseRequestsResponse = { requests: requests.map(requestSummary) };
-    res.json(body);
+    return c.json(body);
   });
 
-  router.post("/license-requests", async (req: Request, res: Response) => {
-    const body = NewLicenseRequest.type(req.body ?? {});
-    if (body instanceof type.errors) {
-      res.status(400).json({ error: body.summary });
-      return;
-    }
-    const { user_id } = authOf(req);
+  routes.post("/license-requests", async (c) => {
+    const read = await readBody(c);
+    if (!read.ok) return c.json({ error: read.error }, read.status);
+    const body = NewLicenseRequest.type(read.body ?? {});
+    if (body instanceof type.errors) return c.json({ error: body.summary }, 400);
+    const { user_id } = authOf(c);
     const serverUserId = await linkedServerUser(user_id);
     if (serverUserId === undefined) {
-      res.status(409).json({ error: "Add an email address or phone number first." });
-      return;
+      return c.json({ error: "Add an email address or phone number first." }, 409);
     }
     const kindId = LicenseKindId.type(body.license_kind_id);
     const kind = kindId instanceof type.errors ? undefined : await getLicenseKind(db, kindId);
     if (kind === undefined || kind.retired_at !== null) {
-      res.status(400).json({ error: "There is no such license here." });
-      return;
+      return c.json({ error: "There is no such license here." }, 400);
     }
     const contactId = ContactId.type(body.contact_id);
     const contact =
       contactId instanceof type.errors ? undefined : await getContact(db, serverUserId, contactId);
     if (contact === undefined || contact.verified_at === null) {
-      res.status(400).json({ error: "Verify an email address or phone number first." });
-      return;
+      return c.json({ error: "Verify an email address or phone number first." }, 400);
     }
     const now = services.now();
     const request = await db.transaction(async (tx) => {
@@ -260,19 +248,18 @@ export function addLicenseRoutes(
     });
     if (request === undefined) throw new Error("A new license request could not be read back");
     const reply: LicenseRequestResponse = { request: requestSummary(request) };
-    res.status(201).json(reply);
+    return c.json(reply, 201);
   });
 
-  router.delete("/license-requests/:id", async (req: Request, res: Response) => {
-    const id = LicenseRequestId.type(req.params["id"]);
-    const serverUserId = await linkedServerUser(authOf(req).user_id);
+  routes.delete("/license-requests/:id", async (c) => {
+    const id = LicenseRequestId.type(c.req.param("id"));
+    const serverUserId = await linkedServerUser(authOf(c).user_id);
     const request =
       id instanceof type.errors || serverUserId === undefined
         ? undefined
         : await getLicenseRequest(db, id);
     if (request === undefined || request.server_user_id !== serverUserId) {
-      res.status(404).json({ error: "You have no such license request here." });
-      return;
+      return c.json({ error: "You have no such license request here." }, 404);
     }
     const now = services.now();
     const withdrawn = await db.transaction(async (tx) => {
@@ -288,10 +275,7 @@ export function addLicenseRoutes(
       );
       return true;
     });
-    if (!withdrawn) {
-      res.status(409).json({ error: "That request has already been decided." });
-      return;
-    }
-    res.json({});
+    if (!withdrawn) return c.json({ error: "That request has already been decided." }, 409);
+    return c.json({});
   });
 }

@@ -1,5 +1,5 @@
 import { SESSION_USER_HEADER } from "@recipe-book/shared";
-import type { NextFunction, Request, RequestHandler, Response } from "express";
+import type { Context, MiddlewareHandler } from "hono";
 import type { ReadonlyDeep } from "type-fest";
 import {
   authenticateRequest,
@@ -7,44 +7,36 @@ import {
   type RequireUserOptions,
 } from "./authenticateRequest.ts";
 
-export type { Authenticated, RequireUserOptions };
+/** The context variable `createAuthenticate` fills, for routes' `Hono<AuthEnv>`. */
+export type AuthEnv = { Variables: { auth: Authenticated | undefined } };
 
-const authenticated = new WeakMap<Request, Authenticated>();
-
-/** The user `requireUser` authenticated for this request. Throws if it did not run. */
-export function authOf(req: Request): Authenticated {
-  const auth = authenticated.get(req);
-  if (auth === undefined) throw new Error("requireUser did not run for this request");
+/** The user `createAuthenticate` authenticated for this request. Throws if it did not run. */
+export function authOf(c: Context<AuthEnv>): Authenticated {
+  const auth = c.get("auth");
+  if (auth === undefined) throw new Error("createAuthenticate did not run for this request");
   return auth;
 }
 
 /** The user a request carries a valid token for, without requiring one. */
-export function optionalAuthOf(req: Request): Authenticated | undefined {
-  return authenticated.get(req);
+export function optionalAuthOf(c: Context<AuthEnv>): Authenticated | undefined {
+  return c.get("auth");
 }
 
-/**
- * The Express form of `authenticateRequest`, for the routers not yet moved to Hono (see
- * `honoAuth.ts`). It goes when the last of them does.
- */
+/** Checks the request's token (see `authenticateRequest` for the rules). */
 export function createAuthenticate(
   options: ReadonlyDeep<RequireUserOptions>,
   required: boolean,
-): RequestHandler {
-  return (req: Request, res: Response, next: NextFunction) => {
-    const sessionUser = req.headers[SESSION_USER_HEADER.toLowerCase()];
+): MiddlewareHandler<AuthEnv> {
+  return async (c, next) => {
     const outcome = authenticateRequest(options, required, {
-      method: req.method,
-      authorization: req.headers.authorization,
-      cookie: req.headers.cookie,
-      origin: req.headers.origin,
-      session_user: typeof sessionUser === "string" ? sessionUser : undefined,
+      method: c.req.method,
+      authorization: c.req.header("Authorization"),
+      cookie: c.req.header("Cookie"),
+      origin: c.req.header("Origin"),
+      session_user: c.req.header(SESSION_USER_HEADER),
     });
-    if (outcome.kind === "refused") {
-      res.status(outcome.status).json({ error: outcome.error });
-      return;
-    }
-    if (outcome.kind === "ok") authenticated.set(req, outcome.auth);
-    next();
+    if (outcome.kind === "refused") return c.json({ error: outcome.error }, outcome.status);
+    c.set("auth", outcome.kind === "ok" ? outcome.auth : undefined);
+    await next();
   };
 }
