@@ -2,13 +2,20 @@ import { describe, expect, it, vi } from "vitest";
 import * as edge from "../edge-functions/sync.ts";
 import * as fallback from "../fallback-functions/sync.ts";
 import * as api from "../functions/api.ts";
+import * as queueSweep from "../functions/queueSweep.ts";
 import * as sweep from "../functions/sweep.ts";
 
 vi.mock("../../api/apiEnv.ts", () => ({
   openApiAppFromEnv: vi.fn(async () => {
     throw new Error("A function needs DATABASE_URL to be a postgres:// URL");
   }),
-  runSweepFromEnv: vi.fn(async () => ({ finished: 2, cleared: 1, key_ids: ["k1"] })),
+  runSweepFromEnv: vi.fn(async () => ({
+    finished: 2,
+    cleared: 1,
+    queue: { workers_down: 0, exhausted: 0, unserved: 0 },
+    key_ids: ["k1"],
+  })),
+  runQueueSweepFromEnv: vi.fn(async () => ({ workers_down: 1, exhausted: 0, unserved: 2 })),
 }));
 
 /** Does a Netlify path pattern (`*` at the end or in the middle, `:name` for a segment) match? */
@@ -66,6 +73,15 @@ describe("which handler claims which path", () => {
   it("gives the sweep a schedule and no path", () => {
     expect(sweep.config).toEqual({ schedule: "@hourly" });
   });
+
+  it("runs the AI queue's upkeep every minute, with no path", async () => {
+    expect(queueSweep.config).toEqual({ schedule: "* * * * *" });
+    expect(await (await queueSweep.default()).json()).toEqual({
+      workers_down: 1,
+      exhausted: 0,
+      unserved: 2,
+    });
+  });
 });
 
 describe("the API function", () => {
@@ -81,6 +97,11 @@ describe("the API function", () => {
 describe("the sweep function", () => {
   it("answers with what it did", async () => {
     const response = await sweep.default();
-    expect(await response.json()).toEqual({ finished: 2, cleared: 1, key_ids: ["k1"] });
+    expect(await response.json()).toEqual({
+      finished: 2,
+      cleared: 1,
+      queue: { workers_down: 0, exhausted: 0, unserved: 0 },
+      key_ids: ["k1"],
+    });
   });
 });

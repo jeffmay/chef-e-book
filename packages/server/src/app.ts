@@ -11,6 +11,7 @@ import { getRequestListener } from "@hono/node-server";
 import type { RequestListener } from "node:http";
 import { createBookUserDirectory } from "./admin/bookUserDirectory.ts";
 import { AiJobRegistry } from "./ai/aiJobs.ts";
+import { createQueueRunner } from "./ai/queueRunner.ts";
 import { createJustTheRecipeExtractor, type RecipeExtractor } from "@recipe-book/shared";
 import type { AiRunner } from "@recipe-book/ai";
 import { createMemoryCoordination, type Coordination } from "./coordination/coordination.ts";
@@ -90,7 +91,12 @@ export function createApp(deps: AppDependencies): {
     coordination.locks("books"),
   );
   const adminDb = deps.adminDb;
-  const aiJobs = new AiJobRegistry(deps.aiRunner);
+  // With AI_ENGINE=workers requests are queued, not run here, so the "runner" only reports on them
+  const queued = deps.config.AI_ENGINE === "workers" && adminDb !== undefined;
+  const aiRunner = queued
+    ? createQueueRunner({ db: adminDb, model: deps.config.OLLAMA_MODEL, now: auth.now })
+    : deps.aiRunner;
+  const aiJobs = new AiJobRegistry(aiRunner);
   const app = createHttpApp({
     corsOrigins: parseCorsOrigins(deps.config.CORS_ORIGINS),
     wellKnown: { ring: deps.ring, issuer: deps.config.PUBLIC_URL },
@@ -114,7 +120,7 @@ export function createApp(deps: AppDependencies): {
       http.route(
         "/ai",
         createAiRoutes(
-          deps.aiRunner,
+          aiRunner,
           adminDb === undefined
             ? undefined
             : {
@@ -127,6 +133,7 @@ export function createApp(deps: AppDependencies): {
                   now: auth.now,
                 },
                 requireLicense: deps.config.AI_REQUIRE_LICENSE,
+                queued,
                 now: auth.now,
               },
         ),

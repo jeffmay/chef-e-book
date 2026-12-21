@@ -321,7 +321,8 @@ export async function aiJobSteps(q: Queryable, jobId: AiJobId): Promise<AiJobSte
 }
 
 /** What a queued request carries is the job's prompts and answers too: cleared with them. */
-const CLEAR_REQUEST_TEXT = "UPDATE ai_requests SET payload = '{}'::jsonb, answer = NULL";
+const CLEAR_REQUEST_TEXT =
+  "UPDATE ai_requests SET payload = '{}'::jsonb, answer = NULL, error_message = NULL";
 
 /** Deletes a job's prompts and answers, keeping what it used. False when there is no such job. */
 export async function deleteAiJobResults(

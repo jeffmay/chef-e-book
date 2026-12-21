@@ -5,9 +5,18 @@ requests from a sync server's queue (`docs/serverless-plan.md`, PRs 9 to 12). Th
 own machine; the server (which may be serverless and far away) never needs to reach it. The worker
 dials out, so it works behind a router with no open port.
 
-**State: built, not yet fed.** The server hands queued requests to workers, but nothing puts
-requests in the queue until PR 11 (`POST /ai/*` enqueues). Until then the server still runs AI
-itself, and a worker sits idle (it can be started, shows "up" in the console, and claims nothing).
+**Turn it on** with `AI_ENGINE=workers` on the server. Then `POST /ai/organize-ingredients` and
+`/interpret-instructions` do not run the model: they queue the request for a worker and answer 202
+with a `request_id`, and the app polls `GET /ai/requests/:id`. `OLLAMA_MODEL` names the model every
+request uses, and some worker must serve it. **The web app does not poll yet** (PR 12), so keep
+`AI_ENGINE=ollama` (the default, where the server runs the model and waits) until then; with
+`ollama` a worker is idle.
+
+A request waits for its preferred worker (the one with the model loaded, then the least busy). If
+that worker stops sending heartbeats (30 s), is disabled, or its lease (60 s) runs out, any other
+worker that serves the model takes the request over; the first answer wins. A request fails as
+`unavailable` when no worker is up for its model (at once, or after 2 minutes if the last one went
+away), or after three workers took it and went silent.
 
 ## Set up
 

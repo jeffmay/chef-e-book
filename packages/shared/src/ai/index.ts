@@ -1,4 +1,5 @@
 export * from "./aiJobs.ts";
+export * from "./aiRequests.ts";
 export * from "./aiStatus.ts";
 export * from "./aiWorker.ts";
 export * from "./organize/organizeWire.ts";

@@ -14,7 +14,12 @@ import {
   claimAiRequest,
   completeAiRequest,
   enqueueAiRequest,
+  failAiRequest,
   getAiRequest,
+  MAX_REQUEST_ATTEMPTS,
+  QUEUE_TIMEOUT_MS,
+  sweepAiQueue,
+  WORKER_STALE_MS,
   listAiRequestsOfJob,
   queueDepth,
   releaseAiRequest,
@@ -25,7 +30,9 @@ import {
   createAiWorker,
   getAiWorker,
   listAiWorkers,
+  liveWorkerModels,
   markStaleWorkersDown,
+  pickPreferredWorker,
   recordWorkerHeartbeat,
   rotateAiWorkerSecret,
   setAiWorkerDisabled,
@@ -211,6 +218,7 @@ describe.each(MIGRATED_ADAPTERS)("AI workers and the queue ($adapter)", ({ open 
         attempts: 0,
         answer: null,
         error_reason: null,
+        error_message: null,
         created_at: NOW + 1,
         updated_at: NOW + 1,
         finished_at: null,
@@ -353,6 +361,7 @@ describe.each(MIGRATED_ADAPTERS)("AI workers and the queue ($adapter)", ({ open 
     it("leaves a request that needs a model the worker lacks, or another worker's, or a paused job's", async () => {
       const { worker } = await newWorker("attic");
       const other = (await newWorker("cellar")).worker;
+      await recordWorkerHeartbeat(test.db, other.id, [], NOW);
       const jobId = await newJob();
       await queue(jobId, { model: "unknown" });
       await queue(jobId, { preferred: other });
@@ -590,6 +599,250 @@ describe.each(MIGRATED_ADAPTERS)("AI workers and the queue ($adapter)", ({ open 
         attempts: 1,
       });
       expect((await claimAiRequest(test.db, other, NOW + 3))?.attempts).toBe(2);
+    });
+  });
+
+  describe("stealing and upkeep", () => {
+    const LEASE = 60_000;
+
+    async function workerUp(name: string, options: { models?: string[]; loaded?: string[] } = {}) {
+      const made = await createAiWorker(
+        test.db,
+        { name, models: options.models ?? ["gemma4"], max_concurrency: 1 },
+        NOW,
+      );
+      if (made === undefined) throw new Error("No worker");
+      await recordWorkerHeartbeat(test.db, made.worker.id, options.loaded ?? [], NOW);
+      return made.worker;
+    }
+
+    async function queueFor(preferred?: AiWorkerId, at = NOW, model = "gemma4") {
+      return enqueueAiRequest(
+        test.db,
+        {
+          job_id: await newJob(),
+          kind: "organize_ingredients",
+          payload: { items: [] },
+          model,
+          preferred_worker_id: preferred,
+        },
+        at,
+      );
+    }
+
+    it("leaves a request to its preferred worker while that worker is up", async () => {
+      const attic = await workerUp("attic");
+      const cellar = await workerUp("cellar");
+      const request = await queueFor(attic.id);
+
+      expect(await claimAiRequest(test.db, cellar, NOW + 1000)).toBeUndefined();
+      expect((await claimAiRequest(test.db, attic, NOW + 1000))?.id).toBe(request.id);
+    });
+
+    it.each([
+      ["its heartbeat lapses", async (_id: AiWorkerId) => undefined, WORKER_STALE_MS + 1],
+      [
+        "it is marked down",
+        async (id: AiWorkerId) => {
+          await test.db.query("UPDATE ai_workers SET status = 'down' WHERE id = $1", [id]);
+        },
+        1,
+      ],
+      [
+        "it is disabled",
+        async (id: AiWorkerId) => {
+          await setAiWorkerDisabled(test.db, id, NOW + 1);
+        },
+        1,
+      ],
+    ])(
+      "lets another worker steal a queued request when the preferred one's %s",
+      async (_why, change, later) => {
+        const attic = await workerUp("attic");
+        const cellar = await workerUp("cellar");
+        const request = await queueFor(attic.id);
+        await change(attic.id);
+
+        const claimed = await claimAiRequest(test.db, cellar, NOW + later);
+
+        expect(claimed).toMatchObject({ id: request.id, claimed_by: cellar.id });
+      },
+    );
+
+    it("only steals a request for a model the thief serves", async () => {
+      const attic = await workerUp("attic", { models: ["gemma4"] });
+      const cellar = await workerUp("cellar", { models: ["llama3"] });
+      await queueFor(attic.id);
+
+      expect(await claimAiRequest(test.db, cellar, NOW + WORKER_STALE_MS + 1)).toBeUndefined();
+    });
+
+    it("hands a running request whose lease ran out to another worker, and drops the first one's late answer", async () => {
+      const attic = await workerUp("attic");
+      const cellar = await workerUp("cellar");
+      await queueFor();
+      const first = await claimAiRequest(test.db, attic, NOW, LEASE);
+      if (first === undefined) throw new Error("No claim");
+
+      // Still held: nobody else may have it
+      expect(await claimAiRequest(test.db, cellar, NOW + LEASE - 1)).toBeUndefined();
+      const stolen = await claimAiRequest(test.db, cellar, NOW + LEASE + 1);
+
+      expect(stolen).toMatchObject({ id: first.id, claimed_by: cellar.id, attempts: 2 });
+      expect(
+        await completeAiRequest(
+          test.db,
+          first.id,
+          attic.id,
+          { answer: { late: true } },
+          [],
+          NOW + LEASE + 2,
+        ),
+      ).toBe(false);
+      expect(
+        await completeAiRequest(
+          test.db,
+          first.id,
+          cellar.id,
+          { answer: { ok: true } },
+          [],
+          NOW + LEASE + 3,
+        ),
+      ).toBe(true);
+      expect(await getAiRequest(test.db, first.id)).toMatchObject({
+        state: "done",
+        claimed_by: cellar.id,
+        answer: { ok: true },
+      });
+    });
+
+    it("stops handing out a request that has been tried too often", async () => {
+      const attic = await workerUp("attic");
+      const request = await queueFor();
+      let at = NOW;
+      for (let i = 0; i < MAX_REQUEST_ATTEMPTS; i++) {
+        expect(
+          (await claimAiRequest(test.db, { ...attic, max_concurrency: 5 }, at, LEASE))?.id,
+        ).toBe(request.id);
+        at += LEASE + 1;
+      }
+
+      expect(
+        await claimAiRequest(test.db, { ...attic, max_concurrency: 5 }, at, LEASE),
+      ).toBeUndefined();
+      const swept = await sweepAiQueue(test.db, at);
+      expect(swept.exhausted).toBe(1);
+      expect(await getAiRequest(test.db, request.id)).toMatchObject({
+        state: "failed",
+        error_reason: "unavailable",
+        error_message: expect.stringContaining("stopped answering"),
+      });
+    });
+
+    it("picks the worker that has the model loaded, then the least busy, and none that is down", async () => {
+      const cold = await workerUp("a-cold");
+      const warm = await workerUp("b-warm", { loaded: ["gemma4"] });
+      const other = await workerUp("c-other", { models: ["llama3"] });
+      const pick = (model = "gemma4", at = NOW) =>
+        pickPreferredWorker(test.db, model, at - WORKER_STALE_MS);
+
+      expect(await pick()).toBe(warm.id);
+      expect(await pick("llama3")).toBe(other.id);
+      expect(await pick("mistral")).toBeUndefined();
+
+      // Busy workers lose to idle ones with the same model state
+      await queueFor(warm.id);
+      expect(await pick()).toBe(warm.id);
+      await test.db.query("UPDATE ai_workers SET loaded_models = '[\"gemma4\"]' WHERE id = $1", [
+        cold.id,
+      ]);
+      expect(await pick()).toBe(cold.id);
+
+      // A silent worker is not picked
+      expect(await pick("gemma4", NOW + WORKER_STALE_MS + 1)).toBeUndefined();
+    });
+
+    it("lists the models workers that are up serve and hold", async () => {
+      await workerUp("attic", { models: ["gemma4", "llama3"], loaded: ["gemma4"] });
+      const gone = await workerUp("gone", { models: ["mistral"] });
+      await setAiWorkerDisabled(test.db, gone.id, NOW);
+
+      expect(await liveWorkerModels(test.db, NOW - WORKER_STALE_MS)).toEqual({
+        models: ["gemma4", "llama3"],
+        loaded: ["gemma4"],
+      });
+      expect(await liveWorkerModels(test.db, NOW + 1)).toEqual({ models: [], loaded: [] });
+    });
+
+    it("marks silent workers down, and fails what no live worker serves once it has waited long enough", async () => {
+      const attic = await workerUp("attic");
+      const waiting = await queueFor(undefined, NOW, "mistral");
+      const fresh = await queueFor(undefined, NOW + QUEUE_TIMEOUT_MS, "mistral");
+      const served = await queueFor(undefined, NOW);
+
+      const at = NOW + QUEUE_TIMEOUT_MS + 1;
+      await recordWorkerHeartbeat(test.db, attic.id, [], at);
+      const swept = await sweepAiQueue(test.db, at);
+
+      expect(swept).toEqual({ workers_down: 0, exhausted: 0, unserved: 1 });
+      expect(await getAiRequest(test.db, waiting.id)).toMatchObject({
+        state: "failed",
+        error_reason: "unavailable",
+        error_message: "No AI worker is available for mistral.",
+      });
+      expect((await getAiRequest(test.db, fresh.id))?.state).toBe("queued");
+      expect((await getAiRequest(test.db, served.id))?.state).toBe("queued");
+
+      const later = await sweepAiQueue(test.db, at + WORKER_STALE_MS + 1);
+      expect(later.workers_down).toBe(1);
+      expect((await getAiWorker(test.db, attic.id))?.status).toBe("down");
+    });
+
+    it("fails a waiting or running request on demand, once", async () => {
+      const attic = await workerUp("attic");
+      const request = await queueFor();
+      await claimAiRequest(test.db, attic, NOW);
+
+      expect(
+        await failAiRequest(test.db, request.id, "paused", "An admin paused it.", NOW + 1),
+      ).toBe(true);
+      expect(await failAiRequest(test.db, request.id, "stopped", "Again.", NOW + 2)).toBe(false);
+      expect(await getAiRequest(test.db, request.id)).toMatchObject({
+        state: "failed",
+        error_reason: "paused",
+        error_message: "An admin paused it.",
+      });
+    });
+
+    it("stores the words of a failure a worker reports", async () => {
+      const attic = await workerUp("attic");
+      const request = await queueFor();
+      await claimAiRequest(test.db, attic, NOW);
+
+      await completeAiRequest(
+        test.db,
+        request.id,
+        attic.id,
+        { error_reason: "timeout", error: "Too slow." },
+        [],
+        NOW + 1,
+      );
+
+      expect(await getAiRequest(test.db, request.id)).toMatchObject({
+        state: "failed",
+        error_reason: "timeout",
+        error_message: "Too slow.",
+      });
+    });
+
+    it("counts a queued request as the job being in use", async () => {
+      const jobId = await newJob(NOW);
+      await enqueueAiRequest(
+        test.db,
+        { job_id: jobId, kind: "organize_ingredients", payload: {}, model: "gemma4" },
+        NOW + 5000,
+      );
+      expect((await getAiJob(test.db, jobId))?.updated_at).toBe(NOW + 5000);
     });
   });
 });

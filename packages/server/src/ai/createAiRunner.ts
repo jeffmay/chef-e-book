@@ -12,6 +12,9 @@ export function createAiRunner(config: AiRunnerConfig): AiRunner {
   switch (config.AI_ENGINE) {
     case "none":
       return createDisabledRunner();
+    // Workers need the admin database; the app builds that runner itself (`createQueueRunner`)
+    case "workers":
+      return createDisabledRunner();
     case "ollama":
       return createOllamaRunner({
         url: config.OLLAMA_URL,
