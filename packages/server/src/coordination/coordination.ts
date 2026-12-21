@@ -1,8 +1,10 @@
+// The one file of the admin package it needs, not its barrel (which loads Postgres and Express), so
+// code that must stay small, like the edge's sync function, can use the memory coordination
 import {
   type AttemptLimiter,
   type AttemptLimiterOptions,
   MemoryAttemptLimiter,
-} from "@recipe-book/admin";
+} from "@recipe-book/admin/attemptLimiter";
 import type { Codec } from "./codec.ts";
 import { MemoryEphemeralStore, type EphemeralStore } from "./ephemeralStore.ts";
 import { MemoryKeyedLock, type KeyedLock } from "./keyedLock.ts";

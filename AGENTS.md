@@ -565,6 +565,16 @@ data, version)` (`true` only for the one writer whose version is still current),
     `testing/fakeBlobs.ts` is the Netlify `Store` in memory for the adapter and for tests that
     share one service between instances with separate locks (`bookService.test.ts`,
     `userRepository.test.ts`, `oauth.test.ts`).
+- **Edge spike** (`packages/server/src/edge/`, `docs/serverless-plan.md` PR 4): `createSyncApp`
+  builds a Hono app with only CORS and `POST /sync` over `BookService`, a `UserRepository` (read
+  only: `loadState`) and a key ring, so it imports no passkey, OAuth, admin, AI or Postgres code.
+  `netlifySync.ts` is an undeployed Netlify Edge Function around it (Blobs stores, Blob coordination,
+  a ring that still holds seeds until PR 5). `createSyncRoutes` takes a `SyncAuth`, not the whole
+  `AuthServices`. `edge/__tests__/createSyncApp.test.ts` checks the routes and that the packages
+  reachable from both entry files are on an allowlist. `npm run bench:edge` measures token
+  verification and `/sync` CPU by book size; results and the verdict are in the plan. Server code
+  that must stay edge-safe imports `MemoryAttemptLimiter` from `@recipe-book/admin/attemptLimiter`
+  (a subpath export), never the package barrel, and `Buffer` from `node:buffer`.
 - Settings: `REFRESH_TOKEN_TTL_DAYS` (30), `WEBAUTHN_RP_ID` (the web app's domain), `WEBAUTHN_RP_NAME`,
   `OAUTH_CLIENT_ID` (`chefe-web`), `COOKIE_SAME_SITE` (`lax`; `none` across sites). Ceremonies must come
   from one of `CORS_ORIGINS`.
