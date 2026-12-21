@@ -548,10 +548,13 @@ options)`: `console-login-username`, `console-login-address`, `link-codes`, `con
   `RESPONSE_ALREADY_SENT` then depends on module load order and headers get written twice. A router
   that moves is a `Hono` instance mounted with `app.route` before the bridge, tested with
   `app.request()`; the bridge and Express go when the last one moves. Moved so far: `/.well-known`,
-  `/auth` (`createAuthRoutes`) and `/oauth` (`createOAuthRoutes`), mounted by `createApp`'s `routes`
-  option. A moved router reads its body with `readBody` (`http/readBody.ts`: JSON or form, `undefined`
-  for none, an error for JSON that does not parse; 10 MB by `bodyLimit`, which also applies to the
-  token endpoint's forms, where Express allowed 100 KB), answers with `c.json`, and turns a service's
+  `/auth` (`createAuthRoutes`), `/oauth` (`createOAuthRoutes`), `/users` (`createUsersRoutes`),
+  `/sync` (`createSyncRoutes`) and `/books` (`createBooksRoutes`), mounted by `createApp`'s `routes`
+  option. The app is `strict: false`, so `/books/` and `/books` are one route, as in Express. A moved router reads its body with `readBody` (`http/readBody.ts`: JSON or form, `undefined`
+  for none, 400 for JSON that does not parse, 413 over `MAX_BODY_BYTES` (10 MB, which also applies to
+  the token endpoint's forms, where Express allowed 100 KB); it reads the stream in pieces and stops
+  at the limit, because Hono's `bodyLimit` wraps the request in a native `Request`, which the Node
+  adapter's requests (with `overrideGlobalObjects: false`) cannot be), answers with `c.json`, and turns a service's
   numeric status into one `c.json` accepts with `errorStatus` (`http/errorStatus.ts`).
 - **Two forms of `authenticate` until Express goes.** The check is `authenticateRequest`
   (`middleware/authenticateRequest.ts`), a pure function of the request's method, `Authorization`,

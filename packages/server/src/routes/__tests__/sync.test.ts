@@ -9,6 +9,7 @@ import {
   signUp,
   syncBook,
   type TestServer,
+  WEB_ORIGIN,
 } from "../../testing/testServer.ts";
 
 function docWithText(text: string): Y.Doc {
@@ -135,5 +136,47 @@ describe("POST /sync", () => {
       update: "////",
     });
     expect(res.status).toBe(400);
+  });
+});
+
+describe("the request body", () => {
+  it("answers 400 for JSON that does not parse", async () => {
+    const server = createTestServer();
+    const { ada } = await twoUsers(server);
+    const res = await request(server.app)
+      .post("/sync")
+      .set("Cookie", ada.cookie)
+      .set("Origin", WEB_ORIGIN)
+      .set("Content-Type", "application/json")
+      .send("{oops")
+      .expect(400);
+    expect(res.body.error).toContain("not valid JSON");
+  });
+
+  it("answers 400 with the reason for a body that does not fit", async () => {
+    const server = createTestServer();
+    const { ada } = await twoUsers(server);
+    await syncBook(server, ada, "not/an/id").expect(400);
+  });
+
+  it("serves a path with or without its trailing slash", async () => {
+    const server = createTestServer();
+    const { ada } = await twoUsers(server);
+    await request(server.app).get("/books/").set("Cookie", ada.cookie).expect(200);
+    await request(server.app).get("/books").set("Cookie", ada.cookie).expect(200);
+  });
+});
+
+describe("a token for the wrong user", () => {
+  it("is refused on every moved route", async () => {
+    const server = createTestServer();
+    const { ada } = await twoUsers(server);
+    for (const path of ["/users/me", "/books"]) {
+      await request(server.app)
+        .get(path)
+        .set("Cookie", ada.cookie)
+        .set("X-Chefe-User", "someone-else")
+        .expect(401);
+    }
   });
 });

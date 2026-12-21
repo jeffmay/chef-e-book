@@ -38,7 +38,8 @@ export type HttpApp = Hono<{ Bindings: HttpBindings }>;
  * Node, Deno or Netlify. Routes still written for Express are handed on by `bridgeToLegacy`.
  */
 export function createHttpApp(options: HttpAppOptions): HttpApp {
-  const app: HttpApp = new Hono();
+  // Express matched `/books/` as well as `/books`, and clients may send either
+  const app: HttpApp = new Hono({ strict: false });
   app.use(createCors(options.corsOrigins));
   app.route("/.well-known", createWellKnownRoutes(options.wellKnown));
   options.routes(app);

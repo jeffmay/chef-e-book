@@ -2,7 +2,6 @@ import type { Passkey } from "@recipe-book/shared";
 import { checkUserDocUpdate, Companion, UserId, Username } from "@recipe-book/shared";
 import { type } from "arktype";
 import { Hono, type Context } from "hono";
-import { bodyLimit } from "hono/body-limit";
 import { nanoid } from "nanoid";
 import * as Y from "yjs";
 import { PkceRequest } from "../auth/oauth.ts";
@@ -16,7 +15,7 @@ import {
 import type { AuthServices } from "../auth/services.ts";
 import { AuthenticationResponse, RegistrationResponse } from "../auth/webauthnJson.ts";
 import { errorStatus } from "../http/errorStatus.ts";
-import { MAX_BODY_BYTES, readBody } from "../http/readBody.ts";
+import { readBody } from "../http/readBody.ts";
 import {
   createHonoAuthenticate,
   optionalHonoAuthOf,
@@ -80,7 +79,6 @@ function merged(state: Uint8Array, update: Uint8Array): Uint8Array {
  */
 export function createAuthRoutes(services: AuthServices): Hono<AuthEnv> {
   const routes = new Hono<AuthEnv>();
-  routes.use(bodyLimit({ maxSize: MAX_BODY_BYTES }));
   const authenticate = createHonoAuthenticate(
     {
       ring: services.ring,
@@ -93,7 +91,7 @@ export function createAuthRoutes(services: AuthServices): Hono<AuthEnv> {
 
   routes.post("/register/options", authenticate, async (c) => {
     const read = await readBody(c);
-    if (!read.ok) return invalid(c, read.error);
+    if (!read.ok) return c.json({ error: read.error }, read.status);
     const body = RegisterOptionsBody.type(read.body);
     if (body instanceof type.errors) return invalid(c, body.summary);
     if (body.client_id !== services.client_id) return invalid(c, "unknown client_id");
@@ -144,7 +142,7 @@ export function createAuthRoutes(services: AuthServices): Hono<AuthEnv> {
 
   routes.post("/register/verify", async (c) => {
     const read = await readBody(c);
-    if (!read.ok) return invalid(c, read.error);
+    if (!read.ok) return c.json({ error: read.error }, read.status);
     const body = RegisterVerifyBody.type(read.body);
     if (body instanceof type.errors) return invalid(c, body.summary);
     const pending = await services.registrations.peek(body.registration_id);
@@ -177,7 +175,7 @@ export function createAuthRoutes(services: AuthServices): Hono<AuthEnv> {
 
   routes.post("/register/complete", async (c) => {
     const read = await readBody(c);
-    if (!read.ok) return invalid(c, read.error);
+    if (!read.ok) return c.json({ error: read.error }, read.status);
     const body = RegisterCompleteBody.type(read.body);
     if (body instanceof type.errors) return invalid(c, body.summary);
     const pending = await services.registrations.peek(body.registration_id);
@@ -223,7 +221,7 @@ export function createAuthRoutes(services: AuthServices): Hono<AuthEnv> {
 
   routes.post("/login/options", async (c) => {
     const read = await readBody(c);
-    if (!read.ok) return invalid(c, read.error);
+    if (!read.ok) return c.json({ error: read.error }, read.status);
     const body = LoginOptionsBody.type(read.body ?? {});
     if (body instanceof type.errors) return invalid(c, body.summary);
     // An unknown username gets the same answer as none at all, so names cannot be probed.
@@ -241,7 +239,7 @@ export function createAuthRoutes(services: AuthServices): Hono<AuthEnv> {
 
   routes.post("/login/verify", async (c) => {
     const read = await readBody(c);
-    if (!read.ok) return invalid(c, read.error);
+    if (!read.ok) return c.json({ error: read.error }, read.status);
     const body = LoginVerifyBody.type(read.body);
     if (body instanceof type.errors) return invalid(c, body.summary);
     if (body.client_id !== services.client_id) return invalid(c, "unknown client_id");
