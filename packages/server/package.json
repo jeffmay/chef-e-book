@@ -14,7 +14,6 @@
     "lint": "eslint src"
   },
   "devDependencies": {
-    "@types/express": "^5.0.6",
     "@types/node": "^26.6.11",
     "@types/supertest": "^7.2.1",
     "supertest": "^7.3.2",
@@ -32,7 +31,6 @@
     "@simplewebauthn/server": "^14.2.0",
     "arkenv": "^1.0.0-rc.3",
     "arktype": "^3.0.6",
-    "express": "^5.3.0",
     "hono": "^5.0.4",
     "nanoid": "^6.0.2",
     "yjs": "^13.6.33"
