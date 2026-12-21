@@ -35,3 +35,11 @@ export type AiJobId = typeof AiJobId.type.infer;
 /** One model prompt of an AI job. */
 export const AiJobStepId = IdCompanion("AiJobStepId", 12);
 export type AiJobStepId = typeof AiJobStepId.type.infer;
+
+/** A worker that runs AI requests next to a model server. */
+export const AiWorkerId = IdCompanion("AiWorkerId", 12);
+export type AiWorkerId = typeof AiWorkerId.type.infer;
+
+/** One model request waiting in, or run from, the AI queue. */
+export const AiRequestId = IdCompanion("AiRequestId", 12);
+export type AiRequestId = typeof AiRequestId.type.infer;
