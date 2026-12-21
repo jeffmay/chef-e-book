@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import * as edge from "../edge-functions/sync.ts";
 import * as fallback from "../fallback-functions/sync.ts";
@@ -59,7 +60,29 @@ const SERVED_PATHS = [
   "/.well-known/oauth-authorization-server",
 ] as const;
 
+/** The web app's pages, from its route list, with something in place of each parameter. */
+const WEB_PAGES = [
+  "/",
+  ...[
+    ...readFileSync(new URL("../../../../web/src/routes.ts", import.meta.url), "utf8").matchAll(
+      /^ {2}route\("([^"]+)"/gm,
+    ),
+  ].map((match) => `/${(match[1] ?? "").replaceAll(/:[a-z_]+/g, "abc123")}`),
+]
+  // A route only a developer's browser asks for, answered with nothing
+  .filter((path) => !path.startsWith("/.well-known/"));
+
 describe("which handler claims which path", () => {
+  // The app and the server share one site, and a function answers before the app's pages do
+  it("leaves every page of the web app, and its own files, to the web app", () => {
+    expect(WEB_PAGES).toContain("/recipes/abc123/v/abc123");
+    const others = ["/kitchenware.csv", "/just-the-recipe", "/assets/entry.js"];
+    const taken = [...WEB_PAGES, ...others].filter((path) =>
+      [edge.config, fallback.config, api.config].some((config) => claimedBy(config, path)),
+    );
+    expect(taken).toEqual([]);
+  });
+
   it.each(SERVED_PATHS)("%s is claimed by exactly one of the edge and the API", (path) => {
     const claims = [claimedBy(edge.config, path), claimedBy(api.config, path)];
     expect(claims.filter(Boolean)).toHaveLength(1);

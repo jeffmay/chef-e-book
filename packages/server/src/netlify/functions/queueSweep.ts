@@ -2,7 +2,7 @@
  * The AI queue's upkeep, every minute (docs/serverless-plan.md PR 11): workers that have stopped
  * sending heartbeats are marked down, and requests no worker will run fail so the app is told.
  * Stealing a silent worker's requests does not wait for this (a claim looks at heartbeats and leases
- * itself). Inert until `netlify.toml` names this folder as `functions`.
+ * itself). Deployed as a bundle (`../build.ts`).
  */
 import { runQueueSweepFromEnv } from "../../api/apiEnv.ts";
 

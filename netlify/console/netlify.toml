@@ -1,0 +1,13 @@
+# The admin console: a site of its own, built from the same repository. In the site's settings set
+# the package directory to netlify/console (and leave the base directory empty), so Netlify reads
+# this file and not the one at the root. Paths are relative to the repository's root.
+# The runbook is docs/netlify-deploy.md.
+
+[build]
+  command = "node packages/server/src/scripts/buildNetlify.ts console"
+  # The function answers every path; there is nothing static
+  publish = "packages/server/dist/netlify/console/public"
+
+[functions]
+  directory = "packages/server/dist/netlify/console/functions"
+  included_files = ["packages/server/dist/netlify/console/functions/admin.css"]

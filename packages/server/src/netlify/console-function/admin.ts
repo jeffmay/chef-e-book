@@ -1,8 +1,7 @@
 /**
  * The admin console as a Netlify Function (docs/serverless-plan.md PR 8). It answers every path of
- * the site it is deployed to, so it belongs on a site of its own, at `ADMIN_PUBLIC_URL`; that site's
- * `functions` names this folder, which holds this file alone. Inert until `netlify.toml` points
- * there (PR 13).
+ * the site it is deployed to, so it belongs on a site of its own, at `ADMIN_PUBLIC_URL`
+ * (`netlify/console/netlify.toml`), deployed as a bundle (`../build.ts`).
  */
 import type { AdminApp } from "@recipe-book/admin";
 import { openConsoleAppFromEnv } from "../../api/consoleEnv.ts";
