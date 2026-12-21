@@ -7,7 +7,8 @@ import {
   type UserAccount,
 } from "@recipe-book/shared";
 import { type } from "arktype";
-import { Router, type Request, type Response } from "express";
+import { Hono, type Context } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { nanoid } from "nanoid";
 import type { ReadonlyDeep } from "type-fest";
 import * as Y from "yjs";
@@ -21,7 +22,13 @@ import {
 } from "../auth/passkeys.ts";
 import type { AuthServices } from "../auth/services.ts";
 import { AuthenticationResponse, RegistrationResponse } from "../auth/webauthnJson.ts";
-import { createAuthenticate, optionalAuthOf } from "../middleware/requireUser.ts";
+import { errorStatus } from "../http/errorStatus.ts";
+import { MAX_BODY_BYTES, readBody } from "../http/readBody.ts";
+import {
+  createHonoAuthenticate,
+  optionalHonoAuthOf,
+  type AuthEnv,
+} from "../middleware/honoAuth.ts";
 
 const CEREMONY_TTL_MS = 5 * 60_000;
 const Base64 = type("string.base64");
@@ -52,8 +59,8 @@ const LoginVerifyBody = Companion(
   type({ login_id: "string > 0", response: AuthenticationResponse.type }).and(PkceRequest.type),
 );
 
-function invalid(res: Response, summary: string): void {
-  res.status(400).json({ error: summary });
+function invalid(c: Context, summary: string): Response {
+  return c.json({ error: summary }, 400);
 }
 
 function merged(state: Uint8Array, update: Uint8Array): Uint8Array {
@@ -78,9 +85,10 @@ function merged(state: Uint8Array, update: Uint8Array): Uint8Array {
  * Logging in: `POST /auth/login/options` (optionally with a username), then
  * `POST /auth/login/verify` with the assertion and the PKCE challenge; returns `{ code }`.
  */
-export function createAuthRouter(services: AuthServices): Router {
-  const router = Router();
-  const authenticate = createAuthenticate(
+export function createAuthRoutes(services: AuthServices): Hono<AuthEnv> {
+  const routes = new Hono<AuthEnv>();
+  routes.use(bodyLimit({ maxSize: MAX_BODY_BYTES }));
+  const authenticate = createHonoAuthenticate(
     {
       ring: services.ring,
       issuer: services.issuer,
@@ -104,13 +112,15 @@ export function createAuthRouter(services: AuthServices): Router {
     return account.passkeys.filter((_, i) => records[i]?.user_id === account.id);
   };
 
-  router.post("/register/options", authenticate, async (req: Request, res: Response) => {
-    const body = RegisterOptionsBody.type(req.body);
-    if (body instanceof type.errors) return invalid(res, body.summary);
-    if (body.client_id !== services.client_id) return invalid(res, "unknown client_id");
+  routes.post("/register/options", authenticate, async (c) => {
+    const read = await readBody(c);
+    if (!read.ok) return invalid(c, read.error);
+    const body = RegisterOptionsBody.type(read.body);
+    if (body instanceof type.errors) return invalid(c, body.summary);
+    if (body.client_id !== services.client_id) return invalid(c, "unknown client_id");
 
     const existing = await services.users.loadState(body.user_id);
-    const auth = optionalAuthOf(req);
+    const auth = optionalHonoAuthOf(c);
     const userDoc = Buffer.from(body.user_doc, "base64");
     if (existing !== null && auth?.user_id !== body.user_id) {
       // A taken username is said first: an app that logs in to link again would otherwise sign it
@@ -118,25 +128,23 @@ export function createAuthRouter(services: AuthServices): Router {
       const sent = checkUserDocUpdate(null, userDoc, body.user_id);
       const username = sent.ok ? sent.account.username : undefined;
       if (username !== undefined && (await takenByAnother(username, body.user_id))) {
-        res.status(409).json({ error: takenMessage(username) });
-        return;
+        return c.json({ error: takenMessage(username) }, 409);
       }
       const code: ApiErrorCode = "user_exists";
-      res
-        .status(409)
-        .json({ error: "This user is already on this server. Log in to add a passkey.", code });
-      return;
+      return c.json(
+        { error: "This user is already on this server. Log in to add a passkey.", code },
+        409,
+      );
     }
     const check = checkUserDocUpdate(existing, userDoc, body.user_id);
-    if (!check.ok) return invalid(res, check.reason);
+    if (!check.ok) return invalid(c, check.reason);
     const account = check.account;
-    if (account.username === undefined) return invalid(res, "Choose a username first.");
+    if (account.username === undefined) return invalid(c, "Choose a username first.");
     if (!account.servers.includes(services.issuer)) {
-      return invalid(res, `The account does not link ${services.issuer}.`);
+      return invalid(c, `The account does not link ${services.issuer}.`);
     }
     if (await takenByAnother(account.username, body.user_id)) {
-      res.status(409).json({ error: takenMessage(account.username) });
-      return;
+      return c.json({ error: takenMessage(account.username) }, 409);
     }
 
     const options = await registrationOptions(
@@ -161,15 +169,17 @@ export function createAuthRouter(services: AuthServices): Router {
       },
       CEREMONY_TTL_MS,
     );
-    res.json({ registration_id: registrationId, options });
+    return c.json({ registration_id: registrationId, options });
   });
 
-  router.post("/register/verify", async (req: Request, res: Response) => {
-    const body = RegisterVerifyBody.type(req.body);
-    if (body instanceof type.errors) return invalid(res, body.summary);
+  routes.post("/register/verify", async (c) => {
+    const read = await readBody(c);
+    if (!read.ok) return invalid(c, read.error);
+    const body = RegisterVerifyBody.type(read.body);
+    if (body instanceof type.errors) return invalid(c, body.summary);
     const pending = await services.registrations.peek(body.registration_id);
     if (pending === undefined || pending.verified !== undefined) {
-      return invalid(res, "This registration has expired. Start again.");
+      return invalid(c, "This registration has expired. Start again.");
     }
     const verified = await verifyRegistration(
       services.rp,
@@ -180,12 +190,10 @@ export function createAuthRouter(services: AuthServices): Router {
     );
     if (verified === undefined) {
       await services.registrations.take(body.registration_id);
-      res.status(401).json({ error: "The passkey could not be verified." });
-      return;
+      return c.json({ error: "The passkey could not be verified." }, 401);
     }
     if ((await services.users.passkeyRecord(verified.passkey.credential_id)) !== undefined) {
-      res.status(409).json({ error: "This passkey is already registered." });
-      return;
+      return c.json({ error: "This passkey is already registered." }, 409);
     }
     // Put back, not changed in place: a shared store hands out a copy. This restarts the
     // registration's time limit, so the whole join may take up to twice `CEREMONY_TTL_MS`.
@@ -194,26 +202,28 @@ export function createAuthRouter(services: AuthServices): Router {
       { ...pending, verified },
       CEREMONY_TTL_MS,
     );
-    res.json({ passkey: verified.passkey });
+    return c.json({ passkey: verified.passkey });
   });
 
-  router.post("/register/complete", async (req: Request, res: Response) => {
-    const body = RegisterCompleteBody.type(req.body);
-    if (body instanceof type.errors) return invalid(res, body.summary);
+  routes.post("/register/complete", async (c) => {
+    const read = await readBody(c);
+    if (!read.ok) return invalid(c, read.error);
+    const body = RegisterCompleteBody.type(read.body);
+    if (body instanceof type.errors) return invalid(c, body.summary);
     const pending = await services.registrations.peek(body.registration_id);
     const verified = pending?.verified;
     if (pending === undefined || verified === undefined) {
-      return invalid(res, "This registration has expired or its passkey was not verified.");
+      return invalid(c, "This registration has expired or its passkey was not verified.");
     }
 
     const update = Buffer.from(body.user_doc_update, "base64");
     const check = checkUserDocUpdate(pending.state, update, pending.user_id);
-    if (!check.ok) return invalid(res, check.reason);
+    if (!check.ok) return invalid(c, check.reason);
     const signed = check.account.passkeys.find(
       (p) => p.credential_id === verified.passkey.credential_id,
     );
     if (signed === undefined || signed.public_key !== verified.passkey.public_key) {
-      return invalid(res, "The update does not add the verified passkey to the account.");
+      return invalid(c, "The update does not add the verified passkey to the account.");
     }
 
     await services.registrations.take(body.registration_id);
@@ -225,27 +235,27 @@ export function createAuthRouter(services: AuthServices): Router {
       },
     );
     if (!result.ok) {
-      res.status(result.status).json({ error: result.reason });
-      return;
+      return c.json({ error: result.reason }, errorStatus(result.status));
     }
     if (result.username === undefined && !pending.existing_user) {
-      res.status(409).json({ error: "The username was taken while you were registering." });
-      return;
+      return c.json({ error: "The username was taken while you were registering." }, 409);
     }
     await services.users.savePasskeyRecord(signed.credential_id, {
       user_id: pending.user_id,
       counter: verified.counter,
     });
     await services.admin_hooks.bookUserSeen({ id: pending.user_id, username: result.username });
-    res.json({
+    return c.json({
       code: await services.codes.issue(pending.user_id, pending.pkce),
       user_doc: Buffer.from(result.state).toString("base64"),
     });
   });
 
-  router.post("/login/options", async (req: Request, res: Response) => {
-    const body = LoginOptionsBody.type(req.body ?? {});
-    if (body instanceof type.errors) return invalid(res, body.summary);
+  routes.post("/login/options", async (c) => {
+    const read = await readBody(c);
+    if (!read.ok) return invalid(c, read.error);
+    const body = LoginOptionsBody.type(read.body ?? {});
+    if (body instanceof type.errors) return invalid(c, body.summary);
     // An unknown username gets the same answer as none at all, so names cannot be probed.
     let account;
     const username = body.username === undefined ? undefined : Username.type(body.username);
@@ -259,15 +269,17 @@ export function createAuthRouter(services: AuthServices): Router {
     );
     const loginId = nanoid(21);
     await services.logins.put(loginId, { challenge: options.challenge }, CEREMONY_TTL_MS);
-    res.json({ login_id: loginId, options });
+    return c.json({ login_id: loginId, options });
   });
 
-  router.post("/login/verify", async (req: Request, res: Response) => {
-    const body = LoginVerifyBody.type(req.body);
-    if (body instanceof type.errors) return invalid(res, body.summary);
-    if (body.client_id !== services.client_id) return invalid(res, "unknown client_id");
+  routes.post("/login/verify", async (c) => {
+    const read = await readBody(c);
+    if (!read.ok) return invalid(c, read.error);
+    const body = LoginVerifyBody.type(read.body);
+    if (body instanceof type.errors) return invalid(c, body.summary);
+    if (body.client_id !== services.client_id) return invalid(c, "unknown client_id");
     const pending = await services.logins.take(body.login_id);
-    const refuse = () => res.status(401).json({ error: "The passkey was not accepted." });
+    const refuse = () => c.json({ error: "The passkey was not accepted." }, 401);
     if (pending === undefined) return refuse();
 
     const record = await services.users.passkeyRecord(body.response.id);
@@ -303,8 +315,8 @@ export function createAuthRouter(services: AuthServices): Router {
       id: record.user_id,
       username: await services.users.reservedUsername(record.user_id),
     });
-    res.json({ code: await services.codes.issue(record.user_id, body) });
+    return c.json({ code: await services.codes.issue(record.user_id, body) });
   });
 
-  return router;
+  return routes;
 }
