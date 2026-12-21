@@ -11,7 +11,8 @@ import {
 import { type } from "arktype";
 import type { ReadonlyDeep } from "type-fest";
 import type { DocumentStore } from "../storage/types.ts";
-import { KeyedMutex } from "./keyedMutex.ts";
+import { createMemoryCoordination } from "../coordination/coordination.ts";
+import type { KeyedLock } from "../coordination/keyedLock.ts";
 import { hashedKey, loadJson, saveJson } from "./storeKeys.ts";
 
 const StoredRequests = Companion("StoredRequests", type({ requests: DeviceRequest.type.array() }));
@@ -26,9 +27,14 @@ const StoredRequests = Companion("StoredRequests", type({ requests: DeviceReques
 export class DeviceRequestStore {
   private readonly store: DocumentStore;
   private readonly now: () => number;
-  private readonly locks = new KeyedMutex();
+  private readonly locks: KeyedLock;
 
-  constructor(store: DocumentStore, now: () => number = Date.now) {
+  constructor(
+    store: DocumentStore,
+    now: () => number = Date.now,
+    locks: KeyedLock = createMemoryCoordination(now).locks("device-requests"),
+  ) {
+    this.locks = locks;
     this.store = store;
     this.now = now;
   }

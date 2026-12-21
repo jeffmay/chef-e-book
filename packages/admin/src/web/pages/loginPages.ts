@@ -25,7 +25,7 @@ import {
   createRequireAdmin,
   readForm,
 } from "../adminRequest.ts";
-import { AttemptLimiter } from "../attemptLimiter.ts";
+import { MemoryAttemptLimiter, type AttemptLimiterFactory } from "../attemptLimiter.ts";
 import { html, raw } from "../html.ts";
 import { errorPage, page } from "../layout.ts";
 import { clearSessionCookie, endSession, setSessionCookie, startSession } from "../sessions.ts";
@@ -150,12 +150,14 @@ async function setupPage(
 export function createLoginRouter(deps: AdminAppDependencies): Router {
   const router = Router();
   const now = deps.now ?? Date.now;
-  const byUsername = new AttemptLimiter({
+  const limiter: AttemptLimiterFactory =
+    deps.limiter ?? ((_namespace, options) => new MemoryAttemptLimiter(options));
+  const byUsername = limiter("console-login-username", {
     max: MAX_FAILURES_PER_USERNAME,
     windowMs: LOCKOUT_MS,
     now,
   });
-  const byAddress = new AttemptLimiter({
+  const byAddress = limiter("console-login-address", {
     max: MAX_FAILURES_PER_ADDRESS,
     windowMs: LOCKOUT_MS,
     now,
@@ -175,7 +177,7 @@ export function createLoginRouter(deps: AdminAppDependencies): Router {
     if (form === undefined) return;
     const username = form.username.trim().toLowerCase();
     const address = req.ip ?? "unknown";
-    if (byUsername.blocked(username) || byAddress.blocked(address)) {
+    if ((await byUsername.blocked(username)) || (await byAddress.blocked(address))) {
       res.status(429).send(loginPage("Too many tries. Wait 15 minutes, then try again."));
       return;
     }
@@ -195,12 +197,12 @@ export function createLoginRouter(deps: AdminAppDependencies): Router {
       grants.length === 0 ||
       !(await useTotpStep(deps.db, user.id, step))
     ) {
-      byUsername.fail(username);
-      byAddress.fail(address);
+      await byUsername.fail(username);
+      await byAddress.fail(address);
       res.status(401).send(loginPage(WRONG_DETAILS));
       return;
     }
-    byUsername.reset(username);
+    await byUsername.reset(username);
     const session = await deps.db.transaction(async (tx) => {
       const started = await startSession(tx, user.id, req.ip, now());
       await recordAudit(

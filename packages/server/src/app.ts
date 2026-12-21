@@ -12,6 +12,7 @@ import { createBookUserDirectory } from "./admin/bookUserDirectory.ts";
 import { AiJobRegistry } from "./ai/aiJobs.ts";
 import { createJustTheRecipeExtractor, type RecipeExtractor } from "@recipe-book/shared";
 import type { AiRunner } from "./ai/aiRunner.ts";
+import { createMemoryCoordination, type Coordination } from "./coordination/coordination.ts";
 import { createAuthServices, type AuthServices } from "./auth/services.ts";
 import type { SigningKeyRing } from "./auth/signingKeys.ts";
 import type { ServerConfig } from "./config.ts";
@@ -45,6 +46,11 @@ export type AppDependencies = {
   recipeExtractor?: RecipeExtractor;
   now?: () => number;
   /**
+   * Locks, single-use values and attempt limits. Without it they live in this process's memory,
+   * which is right for one instance only.
+   */
+  coordination?: Coordination;
+  /**
    * The admin database. With it the server records the book users it sees, serves
    * `/server-user`, and returns the directory the admin console reads book users through.
    */
@@ -62,18 +68,21 @@ export function createApp(deps: AppDependencies): {
   /** The AI jobs with a step running here; the admin console stops them through it. */
   aiJobs: AiJobRegistry;
 } {
+  const coordination = deps.coordination ?? createMemoryCoordination(deps.now);
   const auth = createAuthServices(
     deps.config,
     deps.stores,
     deps.ring,
     deps.now,
     deps.adminDb === undefined ? NO_ADMIN_HOOKS : createAdminHooks(deps.adminDb, deps.now),
+    coordination,
   );
   const books = new BookService(
     deps.stores.books,
-    new BookAccessRepository(deps.stores.book_access),
+    new BookAccessRepository(deps.stores.book_access, coordination.locks("book-access-index")),
     deps.config.PUBLIC_URL,
     deps.now,
+    coordination.locks("books"),
   );
   const app = express();
   app.use(createCors(parseCorsOrigins(deps.config.CORS_ORIGINS)));

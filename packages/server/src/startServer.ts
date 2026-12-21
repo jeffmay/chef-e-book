@@ -70,7 +70,7 @@ export async function startServer(options: StartServerOptions): Promise<void> {
     );
   }, KEY_REFRESH_MS).unref();
 
-  const { app, directory, aiJobs } = createApp({
+  const { app, auth, directory, aiJobs } = createApp({
     config,
     stores: {
       books: createDocumentStore(),
@@ -106,6 +106,7 @@ export async function startServer(options: StartServerOptions): Promise<void> {
       trustProxy: config.ADMIN_TRUST_PROXY,
       directory,
       jobControl: aiJobs,
+      limiter: (namespace, limiterOptions) => auth.coordination.limiter(namespace, limiterOptions),
     }).listen(config.ADMIN_PORT, () => {
       console.log(`Recipe Book admin console listening on port ${config.ADMIN_PORT}`);
     });

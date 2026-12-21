@@ -416,8 +416,8 @@ real SMTP, SMS and webhook `ContactDelivery` implementations.
 ## Reuse
 
 - `createAuthenticate`, `authOf` and `SESSION_USER_HEADER` (`server/src/middleware/requireUser.ts`).
-- `KeyedMutex` (`server/src/auth/keyedMutex.ts`) and `EphemeralStore` (`auth/ephemeral.ts`), for
-  rate limits.
+- `KeyedLock` and `EphemeralStore` (`server/src/coordination/`, behind `Coordination`) and
+  `AttemptLimiter` (`admin/src/web/attemptLimiter.ts`), for rate limits.
 - `UserRepository`, `DeviceRequestStore`, `BookAccessRepository` and `BookService`, behind
   `BookUserDirectory`.
 - `createDocumentStore(engine, "server_keys")`, for the TOTP encryption seed.
