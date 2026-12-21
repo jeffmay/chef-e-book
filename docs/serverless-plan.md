@@ -185,7 +185,7 @@ VerifyKeyRing`) is never imported by the edge, which a test checks. `loadAndPubl
 6. **Sync on the edge** (or the fallback Node function, per PR 4). **Built, not activated.**
    `/sync` and `/books` over Blobs and the blob-backed coordination (`edge/buildSyncApp.ts`),
    wrapped as an edge function (`src/netlify/edge-functions/sync.ts`) and, as the one-line fallback,
-   as a Node function (`src/netlify/functions/sync.ts`); `netlify.toml` lists whichever is active
+   as a Node function (`src/netlify/fallback-functions/sync.ts`, in its own folder so the API function never deploys with it); `netlify.toml` lists whichever is active
    (PR 13). Decisions:
    - **`/users` stays on the Node function (PR 7), not the edge.** The plan said "the parts of
      `/users` the hot path needs", but nothing in `/users` is hot enough to justify it:
@@ -223,9 +223,43 @@ VerifyKeyRing`) is never imported by the edge, which a test checks. `loadAndPubl
    against the 50 ms limit; and Netlify's request body limit for the edge against our 10 MB.
    Anything that fails moves the wrapper to the Node function and nothing else changes.
 
-7. **API Node function.** `/auth`, `/oauth`, `/users`, `/server-user`, `/recipes`,
-   `/.well-known`. `netlify.toml` routes by path; `_redirects` keeps `/just-the-recipe`. Scheduled
-   function replaces the hourly sweeps.
+7. **API Node function.** **Built, not activated.** `/auth`, `/oauth`, `/users`, `/server-user`,
+   `/recipes`, `/ai`, `/.well-known` and `GET /books/:id/access`, as `src/netlify/functions/api.ts`
+   over `openApiApp` (`src/api/`), plus a scheduled `sweep.ts`. Decisions:
+   - **Paths are declared in each function's own `config`, not in `netlify.toml`**, so the routing
+     is reviewed beside the code. `src/netlify/__tests__/functions.test.ts` checks that every route
+     is claimed by exactly one of {edge, API} and exactly one of {fallback, API}. `_redirects`
+     keeps `/just-the-recipe` as it is.
+   - **`/sync` and the rest of `/books` are not in the API function's paths**, so no path is claimed
+     twice. The function still mounts them (it is the whole server), so it is also what the
+     edge/fallback functions' code is checked against in `nodeAndEdge.test.ts`.
+   - **No timers.** What the long-running server does on `setInterval` happens in two places:
+     at the start of a request when due (`SigningKeyHolder.refreshIfStale`: hourly, a failed load
+     keeps the keys in use and is retried after 5 s) and in the scheduled function (`runSweep`,
+     `@hourly`), which rotates and publishes the token keys even if no API instance has started
+     (the edge only reads the published public keys), finishes idle AI jobs and clears old prompts
+     and answers. Both are safe on any number of instances.
+   - **No migration at cold start.** `npm run db:migrate` (`src/scripts/dbMigrate.ts`) runs at
+     deploy, before the new functions go live; the function bundle has no SQL files to read, and
+     many cold starts racing a migration is what the advisory lock protects against, not a reason
+     to run it there. A function that finds a table missing means it has not run. (PR 8 wires it
+     into the deploy.)
+   - **Settings:** the server's own variables with `STORAGE_ENGINE=netlify-blobs`,
+     `NETLIFY_PROJECT_ID` and a `postgres://` `DATABASE_URL` (PGlite would be a different database
+     in every instance; the function refuses it). Each warm instance holds up to 2 Postgres
+     connections (`FUNCTION_POOL_MAX`), so use the host's pooled connection string.
+   - **AI still runs in the function** on the model `AI_ENGINE` names, bounded by the function's
+     timeout; PRs 9 to 11 replace that with the queue. Until then Server AI on Netlify needs an
+     `OLLAMA_URL` the function can reach, or `AI_ENGINE=none`.
+   - **Warm instances reuse their app**, opened on the first request; a failed open (a missing
+     setting, an unreachable database) is forgotten, so the next request tries again.
+
+   **Unverified until a deploy preview:** that Netlify routes the `path` patterns as declared
+   (`:book_id` in a function's `path`, and a `*` in the middle of an `excludedPath`, which the docs
+   show only at the end), that the bundle (2.7 MB, with `pg` and PGlite) fits and starts, cold-start
+   time, and the function timeout against the slowest routes (`/auth/register/verify`, which
+   verifies a passkey, and `/users/sync`).
+
 8. **Admin console as a Node function** on hosted Postgres: `pg` with a pooled connection string and
    one connection per invocation, migrations run by `npm run db:migrate` at deploy (not at cold
    start), bootstrap admin created by the existing `admin:setup` CLI against the hosted database. Sessions,
