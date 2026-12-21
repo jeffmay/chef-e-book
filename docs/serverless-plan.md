@@ -1,18 +1,19 @@
 # Serverless deployment on Netlify
 
 Status: **proposal**, being built as a stack of PRs on top of #129 (`coordination-interfaces`).
-Decisions marked **(open)** are waiting on the owner.
+The owner has decided: coordination on Blobs with ETag retries, a pull-based AI queue with work
+stealing, and Hono.
 
 ## Goal
 
 Run the sync server without a long-lived process:
 
-| Piece                    | Runs as                                                          | Talks to                                   |
-| ------------------------ | ---------------------------------------------------------------- | ------------------------------------------ |
-| Sync (`/sync`, `/books`) | Netlify **Edge Function** (Deno)                                 | Netlify Blobs (documents), hosted Postgres |
-| Auth, users, recipes     | Netlify **Function** (Node)                                      | Blobs, Postgres                            |
-| Admin console            | Netlify **Function** (Node)                                      | Hosted Postgres (`pg`)                     |
-| AI gateway               | Netlify **Function** (Node) + scheduled and background functions | Postgres, the separate AI servers          |
+| Piece                    | Runs as                                            | Talks to                                |
+| ------------------------ | -------------------------------------------------- | --------------------------------------- |
+| Sync (`/sync`, `/books`) | Netlify **Edge Function** (Deno)                   | Netlify Blobs (documents, coordination) |
+| Auth, users, recipes     | Netlify **Function** (Node)                        | Blobs, Postgres                         |
+| Admin console            | Netlify **Function** (Node)                        | Hosted Postgres (`pg`)                  |
+| AI gateway               | Netlify **Function** (Node) + a scheduled function | Postgres; the AI workers poll it        |
 
 The web app is already served from the same Netlify site, so every piece shares one origin and one
 cookie jar.
@@ -34,8 +35,10 @@ Checked against Netlify's docs; recheck before relying on them.
   says blobs have no concurrency control and read-modify-write belongs in a database
   ([skill](https://github.com/netlify/context-and-tools/blob/main/skills/netlify-blobs/SKILL.md)), and a
   conditional write that fails with a non-412 status can report `modified: true`
-  ([netlify/primitives#741](https://github.com/netlify/primitives/issues/741)). So **blobs hold document
-  bytes only; locks, single-use values and limits go in Postgres.**
+  ([netlify/primitives#741](https://github.com/netlify/primitives/issues/741)); `setJSON` has also been
+  reported to drop its conditions. **The owner chose to coordinate through Blobs anyway**, so PR 3
+  wraps them (see below) and tests the failure modes, and the sync path needs no database driver on
+  the edge.
 - Nothing survives between invocations: no in-memory queue, no `AiJobRegistry`, no hourly
   `setInterval` (key reload, job sweep).
 
@@ -49,9 +52,13 @@ Checked against Netlify's docs; recheck before relying on them.
    (login, refresh) is dearer. The plan keeps **signing in the Node function and only verification on
    the edge**, which also keeps the signing seeds off the edge entirely (the edge reads public keys
    only). If verification alone is too slow, the whole API moves to Node.
-3. **Postgres from Deno.** The edge cannot use `pg` over TCP; it needs an HTTP or WebSocket driver
-   (Neon's serverless driver if the database is Netlify DB / Neon). Lock leases must work over
-   statements that are not one interactive transaction.
+3. **Blobs as the coordination store.** Against Netlify's advice, so the adapter must not trust a
+   write's `modified` flag: it uses `set` (never `setJSON`), refuses an empty ETag (which makes the
+   write unconditional), and reads the key back after a claimed win. The adapter has a fault-injection
+   test double (a write that fails with 503 and says it modified). Two things limit the damage of a
+   lost lock: clients send the whole book on every sync, so a lost book write heals on the next one,
+   and the three places that truly need atomicity (refresh-token rotation, username reservation,
+   access lists) use ETag compare-and-swap directly instead of a lease.
 
 ## The stack
 
@@ -66,11 +73,15 @@ e2e suite working.
    `npm run server`, `startup.test.ts` and e2e stay. Tests use `app.request()` instead of supertest.
    Split by router so each review is small: (a) middleware, CORS, cookies, well-known; (b) auth and
    oauth; (c) users, sync, books; (d) server-user, license routes, recipes, ai. **(open: Hono)**
-3. **Postgres-backed `Coordination`.** Lease-row `KeyedLock` (a held transaction would deadlock
-   nested keys on PGlite and does not work over an HTTP driver), a TTL table for `EphemeralStore`
-   (`take` is one `DELETE … RETURNING`, so atomic), a table-backed `AttemptLimiter`. Runs the PR 0
-   contract suites against PGlite and `pg`. New migration. `startServer` picks it when
-   `DATABASE_URL` is Postgres.
+3. **Blob-backed `Coordination`.** A `VersionedStore` over Blobs (`load` returns the ETag,
+   `saveIfVersion`, `saveIfAbsent`, with the guards above), then: a lease `KeyedLock` (`lock-<key>`
+   created with `onlyIfNew`, holding an expiry, an expired lease taken over with `onlyIfMatch`,
+   released only if its ETag still matches); an `EphemeralStore` whose value carries its expiry and
+   whose `take` wins by overwriting the entry with a tombstone `onlyIfMatch` (exactly one racing taker
+   succeeds); a limiter that appends failures by compare-and-swap, best effort under contention.
+   Refresh rotation, username reservation and access lists move from the lock to compare-and-swap
+   loops. Runs the PR 0 contract suites, with a fake Blobs server that races writers. `startServer`
+   and the functions pick it when `STORAGE_ENGINE=netlify-blobs`.
 4. **Edge spike.** `netlify/edge-functions/sync.ts` running the PR 2 handler, plus a benchmark of
    `/sync` on a realistic book and of token verification, recorded in this doc. Decides edge vs Node
    for sync.
@@ -78,8 +89,7 @@ e2e suite working.
    holds no seeds; the Node function reads the seeds. `verifyJwt` runs on Deno (check `@noble/post-quantum`
    there). Replace the hourly key reload with a read on use, cached per instance.
 6. **Sync on the edge** (or the fallback Node function, per PR 4): `/sync`, `/books`, and the parts of
-   `/users` the hot path needs, over Blobs and the Postgres coordination. `bookUserSeen` stays
-   best-effort.
+   `/users` the hot path needs, over Blobs and the blob-backed coordination. `bookUserSeen` is not called from the sync path.
 7. **API Node function.** `/auth`, `/oauth`, `/users`, `/server-user`, `/recipes`,
    `/.well-known`. `netlify.toml` routes by path; `_redirects` keeps `/just-the-recipe`. Scheduled
    function replaces the hourly sweeps.
@@ -87,19 +97,29 @@ e2e suite working.
    one connection per invocation, migrations run by `npm run db:migrate` at deploy (not at cold
    start), bootstrap admin created by the existing `admin:setup` CLI against the hosted database. Sessions,
    TOTP and the secret box already live in Postgres and the key store, so the console is stateless.
-9. **AI gateway data model.** Migration: `ai_servers` (address, secret, models, max concurrency,
-   `status`, `loaded_models`, `queue_depth`, `last_checked_at`) and `ai_requests` (the queue: job and
-   step, kind, payload, required model and capabilities, `queued | running | done | failed`, assigned
-   server, answer). Admin pages to add, edit and disable servers. `AiJobControl` becomes database
-   state (stop and pause are already stored; "stop in flight" becomes the dispatcher noticing it).
-10. **Status fan-out.** A scheduled function checks every enabled server in parallel
-    (`Promise.allSettled`, per-server timeout well under its 30 s), calling `/ai/status` and Ollama's
-    `/api/ps`, and stores the result. Shown on the console's `/jobs` page.
-11. **Queue and dispatch.** `POST /ai/*` stops calling the model and instead enqueues, answering 202
-    with a request id; a background function (15 min) dispatches: pick an enabled, healthy server that
-    has the model and a free slot, least loaded first, otherwise leave queued (retry on enqueue, on
-    completion and on the scheduled tick); run the step through `tracedRunner` (so licenses, token
-    limits, pause and stop still apply); store the answer. Failures keep today's `AiFailureReason`s.
+9. **AI queue data model.** Migration: `ai_workers` (name, a hashed secret made in the console,
+   models, max concurrency, `status` `up | down`, `loaded_models`, `last_heartbeat_at`) and
+   `ai_requests` (the queue: job and kind, payload, required model, optional `preferred_worker`,
+   `queued | running | done | failed`, `claimed_by`, `lease_expires_at`, attempts, answer, steps).
+   Console pages to add, disable and rotate the secret of a worker. `AiJobControl` becomes database
+   state: stop and pause are already stored, and a worker sees them on its next heartbeat.
+10. **AI worker.** A small Node program (`packages/ai-worker`) that runs next to each Ollama. It reuses
+    `createOllamaRunner` and the prompts (`organize`, `interpretRecipe`), which move out of the sync
+    server so a multi-prompt request is orchestrated where the model is. It polls
+    `POST /ai/worker/claim` (a long poll, up to about 25 s, then 204), heartbeats every few seconds
+    with its status, loaded models and queue depth, renews the lease of what it runs, and posts the
+    answer with the steps it took (system prompt, prompt, tokens, timings) for `ai_job_steps`.
+11. **Queue, leases and work stealing.** `POST /ai/*` enqueues and answers 202 with a request id.
+    A claim is one `UPDATE … WHERE id = (SELECT … FOR UPDATE SKIP LOCKED)`, so exactly one worker gets a
+    request. A worker may claim a request when it has the model and either nothing is preferred, it
+    is the preferred worker, or **it is stealing**: the preferred (or claiming) worker's heartbeat has
+    lapsed or its lease expired. A scheduled function marks workers with a stale heartbeat `down`
+    (so their leases expire and their queued work becomes stealable) and sweeps the old jobs, replacing
+    the hourly timers. Steps are pure (prompt in, answer out), so rerunning a stolen one is safe; the
+    first answer to arrive wins and a late one from the original worker is dropped. Licenses and token
+    limits (`admitAiJob`, `stepRefusal`) are checked when a request is enqueued and again at claim;
+    pause and stop at claim and at each heartbeat; the token count is settled when the answer is
+    posted (it is a soft limit already). Failures keep today's `AiFailureReason`s.
 12. **Web app: async AI.** `UserServerApi` AI methods become submit + poll
     (`GET /ai/requests/:id`), still returning `ServerResult` so `ImportAiProgress` is unchanged apart
     from showing "Waiting for a server (n ahead)". Fake server in tests follows.
@@ -109,11 +129,7 @@ e2e suite working.
 
 ## Open questions
 
-1. **Postgres host and driver.** Netlify DB (Neon) is the natural fit (HTTP driver for the edge, `pg`
-   for Node). Anything else needs an HTTP-capable driver for PR 3 and 6.
-2. **How do AI servers become reachable?** A push gateway (as asked: Netlify calls them) needs each
-   Ollama host on a public address, a Tailscale Funnel, or similar; Netlify cannot join a tailnet. The
-   alternative is a pull model (a small worker next to each Ollama polls the gateway for work and
-   posts answers), which needs no inbound port but replaces the fan-out with heartbeats. This plan
-   assumes push.
-3. **Edge, or Node for sync?** Decided by PR 4's numbers.
+1. **Edge, or Node for sync?** Decided by PR 4's numbers.
+2. **Worker preference.** Should a user or book be able to prefer a worker (a request then waits for
+   it and is stolen only when it is down), or is any worker with the model fine for now? The queue
+   supports both; the web app does not ask yet.
