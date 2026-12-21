@@ -133,7 +133,8 @@ applying the update is under 3%, and JSON, base64 and body reading together unde
 - `createSyncRoutes` takes a `SyncAuth` (ring, issuer, origins, clock and `users.loadState`) instead
   of the whole `AuthServices`.
 - `netlifySync.ts` is not under `netlify/edge-functions/`, which Netlify deploys by itself; PR 6
-  points `netlify.toml` at it. Until PR 5 its key ring holds seeds, which the edge must not read.
+  points `netlify.toml` at it. Its key ring held seeds in the spike; PR 5 replaced it with public
+  keys only.
 
 ## The stack
 
@@ -173,9 +174,14 @@ e2e suite working.
    `edge/netlifySync.ts` the (undeployed) edge handler, `npm run bench:edge` the measurements.
    Verdict: sync fits the edge for ordinary books, ML-DSA is not a problem, host it on the edge with
    the Node function as the fallback.
-5. **Split key storage and token verification.** The edge reads public keys (JWKS) from a store that
-   holds no seeds; the Node function reads the seeds. `verifyJwt` runs on Deno (check `@noble/post-quantum`
-   there). Replace the hourly key reload with a read on use, cached per instance.
+5. **Split key storage and token verification. Done.** `auth/verifyKeys.ts` holds everything that
+   only _checks_ tokens (`VerifyKeyRing`, `TOKEN_ALGORITHM`, the published-keys schema and
+   `createVerifyKeyReader`); `signingKeys.ts` (seeds, rotation, `SigningKeyRing extends
+VerifyKeyRing`) is never imported by the edge, which a test checks. `loadAndPublishSigningKeys`
+   writes the public keys to their own store (`public_keys`, Netlify `chefe-public_keys`) before any
+   token is signed with a new key. The edge reads that store on use, cached 60 s per instance, and
+   reloads once (at most every 5 s) for a token naming an unknown `kid`, so a rotation needs no
+   timer. `verifyJwt` on Deno is still unverified: see PR 6.
 6. **Sync on the edge** (or the fallback Node function, per PR 4): `/sync`, `/books`, and the parts of
    `/users` the hot path needs, over Blobs and the blob-backed coordination. `bookUserSeen` is not called from the sync path.
 7. **API Node function.** `/auth`, `/oauth`, `/users`, `/server-user`, `/recipes`,

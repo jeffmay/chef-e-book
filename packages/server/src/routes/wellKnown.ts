@@ -1,8 +1,8 @@
 import { Hono } from "hono";
-import type { SigningKeyRing } from "../auth/signingKeys.ts";
+import type { VerifyKeyRing } from "../auth/verifyKeys.ts";
 
 export type WellKnownOptions = {
-  ring: () => SigningKeyRing;
+  ring: () => VerifyKeyRing | Promise<VerifyKeyRing>;
   /** This server's `PUBLIC_URL`. */
   issuer: string;
 };
@@ -17,9 +17,9 @@ export type WellKnownOptions = {
  */
 export function createWellKnownRoutes(options: WellKnownOptions): Hono {
   const routes = new Hono();
-  routes.get("/jwks.json", (c) => {
+  routes.get("/jwks.json", async (c) => {
     c.header("Cache-Control", "public, max-age=300");
-    return c.json(options.ring().jwks());
+    return c.json((await options.ring()).jwks());
   });
   routes.get("/oauth-authorization-server", (c) => {
     const base = options.issuer;

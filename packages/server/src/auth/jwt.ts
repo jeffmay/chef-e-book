@@ -3,7 +3,8 @@ import { Companion, DeviceId, fromBase64Url, toBase64Url, UserId } from "@recipe
 import { type } from "arktype";
 import { nanoid } from "nanoid";
 import type { ReadonlyDeep } from "type-fest";
-import { TOKEN_ALGORITHM, type SigningKey, type SigningKeyRing } from "./signingKeys.ts";
+import type { SigningKey, SigningKeyRing } from "./signingKeys.ts";
+import { TOKEN_ALGORITHM, type VerifyKeyRing } from "./verifyKeys.ts";
 
 /** Larger tokens are refused before any parsing: a real one is about 4.6 KB. */
 export const MAX_TOKEN_LENGTH = 8192;
@@ -90,6 +91,9 @@ export type VerifyJwtOptions = {
   now?: number;
 };
 
+/** Why a token is refused when it names a key the ring lacks (maybe one made since it was read). */
+export const UNKNOWN_KEY_REASON = "unknown signing key";
+
 export type JwtVerification =
   { ok: true; claims: AccessTokenClaims } | { ok: false; reason: string };
 
@@ -100,7 +104,7 @@ export type JwtVerification =
  */
 export function verifyJwt(
   token: string,
-  ring: SigningKeyRing,
+  ring: VerifyKeyRing,
   options: ReadonlyDeep<VerifyJwtOptions>,
 ): JwtVerification {
   if (token.length > MAX_TOKEN_LENGTH) return { ok: false, reason: "token too large" };
@@ -131,7 +135,7 @@ export function verifyJwt(
     return { ok: false, reason: `unacceptable header: ${parsedHeader.summary}` };
   }
   const key = ring.find(parsedHeader.kid);
-  if (key === undefined) return { ok: false, reason: "unknown signing key" };
+  if (key === undefined) return { ok: false, reason: UNKNOWN_KEY_REASON };
   if (signature.length !== ml_dsa65.lengths.signature)
     return { ok: false, reason: "bad signature" };
   let valid: boolean;

@@ -1,8 +1,8 @@
 import type { UserId } from "@recipe-book/shared";
 import type { ReadonlyDeep } from "type-fest";
 import { readAccessTokenCookie } from "../auth/cookies.ts";
-import { verifyJwt, type AccessTokenClaims } from "../auth/jwt.ts";
-import type { SigningKeyRing } from "../auth/signingKeys.ts";
+import { UNKNOWN_KEY_REASON, verifyJwt, type AccessTokenClaims } from "../auth/jwt.ts";
+import type { VerifyKeyRing } from "../auth/verifyKeys.ts";
 
 export type Authenticated = {
   user_id: UserId;
@@ -11,7 +11,13 @@ export type Authenticated = {
 };
 
 export type RequireUserOptions = {
-  ring: () => SigningKeyRing;
+  /** The keys to check tokens with: a Node server's own ring, or the edge's cached public keys. */
+  ring: () => VerifyKeyRing | Promise<VerifyKeyRing>;
+  /**
+   * Reads the keys again, for a token that names a key `ring` lacks (a rotation since the last
+   * read); the token is checked once more against what it answers. Only the edge needs it.
+   */
+  reloadRing?: () => Promise<VerifyKeyRing>;
   /** This server's `PUBLIC_URL`, the issuer and audience of its tokens. */
   issuer: string;
   /** Web origins allowed to make cookie-authenticated changes (`CORS_ORIGINS`). */
@@ -58,22 +64,26 @@ function bearerToken(authorization: string | undefined): string | undefined {
  * one of the web app's origins: a page on another site cannot act as the user (CSRF), even where
  * `SameSite` would let the cookie through.
  */
-export function authenticateRequest(
+export async function authenticateRequest(
   options: ReadonlyDeep<RequireUserOptions>,
   required: boolean,
   request: ReadonlyDeep<RequestFacts>,
-): AuthOutcome {
+): Promise<AuthOutcome> {
   const bearer = bearerToken(request.authorization);
   const token = bearer ?? readAccessTokenCookie(request.cookie);
   if (token === undefined) {
     if (required) return { kind: "refused", status: 401, error: "Log in to this server first." };
     return { kind: "anonymous" };
   }
-  const result = verifyJwt(token, options.ring(), {
+  const verifyOptions = {
     issuer: options.issuer,
     audience: options.issuer,
     ...(options.now !== undefined ? { now: options.now() } : {}),
-  });
+  };
+  let result = verifyJwt(token, await options.ring(), verifyOptions);
+  if (!result.ok && result.reason === UNKNOWN_KEY_REASON && options.reloadRing !== undefined) {
+    result = verifyJwt(token, await options.reloadRing(), verifyOptions);
+  }
   if (!result.ok) {
     return { kind: "refused", status: 401, error: `Invalid access token: ${result.reason}` };
   }

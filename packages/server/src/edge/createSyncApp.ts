@@ -6,7 +6,7 @@ import type { Coordination } from "../coordination/coordination.ts";
 import { createMemoryCoordination } from "../coordination/coordination.ts";
 import { createCors } from "../middleware/cors.ts";
 import { createSyncRoutes, type SyncAuth } from "../routes/sync.ts";
-import type { SigningKeyRing } from "../auth/signingKeys.ts";
+import type { VerifyKeyRing } from "../auth/verifyKeys.ts";
 import { UserRepository } from "../auth/userRepository.ts";
 import type { DocumentStore } from "../storage/types.ts";
 
@@ -15,8 +15,10 @@ export type SyncAppOptions = {
   /** The web origins that may call the server, already split (`parseCorsOrigins`). */
   corsOrigins: readonly string[];
   stores: { books: DocumentStore; users: DocumentStore; book_access: DocumentStore };
-  /** Today this holds seeds; PR 5 gives the edge a public-keys-only ring. */
-  ring: () => SigningKeyRing;
+  /** The public keys to check tokens with (`createVerifyKeyReader` on the edge). Never seeds. */
+  ring: () => VerifyKeyRing | Promise<VerifyKeyRing>;
+  /** Reads the keys again for a token naming a key the cache lacks (a rotation since). */
+  reloadRing?: () => Promise<VerifyKeyRing>;
   coordination?: Coordination;
   now?: () => number;
 };
@@ -43,6 +45,7 @@ export function createSyncApp(options: SyncAppOptions): {
   );
   const auth: SyncAuth = {
     ring: options.ring,
+    ...(options.reloadRing !== undefined ? { reload_ring: options.reloadRing } : {}),
     issuer: options.issuer,
     allowed_origins: [...options.corsOrigins],
     now,
