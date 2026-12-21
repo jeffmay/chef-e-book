@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { describe, expect, it } from "vitest";
-import { readBody } from "../readBody.ts";
+import { MAX_BODY_BYTES, readBody } from "../readBody.ts";
 
 const app = new Hono();
 app.post("/", async (c) => c.json(await readBody(c)));
@@ -44,7 +44,38 @@ describe("readBody", () => {
   it("reports JSON that does not parse", async () => {
     expect(await post("{oops", "application/json")).toEqual({
       ok: false,
+      status: 400,
       error: "The request body is not valid JSON.",
     });
+  });
+
+  it("refuses a body over the limit with 413, whether or not it says how long it is", async () => {
+    const big = `{"a":"${"x".repeat(MAX_BODY_BYTES)}"}`;
+    const declared = await post(big, "application/json");
+    expect(declared).toEqual({ ok: false, status: 413, error: "The request body is too large." });
+
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        const piece = new TextEncoder().encode("x".repeat(1024 * 1024));
+        for (let i = 0; i <= MAX_BODY_BYTES / piece.length; i++) controller.enqueue(piece);
+        controller.close();
+      },
+    });
+    const res = await app.request("/", {
+      method: "POST",
+      body: stream,
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      duplex: "half",
+    });
+    expect(await res.json()).toEqual({
+      ok: false,
+      status: 413,
+      error: "The request body is too large.",
+    });
+  });
+
+  it("accepts a body just under the limit", async () => {
+    const result = await post(`"${"x".repeat(MAX_BODY_BYTES - 2)}"`, "application/json");
+    expect(result).toMatchObject({ ok: true });
   });
 });
