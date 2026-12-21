@@ -22,6 +22,26 @@ export function optionalAuthOf(c: Context<AuthEnv>): Authenticated | undefined {
   return c.get("auth");
 }
 
+/**
+ * The token check's options from what a router holds (`ring`, `issuer`, ... and, on the edge, the
+ * reload that picks up a rotated key), so every router passes them the same way.
+ */
+export function authOptionsOf(auth: {
+  ring: RequireUserOptions["ring"];
+  reload_ring?: RequireUserOptions["reloadRing"];
+  issuer: string;
+  allowed_origins: readonly string[];
+  now: () => number;
+}): RequireUserOptions {
+  return {
+    ring: auth.ring,
+    ...(auth.reload_ring !== undefined ? { reloadRing: auth.reload_ring } : {}),
+    issuer: auth.issuer,
+    allowedOrigins: auth.allowed_origins,
+    now: auth.now,
+  };
+}
+
 /** Checks the request's token (see `authenticateRequest` for the rules). */
 export function createAuthenticate(
   options: ReadonlyDeep<RequireUserOptions>,

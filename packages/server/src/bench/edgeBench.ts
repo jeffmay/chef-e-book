@@ -194,7 +194,7 @@ async function main(): Promise<void> {
     const { app } = createSyncApp({
       issuer: ISSUER,
       corsOrigins: [WEB],
-      stores: { books, users, book_access: access },
+      stores: { books, users, auth_state: new LocalMemoryStore(), book_access: access },
       ring: () => ring,
     });
     // The client's work (encoding and base64 of its copy) is not the server's, so it is outside the timer
@@ -264,7 +264,7 @@ async function main(): Promise<void> {
     const { app, books: service } = createSyncApp({
       issuer: ISSUER,
       corsOrigins: [WEB],
-      stores: { books, users, book_access: access },
+      stores: { books, users, auth_state: new LocalMemoryStore(), book_access: access },
       ring: () => ring,
     });
     await service.sync("viewer-book", owner.user_id, Y.encodeStateAsUpdate(clientDoc));

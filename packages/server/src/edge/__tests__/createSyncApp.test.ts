@@ -7,7 +7,8 @@ import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import { issueAccessToken } from "../../auth/jwt.ts";
 import { loadAndPublishSigningKeys, SigningKeyRing } from "../../auth/signingKeys.ts";
-import { createVerifyKeyReader } from "../../auth/verifyKeys.ts";
+import { createVerifyKeyReader, VerifyKeyRing } from "../../auth/verifyKeys.ts";
+import { isPassthrough } from "../passthrough.ts";
 import { LocalMemoryStore } from "../../storage/localMemory.ts";
 import { createSyncApp } from "../createSyncApp.ts";
 
@@ -35,6 +36,7 @@ async function setup(userDocs: readonly TestUser[] = []) {
   const stores = {
     books: new LocalMemoryStore(),
     users: new LocalMemoryStore(),
+    auth_state: new LocalMemoryStore(),
     book_access: new LocalMemoryStore(),
   };
   for (const user of userDocs) {
@@ -137,6 +139,7 @@ describe("createSyncApp", () => {
       stores: {
         books: new LocalMemoryStore(),
         users: new LocalMemoryStore(),
+        auth_state: new LocalMemoryStore(),
         book_access: new LocalMemoryStore(),
       },
       ring: () => createVerifyKeyReader(new LocalMemoryStore()).ring(),
@@ -158,10 +161,52 @@ describe("createSyncApp", () => {
     expect((await post(tokenFor(ada), { book_id: "../x" })).status).toBe(400);
   });
 
-  it("serves nothing but /sync: no login, no books list", async () => {
-    const { app } = await setup();
-    expect((await app.request("/auth/login/options", { method: "POST" })).status).toBe(404);
-    expect((await app.request("/books")).status).toBe(404);
+  it("hands on what it does not serve: login, users, and the access list with its licenses", async () => {
+    const ada = testUser("ada", "Ada");
+    const { app, tokenFor, post } = await setup([ada]);
+    await post(tokenFor(ada), { book_id: "notes" });
+    const bearer = { authorization: `Bearer ${tokenFor(ada)}` };
+    for (const [method, path] of [
+      ["POST", "/auth/login/options"],
+      ["GET", "/users/me"],
+      ["POST", "/oauth/token"],
+      ["GET", "/books/notes/access"],
+      ["GET", "/recipes/extract"],
+    ] as const) {
+      const res = await app.request(path, { method, headers: bearer });
+      expect(res.status, `${method} ${path}`).toBe(404);
+      expect(isPassthrough(res), `${method} ${path}`).toBe(true);
+    }
+  });
+
+  it("answers a real 404 from the books routes itself, not as a hand-on", async () => {
+    const ada = testUser("ada", "Ada");
+    const { app, tokenFor } = await setup([ada]);
+    const res = await app.request("/books/nothing/owners", {
+      headers: { authorization: `Bearer ${tokenFor(ada)}` },
+    });
+    expect(res.status).toBe(404);
+    expect(isPassthrough(res)).toBe(false);
+    expect(await res.text()).toContain("not on this server");
+  });
+
+  it("adds Server-Timing only when asked", async () => {
+    const { post } = await setup();
+    expect((await post(undefined, { book_id: "notes" })).headers.get("Server-Timing")).toBeNull();
+    const timed = createSyncApp({
+      issuer: ISSUER,
+      corsOrigins: [WEB],
+      stores: {
+        books: new LocalMemoryStore(),
+        users: new LocalMemoryStore(),
+        auth_state: new LocalMemoryStore(),
+        book_access: new LocalMemoryStore(),
+      },
+      ring: () => new VerifyKeyRing([]),
+      timing: true,
+    }).app;
+    const res = await timed.request("/sync", { method: "POST" });
+    expect(res.headers.get("Server-Timing")).toMatch(/^app;dur=\d+\.\d$/);
   });
 
   it("answers a preflight for the web origin", async () => {
@@ -169,6 +214,81 @@ describe("createSyncApp", () => {
     const res = await app.request("/sync", { method: "OPTIONS", headers: { Origin: WEB } });
     expect(res.status).toBe(204);
     expect(res.headers.get("Access-Control-Allow-Origin")).toBe(WEB);
+  });
+});
+
+describe("createSyncApp /books", () => {
+  const get = (app: Awaited<ReturnType<typeof setup>>, user: TestUser, path: string) =>
+    app.app.request(path, { headers: { authorization: `Bearer ${app.tokenFor(user)}` } });
+  const send = (
+    app: Awaited<ReturnType<typeof setup>>,
+    user: TestUser,
+    method: string,
+    path: string,
+    body?: unknown,
+  ) =>
+    app.app.request(path, {
+      method,
+      headers: {
+        authorization: `Bearer ${app.tokenFor(user)}`,
+        "content-type": "application/json",
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+  const Listed = type({
+    books: type({ book_id: "string", role: "string", "name?": "string | null" }).array(),
+  });
+
+  it("lists the books a user has a role on", async () => {
+    const ada = testUser("ada", "Ada");
+    const bob = testUser("bob", "Bob");
+    const world = await setup([ada, bob]);
+    await world.post(world.tokenFor(ada), { book_id: "notes", update: bookWith("soup") });
+
+    const mine = Listed.assert(await (await get(world, ada, "/books")).json());
+    expect(mine.books.map((b) => [b.book_id, b.role])).toEqual([["notes", "owner"]]);
+    expect(Listed.assert(await (await get(world, bob, "/books")).json()).books).toEqual([]);
+  });
+
+  it("names a book's owners from the accounts it reads, for anyone logged in", async () => {
+    const ada = testUser("ada", "Ada");
+    const bob = testUser("bob", "Bob");
+    const world = await setup([ada, bob]);
+    await world.post(world.tokenFor(ada), { book_id: "notes" });
+    const res = await get(world, bob, "/books/notes/owners");
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      owners: [{ user_id: ada.user_id, name: "Ada", username: null }],
+    });
+  });
+
+  it("lets a user ask for a role and the owner approve it, then sync", async () => {
+    const ada = testUser("ada", "Ada");
+    const bob = testUser("bob", "Bob");
+    const world = await setup([ada, bob]);
+    await world.post(world.tokenFor(ada), { book_id: "notes", update: bookWith("soup") });
+    expect((await world.post(world.tokenFor(bob), { book_id: "notes" })).status).toBe(403);
+
+    const asked = await send(world, bob, "POST", "/books/notes/requests", { role: "viewer" });
+    expect(asked.status).toBe(201);
+    const request = type({ id: "string" }).assert(await asked.json());
+    const approved = await send(
+      world,
+      ada,
+      "POST",
+      `/books/notes/requests/${request.id}/approve`,
+      {},
+    );
+    expect(approved.status).toBe(200);
+
+    const synced = await world.post(world.tokenFor(bob), { book_id: "notes" });
+    expect(synced.status).toBe(200);
+    expect(SyncAnswer.assert(await synced.json()).role).toBe("viewer");
+  });
+
+  it("requires a token", async () => {
+    const { app } = await setup();
+    expect((await app.request("/books")).status).toBe(401);
   });
 });
 
@@ -228,26 +348,26 @@ function walk(entry: string): { packages: Set<string>; files: string[] } {
   return { packages: found, files: [...seen] };
 }
 
+const ENTRY_FILES = [
+  "../createSyncApp.ts",
+  "../buildSyncApp.ts",
+  "../../netlify/edge-functions/sync.ts",
+] as const;
+
 describe("the edge import graph", () => {
   const here = dirname(fileURLToPath(import.meta.url));
 
-  it.each(["../createSyncApp.ts", "../netlifySync.ts"])(
-    "%s imports only edge-safe packages",
-    (file) => {
-      const specifiers = [...packagesReachableFrom(resolve(here, file))].sort();
-      expect(
-        specifiers.filter((s) => !EDGE_ALLOWED_EXACT.has(s) && !EDGE_ALLOWED.has(packageOf(s))),
-      ).toEqual([]);
-    },
-  );
+  it.each(ENTRY_FILES)("%s imports only edge-safe packages", (file) => {
+    const specifiers = [...packagesReachableFrom(resolve(here, file))].sort();
+    expect(
+      specifiers.filter((s) => !EDGE_ALLOWED_EXACT.has(s) && !EDGE_ALLOWED.has(packageOf(s))),
+    ).toEqual([]);
+  });
 
-  it.each(["../createSyncApp.ts", "../netlifySync.ts"])(
-    "%s reaches no code that holds or makes signing keys",
-    (file) => {
-      const files = filesReachableFrom(resolve(here, file)).map((f) => f.slice(f.indexOf("/src/")));
-      expect(files.filter((f) => /signingKeys|secretBox|server_keys/.test(f))).toEqual([]);
-      // ...and it does reach the verify-only half, so the check is looking at the right graph
-      expect(files).toContain("/src/auth/verifyKeys.ts");
-    },
-  );
+  it.each(ENTRY_FILES)("%s reaches no code that holds or makes signing keys", (file) => {
+    const files = filesReachableFrom(resolve(here, file)).map((f) => f.slice(f.indexOf("/src/")));
+    expect(files.filter((f) => /signingKeys|secretBox|server_keys/.test(f))).toEqual([]);
+    // ...and it does reach the verify-only half, so the check is looking at the right graph
+    expect(files).toContain("/src/auth/verifyKeys.ts");
+  });
 });
