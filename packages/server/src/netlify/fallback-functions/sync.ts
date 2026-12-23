@@ -1,7 +1,8 @@
 /**
  * The same app as `../edge-functions/sync.ts`, as a Node function: the fallback if `/sync` does not
- * fit the edge's 50 ms of CPU (docs/serverless-plan.md PR 4). Use one or the other, never both
- * (`netlify.toml` names this folder as `functions` only when the edge function is not used; it holds nothing else, so the API function never shares a deploy with it).
+ * fit the edge's 50 ms of CPU (docs/serverless-plan.md PR 4). One or the other is deployed, never
+ * both: `CHEFE_SYNC=function` at build time (`../build.ts`) puts this one beside the API function
+ * and leaves the edge function out.
  */
 import { buildSyncApp } from "../../edge/buildSyncApp.ts";
 import { isPassthrough } from "../../edge/passthrough.ts";

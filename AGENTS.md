@@ -152,6 +152,7 @@ recipe-book/
 │   ├── server/        # Node.js sync server (Yjs document store per user) + Ollama AI endpoints
 │   └── admin/         # Admin database (Postgres/PGlite): server users, grants, groups, licenses, AI jobs
 │       └── migrations/              # NNNN_name.sql, run in order on server start
+├── netlify.toml       # The app's Netlify site (netlify/console/ is the admin console's)
 ├── AGENTS.md
 └── PROJECT_SUMMARY.md
 ```
@@ -602,8 +603,8 @@ data, version)` (`true` only for the one writer whose version is still current),
   no passkey, OAuth, admin, AI or Postgres code. `buildSyncApp(env)` wires it to the site's Netlify
   Blobs (documents, accounts, access lists, the public keys, blob-backed locks) from `NETLIFY_PROJECT_ID`,
   `PUBLIC_URL`, `CORS_ORIGINS` and `SERVER_TIMING`; `src/netlify/edge-functions/sync.ts` and
-  `src/netlify/fallback-functions/sync.ts` are the two thin wrappers (edge, and the Node fallback),
-  inert until `netlify.toml` names their folder. **What it does not serve it passes on:** an empty 404 with
+  `src/netlify/fallback-functions/sync.ts` are the two thin wrappers (edge, and the Node fallback;
+  a build deploys one of them, see Netlify deployment). **What it does not serve it passes on:** an empty 404 with
   `x-chefe-passthrough` (`edge/passthrough.ts`: `passthrough`, `isPassthrough`, `handleEdge`, which
   calls `context.next()`), for `/users`, `/auth`, `/oauth`, `/recipes`, `/ai`, `/server-user` and
   `GET /books/:id/access` (its `licensed` flags need the admin database). A real 404 from a books
@@ -656,6 +657,23 @@ packages/server` (`scripts/dbMigrate.ts`) migrates the admin database and is run
   (`storage/blobsToken.ts`, read where used, not a server setting; `NetlifyBlobStore`,
   `createNetlifyStores` and `createNetlifyCoordination` take it, and `createDocumentStore` reads it,
   so `npm run admin:setup` works against the hosted data from a laptop).
+- **Netlify deployment** (`docs/netlify-deploy.md` is the runbook; `docs/serverless-plan.md` PR 13).
+  Two sites from one repository: the app (`netlify.toml`) and the admin console
+  (`netlify/console/netlify.toml`, the site's package directory). `packages/server/src/netlify/build.ts`
+  bundles every function into one self-contained file under `packages/server/dist/netlify/<site>/`
+  with esbuild (Netlify's bundler writes the workspace packages' compiled files over one another);
+  PGlite is stubbed out, the edge bundle leaves only `node:` imports, and the console's `admin.css`
+  is copied beside its bundle. `planBuild` decides from the environment: no functions on the app site
+  without `CHEFE_BACKEND=on`; none for a preview or branch build without
+  `CHEFE_BACKEND_PREVIEWS=on` (Blobs are shared by every deploy); `CHEFE_SYNC=function` moves `/sync`
+  off the edge; `queueSweep` is deployed only with `AI_ENGINE=workers` (a run a minute costs function
+  calls and keeps a sleeping database awake); only a production build of the app site migrates,
+  after bundling.
+  `scripts/buildNetlify.ts app|console` is the build command's last step and fails on a setting in
+  `missingSettings` left unset. **No function path may be a page of the web app** (a function answers
+  first): the API takes `/recipes/extract`, not `/recipes/*`, and `functions.test.ts` checks every
+  route of `web/src/routes.ts`. A new function goes in `build.ts` too; `build.test.ts` builds and
+  loads the bundles outside the repository. Nothing has been deployed yet.
 - **Key split** (`auth/verifyKeys.ts` vs `auth/signingKeys.ts`, serverless PR 5): a process that only
   checks tokens needs no secret. `VerifyKeyRing` (`find`, `jwks`; may be empty) is what `verifyJwt`,
   `authenticateRequest` and `/.well-known/jwks.json` take; `SigningKeyRing extends` it with the
