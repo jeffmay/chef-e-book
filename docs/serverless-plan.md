@@ -395,6 +395,10 @@ VerifyKeyRing`) is never imported by the edge, which a test checks. `loadAndPubl
       config leaves the web deploy as it was. Previews and branch builds get none without
       `CHEFE_BACKEND_PREVIEWS=on`, since they share the site's Blobs.
     - **One switch for the fallback:** `CHEFE_SYNC=function`, instead of editing `netlify.toml`.
+    - **The queue job ships only with `AI_ENGINE=workers`.** A run a minute is 43,000 function calls
+      a month and never lets the database sleep.
+    - **Open: an idle worker is expensive on Netlify.** Its long poll holds a function running the
+      whole time (runbook, "What it costs to run"). Cheaper idle polling is not built.
     - **The migration is the build's last step**, in production only (`scripts/buildNetlify.ts`),
       not a `db:migrate` in the command: it needs the settings from the site, not a `.env`.
     - **A fix to PR 7:** the API function claimed `/recipes/*`, which would have answered a reload of

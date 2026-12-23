@@ -666,7 +666,9 @@ packages/server` (`scripts/dbMigrate.ts`) migrates the admin database and is run
   is copied beside its bundle. `planBuild` decides from the environment: no functions on the app site
   without `CHEFE_BACKEND=on`; none for a preview or branch build without
   `CHEFE_BACKEND_PREVIEWS=on` (Blobs are shared by every deploy); `CHEFE_SYNC=function` moves `/sync`
-  off the edge; only a production build of the app site migrates, after bundling.
+  off the edge; `queueSweep` is deployed only with `AI_ENGINE=workers` (a run a minute costs function
+  calls and keeps a sleeping database awake); only a production build of the app site migrates,
+  after bundling.
   `scripts/buildNetlify.ts app|console` is the build command's last step and fails on a setting in
   `missingSettings` left unset. **No function path may be a page of the web app** (a function answers
   first): the API takes `/recipes/extract`, not `/recipes/*`, and `functions.test.ts` checks every

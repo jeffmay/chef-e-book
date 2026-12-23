@@ -20,6 +20,11 @@ export type BuildPlan = {
   functions: boolean;
   /** Where `/sync` and `/books` run: the edge, or a Node function if they do not fit there. */
   sync: "edge" | "function";
+  /**
+   * Whether the AI queue's every-minute upkeep is deployed. Only a server with AI workers has a
+   * queue, and a run a minute uses up function calls and keeps a sleeping database awake.
+   */
+  queue: boolean;
   /** Whether to bring the admin database up to date: a production build of the app site only. */
   migrate: boolean;
   /** Why the plan is what it is, for the build log. */
@@ -39,14 +44,16 @@ export type BuildPlan = {
 export function planBuild(site: NetlifySite, env: Env): BuildPlan {
   const context = env["CONTEXT"];
   const sync = env["CHEFE_SYNC"] === "function" ? "function" : "edge";
+  const queue = env["AI_ENGINE"] === "workers";
   if (site === "app" && env["CHEFE_BACKEND"] !== "on") {
-    return { functions: false, sync, migrate: false, reason: "CHEFE_BACKEND is not on" };
+    return { functions: false, sync, queue, migrate: false, reason: "CHEFE_BACKEND is not on" };
   }
   const production = context === "production";
   if (context !== undefined && !production && env["CHEFE_BACKEND_PREVIEWS"] !== "on") {
     return {
       functions: false,
       sync,
+      queue,
       migrate: false,
       reason: `this is a ${context} build, which would use the production data`,
     };
@@ -54,6 +61,7 @@ export function planBuild(site: NetlifySite, env: Env): BuildPlan {
   return {
     functions: true,
     sync,
+    queue,
     migrate: site === "app" && production,
     reason: context === undefined ? "a build outside Netlify" : `a ${context} build`,
   };
@@ -176,7 +184,8 @@ export async function buildNetlify(options: {
     return;
   }
 
-  const nodeFunctions = ["api", "sweep", "queueSweep"].map((name) =>
+  const names = ["api", "sweep", ...(plan.queue ? ["queueSweep"] : [])];
+  const nodeFunctions = names.map((name) =>
     nodeBundle(join(server, `functions/${name}.ts`), join(functions, `${name}.mjs`)),
   );
   const sync =

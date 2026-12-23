@@ -3,7 +3,7 @@
 The runbook for running the sync server without a long-lived process. The design and its open
 questions are in [serverless-plan.md](serverless-plan.md).
 
-**Nothing here has run on Netlify yet.** The bundles are built and loaded by the tests and were
+**No server has been deployed from this yet.** The bundles are built and loaded by the tests and were
 packaged with Netlify's own bundler locally, but no deploy has happened. Work through
 [First deploy](#first-deploy) on a preview site before pointing anyone at it.
 
@@ -17,9 +17,10 @@ packaged with Netlify's own bundler locally, but no deploy has happened. Work th
 The app site behaves as it did before this file existed until `CHEFE_BACKEND=on` is set.
 
 **Before merging `netlify.toml` to the branch the app site deploys:** the file overrides the build
-settings in Netlify's UI. In the site's settings, check that the **base directory** and **package
-directory** are empty (the repository's root). With a base directory of `packages/web`, every path
-in the file would be wrong.
+command and publish folder in Netlify's UI. The **base directory** must be empty (the repository's
+root), since the paths in the file are relative to it. A **package directory** of `packages/web` is
+fine: there is no `netlify.toml` in it, so Netlify reads the one at the root (checked with
+Netlify's config resolver, not yet by a Netlify build).
 
 ## What runs where
 
@@ -29,7 +30,7 @@ in the file would be wrong.
 | `/auth/*`, `/oauth/*`, `/users*`, `/server-user*`, `/ai*`     | Function `api`                  |
 | `/recipes/extract`, `/.well-known/*`, `GET /books/:id/access` | Function `api`                  |
 | `@hourly`                                                     | Scheduled function `sweep`      |
-| every minute                                                  | Scheduled function `queueSweep` |
+| every minute, only with `AI_ENGINE=workers`                   | Scheduled function `queueSweep` |
 | everything else                                               | The web app (`_redirects`)      |
 
 A function answers before the site's pages do, so no function path may be one of the web app's
@@ -83,6 +84,28 @@ The app site's `STORAGE_ENGINE`, `NETLIFY_PROJECT_ID` (**the app site's** ID, no
 
 The token is a **personal access token**, which can do anything its account can. Make it from an
 account that has nothing but these two sites if you can.
+
+## What it costs to run
+
+Netlify's limits are per account, shared by all its sites, so a server here can use up what your
+other sites need. Check which plan you are on: the older free plan limits function calls and
+function hours; the newer one spends credits on function time, requests and **each production
+deploy**, and pauses every site when they run out.
+
+| What                           | A month, roughly                                                  |
+| ------------------------------ | ----------------------------------------------------------------- |
+| The hourly sweep               | 720 function calls                                                |
+| The queue job (`workers` only) | 43,000 function calls                                             |
+| **One AI worker left running** | 650,000 function calls and 720 function-hours, beyond a free plan |
+
+An idle worker sends a heartbeat every 5 s, and its wait for work keeps a function running the
+whole time. **Start it when you want AI and stop it afterwards**, or raise
+`WORKER_HEARTBEAT_MS` to 20000 (it must stay under 30 s), which leaves about 100 function-hours
+as the limit. Making an idle worker cheap needs a change to how it asks for work.
+
+The database: with `AI_ENGINE=none` it is woken once an hour. With `workers` the every-minute job
+keeps it awake all month, which is more than some free plans give (Neon's free 100 CU-hours are
+about 400 hours of its smallest size).
 
 ## Previews and branch deploys
 

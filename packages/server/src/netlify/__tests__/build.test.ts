@@ -107,7 +107,7 @@ describe("buildNetlify", { timeout: 60_000 }, () => {
 
   beforeAll(async () => {
     out = await mkdtemp(join(tmpdir(), "chefe-netlify-"));
-    const env = { CHEFE_BACKEND: "on" };
+    const env = { CHEFE_BACKEND: "on", AI_ENGINE: "workers" };
     await buildNetlify({ site: "app", plan: planBuild("app", env), root: ROOT, outDir: app() });
     await buildNetlify({
       site: "console",
@@ -163,6 +163,14 @@ describe("buildNetlify", { timeout: 60_000 }, () => {
     expect(await readdir(join(outDir, "edge-functions"))).toEqual([]);
     const sync = await load(join(outDir, "functions"), "sync.mjs");
     expect(sync.answer).toBe("NETLIFY_PROJECT_ID is not set");
+  });
+
+  it("leaves out the every-minute job on a server with no AI workers", async () => {
+    const env = { CHEFE_BACKEND: "on", AI_ENGINE: "none" };
+    const outDir = join(out, "no-workers");
+    await buildNetlify({ site: "app", plan: planBuild("app", env), root: ROOT, outDir });
+
+    expect((await readdir(join(outDir, "functions"))).sort()).toEqual(["api.mjs", "sweep.mjs"]);
   });
 
   it("leaves a site without a server with empty folders, removing what was there", async () => {
