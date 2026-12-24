@@ -136,7 +136,8 @@ the database back.
    `NETLIFY_PROJECT_ID`, `NETLIFY_BLOBS_TOKEN`, `DATABASE_URL` and `ADMIN_PUBLIC_URL` in the
    environment, then run `npm run admin:setup`.
 6. In the console, add an AI worker, and start it next to your model
-   ([ai-worker.md](ai-worker.md)) with `WORKER_SERVER_URL` set to the app's address.
+   ([ai-worker.md](ai-worker.md)) with `WORKER_SERVER_URL` set to the app's address. Give it a
+   [nudge address](ai-worker.md#idle-workers-and-the-nudge), so it costs nothing while idle.
 
 Then check, because none of it has been seen on Netlify:
 
@@ -149,10 +150,10 @@ Then check, because none of it has been seen on Netlify:
 - [ ] `GET /books/:id/access` lists members (it is the one `/books` path the `api` function takes).
 - [ ] Sign in to the console and see that its pages are styled. Failed logins lock by username
       (5) and by address (20): from two networks, check one address does not lock out the other.
-- [ ] Both scheduled functions run (Functions, logs). Netlify's docs do not say whether
-      `* * * * *` is allowed.
-- [ ] Organize ingredients with a worker running. The worker's claim waits up to 20 s by default
-      (`WORKER_CLAIM_WAIT_MS`); lower it if the function is cut off first.
+- [ ] The hourly `sweep` function runs (Functions, logs).
+- [ ] With the nudged worker idle, the `api` function's log stays quiet. Then organize ingredients:
+      the request reaches the worker, and the console shows it as idle again afterwards.
+- [ ] Stop the worker and ask again: the app says no worker is running within a few seconds.
 - [ ] Pause and stop a running AI job from the console.
 
 ## Going back
