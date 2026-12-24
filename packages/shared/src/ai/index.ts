@@ -14,3 +14,4 @@ export * from "./instructions/collectInterpretableBlocks.ts";
 export * from "./instructions/applyInstructionSuggestions.ts";
 export * from "./instructions/applyContainerSuggestions.ts";
 export * from "./tagSkippedItems.ts";
+export * from "./aiNudge.ts";

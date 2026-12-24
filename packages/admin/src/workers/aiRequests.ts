@@ -73,6 +73,24 @@ export async function getAiRequest(q: Queryable, id: AiRequestId): Promise<AiReq
   return readRow(AiRequest, result.rows);
 }
 
+/**
+ * Takes the turn to nudge workers for a waiting or running request: true when nobody has for
+ * `intervalMs`, and then the time is noted, so of any number of instances one nudges.
+ */
+export async function takeNudgeTurn(
+  q: Queryable,
+  id: AiRequestId,
+  now: number,
+  intervalMs: number,
+): Promise<boolean> {
+  const result = await q.query(
+    `UPDATE ai_requests SET nudged_at = $2
+     WHERE id = $1 AND state IN ('queued', 'running') AND (nudged_at IS NULL OR nudged_at <= $3)`,
+    [id, now, now - intervalMs],
+  );
+  return result.affected === 1;
+}
+
 /** A job's requests, oldest first. */
 export async function listAiRequestsOfJob(q: Queryable, jobId: AiJobId): Promise<AiRequest[]> {
   const result = await q.query(

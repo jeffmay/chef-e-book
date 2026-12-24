@@ -24,14 +24,13 @@ Netlify's config resolver, not yet by a Netlify build).
 
 ## What runs where
 
-| Path                                                          | Runs as                         |
-| ------------------------------------------------------------- | ------------------------------- |
-| `/sync`, `/books`, `/books/*`                                 | Edge Function `sync`            |
-| `/auth/*`, `/oauth/*`, `/users*`, `/server-user*`, `/ai*`     | Function `api`                  |
-| `/recipes/extract`, `/.well-known/*`, `GET /books/:id/access` | Function `api`                  |
-| `@hourly`                                                     | Scheduled function `sweep`      |
-| every minute, only with `AI_ENGINE=workers`                   | Scheduled function `queueSweep` |
-| everything else                                               | The web app (`_redirects`)      |
+| Path                                                          | Runs as                    |
+| ------------------------------------------------------------- | -------------------------- |
+| `/sync`, `/books`, `/books/*`                                 | Edge Function `sync`       |
+| `/auth/*`, `/oauth/*`, `/users*`, `/server-user*`, `/ai*`     | Function `api`             |
+| `/recipes/extract`, `/.well-known/*`, `GET /books/:id/access` | Function `api`             |
+| `@hourly`                                                     | Scheduled function `sweep` |
+| everything else                                               | The web app (`_redirects`) |
 
 A function answers before the site's pages do, so no function path may be one of the web app's
 pages; `netlify/__tests__/functions.test.ts` checks it.
@@ -92,20 +91,22 @@ other sites need. Check which plan you are on: the older free plan limits functi
 function hours; the newer one spends credits on function time, requests and **each production
 deploy**, and pauses every site when they run out.
 
-| What                           | A month, roughly                                                  |
-| ------------------------------ | ----------------------------------------------------------------- |
-| The hourly sweep               | 720 function calls                                                |
-| The queue job (`workers` only) | 43,000 function calls                                             |
-| **One AI worker left running** | 650,000 function calls and 720 function-hours, beyond a free plan |
+| What                          | A month, roughly                                                  |
+| ----------------------------- | ----------------------------------------------------------------- |
+| The hourly sweep              | 720 function calls                                                |
+| An idle AI worker, **nudged** | 720 function calls                                                |
+| An idle AI worker, polling    | 650,000 function calls and 720 function-hours, beyond a free plan |
 
-An idle worker sends a heartbeat every 5 s, and its wait for work keeps a function running the
-whole time. **Start it when you want AI and stop it afterwards**, or raise
-`WORKER_HEARTBEAT_MS` to 20000 (it must stay under 30 s), which leaves about 100 function-hours
-as the limit. Making an idle worker cheap needs a change to how it asks for work.
+**Give every AI worker a nudge address** ([ai-worker.md](ai-worker.md#idle-workers-and-the-nudge)).
+A worker without one sends a heartbeat every 5 s, and its wait for work keeps a function running
+the whole time: then start it only while you want AI.
 
-The database: with `AI_ENGINE=none` it is woken once an hour. With `workers` the every-minute job
-keeps it awake all month, which is more than some free plans give (Neon's free 100 CU-hours are
-about 400 hours of its smallest size).
+While a request is being answered, the app asks for it every second, and a nudged worker claims and
+heartbeats as a polling one does: that is paid for only when someone uses AI.
+
+The database is woken by the hourly sweep, by the hourly check-in of each nudged worker, and when
+someone uses the server. An idle polling worker keeps it awake all month, which is more than some
+free plans give (Neon's free 100 CU-hours are about 400 hours of its smallest size).
 
 ## Previews and branch deploys
 

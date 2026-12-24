@@ -73,6 +73,7 @@ export function createTestServer(
     recipeExtractor?: RecipeExtractor;
     /** Shared state for several instances; memory (this server alone) when absent. */
     coordination?: Coordination;
+    nudgeFetch?: typeof fetch;
   } = {},
 ): TestServer {
   const config = parseServerConfig({
@@ -107,7 +108,7 @@ export function createTestServer(
  */
 export async function createAdminTestServer(
   env: Record<string, string> = {},
-  options: { aiRunner?: AiRunner } = {},
+  options: { aiRunner?: AiRunner; nudgeFetch?: typeof fetch } = {},
 ): Promise<TestServer & { adminDb: Db; outbox: ContactMessage[] }> {
   const adminDb = await openDb("memory://");
   await migrate(adminDb);

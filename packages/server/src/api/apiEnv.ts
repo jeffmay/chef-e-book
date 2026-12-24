@@ -1,4 +1,4 @@
-import { type AiQueueSweep, type Db, openDb, sweepAiQueue } from "@recipe-book/admin";
+import { type Db, openDb } from "@recipe-book/admin";
 import { createAiRunner } from "../ai/createAiRunner.ts";
 import { createNetlifyCoordination } from "../coordination/blobs/netlifyCoordination.ts";
 import { parseServerConfig, type ServerConfig } from "../config.ts";
@@ -47,20 +47,6 @@ export async function openApiAppFromEnv(env: Env): Promise<ApiApp> {
     coordination: createNetlifyCoordination(config.NETLIFY_PROJECT_ID),
     aiRunner: createAiRunner(config),
   });
-}
-
-/**
- * One run of the AI queue's upkeep (`sweepAiQueue`) from a function's settings: marks silent
- * workers down and ends requests no worker will ever run. Scheduled every minute.
- */
-export async function runQueueSweepFromEnv(env: Env): Promise<AiQueueSweep> {
-  const config = functionConfig(env);
-  const db: Db = openDb(config.DATABASE_URL, { pool_max: 1 });
-  try {
-    return await sweepAiQueue(db, Date.now());
-  } finally {
-    await db.close();
-  }
 }
 
 /** One run of the hourly sweep from a function's settings, with its own short-lived connection. */

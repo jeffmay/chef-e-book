@@ -362,14 +362,13 @@ VerifyKeyRing`) is never imported by the edge, which a test checks. `loadAndPubl
       that reason). Pause and stop are read at the claim (the request waits) and at each heartbeat
       (a paused job's request goes back to `queued`, a stopped one's fails `stopped`); a waiting
       request of a job paused since is failed `paused` when the app polls it.
-    - **`sweepAiQueue` (every 15 s on the Node server, every minute as the scheduled function
-      `queueSweep`, and inside the hourly sweep):** marks silent workers down, fails a request that
+    - **`sweepAiQueue` (every 15 s on the Node server, inside the hourly sweep, and since PR 14
+      while the app polls a waiting request):** marks silent workers down, fails a request that
       ran out of attempts, and fails one that waited `QUEUE_TIMEOUT_MS` (2 min) with no worker up
       for its model. A request's failure words are stored (`ai_requests.error_message`, migration
       0004).
     - The server still needs no model: `createQueueRunner` only reports whether a worker serves
       the model (`GET /ai/status` is `available` then) and the job's model is `OLLAMA_MODEL`.
-    - **Unverified until a deploy:** that Netlify runs `* * * * *` schedules and its limits.
 
 12. **Web app: async AI.** **Built.** The wait lives in the shared `createUserServerApi` (`aiStep`),
     so the web app, the server's flow tests and any other client get it: a step that answers 202
@@ -395,16 +394,51 @@ VerifyKeyRing`) is never imported by the edge, which a test checks. `loadAndPubl
       config leaves the web deploy as it was. Previews and branch builds get none without
       `CHEFE_BACKEND_PREVIEWS=on`, since they share the site's Blobs.
     - **One switch for the fallback:** `CHEFE_SYNC=function`, instead of editing `netlify.toml`.
-    - **The queue job ships only with `AI_ENGINE=workers`.** A run a minute is 43,000 function calls
-      a month and never lets the database sleep.
-    - **Open: an idle worker is expensive on Netlify.** Its long poll holds a function running the
-      whole time (runbook, "What it costs to run"). Cheaper idle polling is not built.
     - **The migration is the build's last step**, in production only (`scripts/buildNetlify.ts`),
       not a `db:migrate` in the command: it needs the settings from the site, not a `.env`.
     - **A fix to PR 7:** the API function claimed `/recipes/*`, which would have answered a reload of
       a recipe's page in the app. It takes `/recipes/extract` now, and a test keeps every web route
       clear of every function.
     - CI's web preview is unchanged. `netlify dev` has not been tried.
+
+14. **The nudge: an idle server costs next to nothing.** **Built.** A long-polling worker held a
+    function running all month, and a job every minute kept the database awake. Now:
+    - **The server calls the worker** when there is work, at an address the owner sets in the
+      console (never one the worker reports, so a stolen secret cannot point the server elsewhere).
+      The `POST` carries only a time signed with SHA-256 of the worker's secret, which is what the
+      database holds; forging or replaying one makes a worker ask its own server for work, no more.
+    - **The answer is a heartbeat**, so a quiet worker is known to be up when it matters. One that
+      does not answer within 4 s is marked unreachable, and a request only it could run is refused
+      at once.
+    - **A nudged worker goes quiet** (it claims without waiting until there is nothing, then stops),
+      checking in hourly. Whether it is nudged comes back on its heartbeat, so a worker with a port
+      but no address in the console keeps polling.
+    - **The app's polls are the queue's clock:** a waiting request nudges again every 10 s and runs
+      `sweepAiQueue`. The every-minute function `queueSweep` is gone. A request nobody polls is
+      ended by the hourly sweep.
+    - **Workers that are nudged have no preference among them**: all serving the model are called,
+      and the first claim wins. PR 15 adds the order.
+    - **Open:** a worker that is asleep delays each new request by up to 4 s while others are awake.
+      **Unverified until a deploy:** Netlify reaching a Tailscale Funnel address.
+
+15. **Priority queue and waking. Not built.** What is wanted:
+    - The admin puts the AI workers **in priority order**, each with its most requests at once and
+      whether it **can be woken**.
+    - A request goes to the highest worker on the list that is awake and has a free slot. Always-on
+      workers take the load until they are full; **once every awake one is full, the highest
+      priority sleeping one is woken, at once** (no waiting period first).
+    - Waking is Wake-on-LAN, sent by an always-on machine on the sleeping one's network (`duke` for
+      `bfg`): a worker program there with no model, only able to wake, nudged like any other.
+    - With this, a request is accepted when the only worker that could take it is asleep and can be
+      woken (today 503), it waits longer than 2 minutes, and the app says "Waking <worker>…". A
+      machine to be woken sleeps rather than shuts down.
+
+16. **"Advanced": choosing an AI worker in the app. Not built.** A collapsed "Advanced" section
+    offers "Automatic" (the default, PR 15's order) or one worker, fetching every worker's status
+    only when opened (ready, busy such as 1 of 2, asleep, unreachable). **A chosen worker overrides
+    the priority**: the request waits for that one, wakes it if need be, and never moves to another;
+    if it cannot be reached, that is an error. Everyone who can use AI sees the names and statuses
+    (today only admins do). The app says "AI worker", since its "servers" are sync servers.
 
 ## Open questions
 

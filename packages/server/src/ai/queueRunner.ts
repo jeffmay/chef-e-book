@@ -1,18 +1,29 @@
-import { type Db, liveWorkerModels, WORKER_STALE_MS } from "@recipe-book/admin";
+import { type Db, listNudgeTargets, liveWorkerModels, WORKER_STALE_MS } from "@recipe-book/admin";
 import { AiRunnerError, type AiRunner } from "@recipe-book/ai";
+import { nudgeWorkers } from "./nudgeWorkers.ts";
 
 /**
  * The runner of a server whose AI runs on workers (`AI_ENGINE=workers`). It answers what the
  * server needs to know about the engine: whether a worker that is up serves the model. It runs
  * nothing: requests are queued (`routes/ai.ts`) and an AI worker (`packages/ai-worker`) runs them
- * next to its own model server.
+ * next to its own model server. An idle worker that is nudged sends no heartbeats, so `status`
+ * nudges the silent ones to find out whether they are there.
  */
-export function createQueueRunner(options: { db: Db; model: string; now: () => number }): AiRunner {
+export function createQueueRunner(options: {
+  db: Db;
+  model: string;
+  now: () => number;
+  nudgeFetch?: typeof fetch | undefined;
+}): AiRunner {
   const { db, model, now } = options;
   return {
     model,
     async status() {
       try {
+        const silent = (await listNudgeTargets(db, model)).filter(
+          (target) => (target.last_heartbeat_at ?? 0) < now() - WORKER_STALE_MS,
+        );
+        await nudgeWorkers(silent, { db, now, fetch: options.nudgeFetch });
         const live = await liveWorkerModels(db, now() - WORKER_STALE_MS);
         const available = live.models.includes(model);
         return {

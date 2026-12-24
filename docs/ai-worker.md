@@ -1,9 +1,10 @@
 # AI worker
 
 An AI worker is a small program that runs next to an [Ollama](https://ollama.com) and pulls AI
-requests from a sync server's queue (`docs/serverless-plan.md`, PRs 9 to 12). The model stays on your
-own machine; the server (which may be serverless and far away) never needs to reach it. The worker
-dials out, so it works behind a router with no open port.
+requests from a sync server's queue (`docs/serverless-plan.md`, PRs 9 to 12 and 14). The model stays on
+your own machine; the server (which may be serverless and far away) never needs to reach it. The
+worker dials out, so it works behind a router with no open port. To cost the server nothing while
+there is no work, it can also be given an address to be [nudged](#idle-workers-and-the-nudge) at.
 
 **Turn it on** with `AI_ENGINE=workers` on the server. Then `POST /ai/organize-ingredients` and
 `/interpret-instructions` do not run the model: they queue the request for a worker and answer 202
@@ -12,11 +13,13 @@ request uses, and some worker must serve it. The web app handles both: it takes 
 answer as it is and polls a 202. With `AI_ENGINE=ollama` (the default, where the server runs the
 model and waits) a worker is idle.
 
-A request waits for its preferred worker (the one with the model loaded, then the least busy). If
+A request waits for its preferred worker (the one with the model loaded, then the least busy; a
+server that nudges its workers gives it to whichever claims it first). If
 that worker stops sending heartbeats (30 s), is disabled, or its lease (60 s) runs out, any other
 worker that serves the model takes the request over; the first answer wins. A request fails as
 `unavailable` when no worker is up for its model (at once, or after 2 minutes if the last one went
-away), or after three workers took it and went silent.
+away), or after three workers took it and went silent. A serverless server has no timer to notice
+this with, so it looks while the app polls for the answer.
 
 ## Set up
 
@@ -41,12 +44,47 @@ ollama pull gemma4
 | `AI_TIMEOUT_MS`          | `120000`                 | How long one model request may take.                                       |
 | `WORKER_HEARTBEAT_MS`    | `5000`                   | How often it tells the server it is alive.                                 |
 | `WORKER_CLAIM_WAIT_MS`   | `20000`                  | How long one claim waits for work (1 to 25 seconds).                       |
+| `WORKER_NUDGE_PORT`      | none                     | The port to take nudges on. Without it the worker always asks by itself.   |
+| `WORKER_NUDGE_HOST`      | `127.0.0.1`              | The address that port is open on.                                          |
+| `WORKER_IDLE_CHECK_MS`   | `3600000`                | How often an idle, nudged worker still checks in.                          |
 
 ```bash
 npm run start --workspace packages/ai-worker
 ```
 
 Stop it with Ctrl+C: what it was running is given back to the queue for another worker.
+
+## Idle workers and the nudge
+
+A worker that asks for work all the time keeps a serverless server busy all the time. Instead, the
+server can call the worker when there is something to do:
+
+1. Give the worker a port to listen on: `WORKER_NUDGE_PORT=8787`.
+2. Give that port a public `https://` address. With [Tailscale
+   Funnel](https://tailscale.com/kb/1311/tailscale-funnel), on the worker's machine:
+
+   ```bash
+   tailscale funnel --bg 8787
+   ```
+
+   It prints the address (`https://<machine>.<tailnet>.ts.net`) and, the first time, asks you to
+   turn Funnel on for your tailnet. `--bg` keeps it on after a restart; `tailscale funnel status`
+   shows it and `tailscale funnel reset` turns it off.
+
+3. In the admin console (**AI workers**, the worker's page), set **Nudge address** to it.
+
+Within seconds the worker hears that it is nudged and goes quiet: it asks once, and then sends
+nothing until it is nudged (or once an hour). The server nudges it when a request is queued, when
+the app asks whether AI is available, and every 10 seconds while a request waits. While it has
+requests to run, it heartbeats and claims as usual.
+
+- The address is public, but it does one thing: a `POST` signed with the hash of the worker's secret
+  makes the worker ask **its own** server for work. Anything else gets 401. Ollama is not exposed.
+- A machine that is asleep or off does not answer. The console shows it as **unreachable**, and the
+  app is told at once that no worker is running (after at most 4 seconds).
+- After taking the nudge address away in the console, restart the worker: an idle one would only
+  notice at its next check-in.
+- Without the port, or without the address, the worker polls as before.
 
 ## What it does
 

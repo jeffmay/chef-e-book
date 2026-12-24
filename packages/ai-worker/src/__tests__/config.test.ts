@@ -17,6 +17,8 @@ describe("parseWorkerConfig", () => {
       AI_TIMEOUT_MS: 120_000,
       WORKER_HEARTBEAT_MS: 5000,
       WORKER_CLAIM_WAIT_MS: 20_000,
+      WORKER_NUDGE_HOST: "127.0.0.1",
+      WORKER_IDLE_CHECK_MS: 3_600_000,
     });
   });
 
@@ -48,5 +50,25 @@ describe("parseWorkerConfig", () => {
 
   it("does not repeat the secret in what it says is wrong", () => {
     expect(() => parseWorkerConfig({ ...GOOD, WORKER_SECRET: "hunter2" })).not.toThrow(/hunter2/);
+  });
+});
+
+describe("the nudge settings", () => {
+  const env = {
+    WORKER_SERVER_URL: "https://sync.example.com",
+    WORKER_SECRET: "aiw_x",
+    WORKER_MODELS: "gemma4",
+  };
+
+  it("are off unless a port is named, and listen on this machine only", () => {
+    expect(parseWorkerConfig(env)).toMatchObject({
+      WORKER_NUDGE_HOST: "127.0.0.1",
+      WORKER_IDLE_CHECK_MS: 3_600_000,
+    });
+    expect(parseWorkerConfig(env).WORKER_NUDGE_PORT).toBeUndefined();
+    expect(parseWorkerConfig({ ...env, WORKER_NUDGE_PORT: "8787" }).WORKER_NUDGE_PORT).toBe(8787);
+    expect(() => parseWorkerConfig({ ...env, WORKER_NUDGE_PORT: "0" })).toThrow(
+      "WORKER_NUDGE_PORT",
+    );
   });
 });

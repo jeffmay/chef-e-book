@@ -48,6 +48,7 @@ export default defineConfig({
       "@recipe-book/shared > @noble/hashes/utils.js",
       "@recipe-book/shared > @noble/hashes/argon2.js",
       "@recipe-book/shared > @noble/hashes/sha2.js",
+      "@recipe-book/shared > @noble/hashes/hmac.js",
     ],
   },
   ssr: {
