@@ -1,14 +1,16 @@
-import { Companion } from "@recipe-book/shared";
+import { Companion, NudgeUrl } from "@recipe-book/shared";
 import { type } from "arktype";
 import { recordAudit } from "../../audit/auditLog.ts";
 import { can } from "../../permissions/permissions.ts";
 import { AiWorkerId } from "../../types/ids.ts";
+import { WORKER_STALE_MS } from "../../workers/aiRequests.ts";
 import {
   type AiWorker,
   type AiWorkerFields,
   createAiWorker,
   getAiWorker,
   listAiWorkers,
+  markStaleWorkersDown,
   rotateAiWorkerSecret,
   setAiWorkerDisabled,
   updateAiWorker,
@@ -44,6 +46,7 @@ const WorkerForm = Companion(
     name: type("string.trim").to("0 < string <= 64"),
     models: ModelList,
     max_concurrency: type("string.integer.parse").to("1 <= number.integer <= 64"),
+    "nudge_url?": type("string.trim").to(type("''").or(NudgeUrl)),
   }),
 );
 
@@ -82,15 +85,30 @@ function workerFields(prefix: string, worker?: AiWorker): SafeHtml {
         required
         value="${worker?.max_concurrency ?? 1}"
       />
+    </div>
+    <div class="admin-form__field">
+      <label for="${prefix}-nudge-url"
+        >Nudge address (so it need not ask for work while idle)</label
+      >
+      <input
+        id="${prefix}-nudge-url"
+        name="nudge_url"
+        type="url"
+        value="${worker?.nudge_url ?? ""}"
+      />
     </div>`;
 }
 
 function statusTag(worker: AiWorker): SafeHtml {
   if (worker.disabled_at !== null)
     return html`<span class="admin-tag admin-tag--solid">disabled</span>`;
-  return worker.status === "up"
-    ? html`<span class="admin-tag">up</span>`
-    : html`<span class="admin-tag admin-tag--solid">down</span>`;
+  if (worker.status === "up") return html`<span class="admin-tag">up</span>`;
+  if (worker.unreachable_since !== null)
+    return html`<span class="admin-tag admin-tag--solid">unreachable</span>`;
+  // Quiet as it should be: it sends nothing until it is nudged
+  if (worker.nudge_url !== null && worker.last_heartbeat_at !== null)
+    return html`<span class="admin-tag">idle</span>`;
+  return html`<span class="admin-tag admin-tag--solid">down</span>`;
 }
 
 /** The page shown after making or rotating a secret: the only time it is ever shown. */
@@ -122,7 +140,12 @@ export function createWorkerPagesRouter(deps: AdminAppDependencies): AdminRouter
   function readWorkerForm(req: AdminRequest, res: AdminResponse): AiWorkerFields | undefined {
     const form = readForm(req, res, WorkerForm);
     if (form === undefined) return undefined;
-    return { name: form.name, models: form.models, max_concurrency: form.max_concurrency };
+    return {
+      name: form.name,
+      models: form.models,
+      max_concurrency: form.max_concurrency,
+      nudge_url: form.nudge_url || null,
+    };
   }
 
   router.get("/workers", async (req: AdminRequest, res: AdminResponse) => {
@@ -130,6 +153,8 @@ export function createWorkerPagesRouter(deps: AdminAppDependencies): AdminRouter
     if (!can(context.grants, "view_workers", GLOBAL)) {
       return notFound(res, "AI workers", "There is no such page.");
     }
+    // Where no timer runs (serverless), a silent worker is found out when someone looks
+    await markStaleWorkersDown(deps.db, now() - WORKER_STALE_MS);
     const workers = await listAiWorkers(deps.db);
     const canManage = can(context.grants, "manage_workers", GLOBAL);
     res.send(
@@ -137,7 +162,9 @@ export function createWorkerPagesRouter(deps: AdminAppDependencies): AdminRouter
         { title: "AI workers", session: sessionOf(context), current: "workers" },
         html`<p>
             Programs that run next to a model server and pull AI requests from the queue. A worker
-            that stops sending heartbeats is marked down, and another may take over its requests.
+            that stops sending heartbeats is marked down, and another may take over its requests. A
+            worker with a nudge address is idle while it has nothing to do, and unreachable when it
+            does not answer a nudge.
           </p>
           <table class="admin-table">
             <thead>
@@ -202,7 +229,11 @@ export function createWorkerPagesRouter(deps: AdminAppDependencies): AdminRouter
           action: "ai_worker_created",
           target_kind: "ai_worker",
           target_id: created.worker.id,
-          detail: { name: fields.name, models: [...fields.models] },
+          detail: {
+            name: fields.name,
+            models: [...fields.models],
+            nudge_url: fields.nudge_url ?? null,
+          },
         },
         at,
       );
@@ -235,6 +266,11 @@ export function createWorkerPagesRouter(deps: AdminAppDependencies): AdminRouter
             ${formatTime(worker.created_at)} UTC, secret made
             ${formatTime(worker.secret_rotated_at)} UTC. ${statusTag(worker)}
             ${disabled ? html`Disabled ${formatTime(worker.disabled_at ?? 0)} UTC.` : ""}
+            ${
+              worker.unreachable_since === null
+                ? ""
+                : html`Nudges unanswered since ${formatTime(worker.unreachable_since)} UTC.`
+            }
           </p>
           <form class="admin-form admin-form--stacked" method="post" action="/workers/${worker.id}">
             ${csrfField(context)} ${workerFields("edit-worker", worker)}
@@ -293,6 +329,7 @@ export function createWorkerPagesRouter(deps: AdminAppDependencies): AdminRouter
             name: fields.name,
             models: [...fields.models],
             max_concurrency: fields.max_concurrency,
+            nudge_url: fields.nudge_url ?? null,
           },
         },
         now(),

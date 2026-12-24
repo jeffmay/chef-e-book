@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { openApiAppFromEnv, runQueueSweepFromEnv, runSweepFromEnv } from "../apiEnv.ts";
+import { openApiAppFromEnv, runSweepFromEnv } from "../apiEnv.ts";
 
 vi.mock("@netlify/blobs", async () => {
   const { FakeBlobs } = await import("../../testing/fakeBlobs.ts");
@@ -23,7 +23,6 @@ describe("a function's settings", () => {
   ])("refuse a setup that would not work across instances: %#", async (env, message) => {
     await expect(openApiAppFromEnv(env)).rejects.toThrow(message);
     await expect(runSweepFromEnv(env)).rejects.toThrow(message);
-    await expect(runQueueSweepFromEnv(env)).rejects.toThrow(message);
   });
 
   it("refuse an invalid value with arktype's reason", async () => {

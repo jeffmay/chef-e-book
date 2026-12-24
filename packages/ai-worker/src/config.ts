@@ -34,6 +34,15 @@ export const WorkerConfig = Companion(
     WORKER_CLAIM_WAIT_MS: type("string.integer.parse")
       .to("1000 <= number.integer <= 25000")
       .default("20000"),
+    /**
+     * The port to take the server's nudges on. With it, and a nudge address for this worker in the
+     * admin console, an idle worker stops asking for work.
+     */
+    "WORKER_NUDGE_PORT?": type("string.integer.parse").to("1 <= number.integer <= 65535"),
+    /** The address that port is open on: this machine only, for Tailscale Funnel to forward to. */
+    WORKER_NUDGE_HOST: type("string > 0").default("127.0.0.1"),
+    /** How often an idle, nudged worker still checks in. */
+    WORKER_IDLE_CHECK_MS: PositiveInteger.default("3600000"),
   }),
 );
 export type WorkerConfig = typeof WorkerConfig.type.infer;

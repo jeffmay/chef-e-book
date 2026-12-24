@@ -10,15 +10,17 @@ import {
   type Db,
   endLicense,
   getAiRequest,
+  getAiWorker,
   getAiJob,
   insertServerUser,
   linkBookUser,
+  QUEUE_TIMEOUT_MS,
   recordWorkerHeartbeat,
   sweepAiQueue,
   UNLIMITED_LICENSE_KIND,
   WORKER_STALE_MS,
 } from "@recipe-book/admin";
-import { createWorker, createWorkerServerApi } from "@recipe-book/ai-worker";
+import { createNudgeHandler, createWorker, createWorkerServerApi } from "@recipe-book/ai-worker";
 import { fakeRunner, organizeEveryItem } from "@recipe-book/ai/testing";
 import {
   AiRequestStatus,
@@ -29,6 +31,7 @@ import {
 } from "@recipe-book/shared";
 import { afterEach, describe, expect, it } from "vitest";
 import { testTransport } from "../../testing/testTransport.ts";
+import { RENUDGE_MS } from "../ai.ts";
 import {
   asUser,
   createAdminTestServer,
@@ -44,8 +47,8 @@ const ORGANIZE = {
   items: [{ id: "a", name: "Cheddar Cheese", candidates: [{ id: "c", name: "Cheese" }] }],
 };
 
-async function setUp() {
-  const server: Server = await createAdminTestServer({ AI_ENGINE: "workers" });
+async function setUp(options: { nudgeFetch?: typeof fetch } = {}) {
+  const server: Server = await createAdminTestServer({ AI_ENGINE: "workers" }, options);
   const ada = await signUp(server, testUser("ada", "Ada"), "ada");
   const bob = await signUp(server, testUser("bob", "Bob"), "bob");
   const now = server.clock.now;
@@ -341,5 +344,168 @@ describe("AI requests queued for workers", { timeout: 30_000 }, () => {
       value: { suggestions: [{ item_id: "a", decision: "existing", parent_id: "c" }], skipped: [] },
     });
     expect(states[0]).toBe("queued");
+  });
+});
+
+const NUDGE_URL = "https://attic.example.ts.net/";
+
+describe("workers the server nudges", { timeout: 30_000 }, () => {
+  let server: Server | undefined;
+  const stops: (() => Promise<void>)[] = [];
+
+  afterEach(async () => {
+    await Promise.all(stops.splice(0).map((stop) => stop()));
+    await server?.adminDb.close();
+    server = undefined;
+  });
+
+  /**
+   * A server, and a worker with a nudge address. Nudges reach `handler` (none while the worker is
+   * "off"), as they would through the public address.
+   */
+  async function nudged() {
+    const network: {
+      handler: ((request: Request) => Promise<Response>) | undefined;
+      nudges: number;
+    } = { handler: undefined, nudges: 0 };
+    const setup = await setUp({
+      nudgeFetch: (input, init) => {
+        network.nudges += 1;
+        return network.handler === undefined
+          ? Promise.reject(new Error("Nothing is listening"))
+          : network.handler(new Request(input, init));
+      },
+    });
+    server = setup.server;
+    const made = await createAiWorker(
+      server.adminDb,
+      { name: "attic", models: ["gemma4"], max_concurrency: 1, nudge_url: NUDGE_URL },
+      server.clock.now,
+    );
+    if (made === undefined) throw new Error("No worker");
+    return { ...setup, server, network, worker: made };
+  }
+
+  /** Runs a real, nudgeable worker against the server, counting what it asks. */
+  function run(setup: Awaited<ReturnType<typeof nudged>>) {
+    const { server: at, worker: made, network } = setup;
+    const calls: string[] = [];
+    const worker = createWorker({
+      api: createWorkerServerApi({
+        url: "http://sync.test",
+        secret: made.secret,
+        fetch: (input, init) => {
+          const request = new Request(input, init);
+          calls.push(new URL(request.url).pathname.replace("/ai/worker/", ""));
+          return Promise.resolve(at.fetch(request));
+        },
+      }),
+      runners: new Map([["gemma4", fakeRunner(organizeEveryItem).runner]]),
+      maxConcurrency: 1,
+      heartbeatMs: 20,
+      claimWaitMs: 1000,
+      nudgeable: true,
+    });
+    const stop = new AbortController();
+    const running = worker.run(stop.signal);
+    stops.push(async () => {
+      stop.abort();
+      await running;
+    });
+    network.handler = createNudgeHandler({
+      secret: made.secret,
+      onNudge: worker.nudge,
+      now: () => at.clock.now,
+    });
+    return calls;
+  }
+
+  const until = async (done: () => boolean | Promise<boolean>) => {
+    for (let i = 0; i < 400 && !(await done()); i++) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    expect(await done()).toBe(true);
+  };
+
+  it("asks nothing while idle, and runs a request as soon as it is nudged", async () => {
+    const setup = await nudged();
+    const { server: at, ada } = setup;
+    const jobId = await startedJob(at, ada);
+    const calls = run(setup);
+    // It checks in, finds nothing, and goes quiet
+    await until(() => calls.includes("heartbeat") && calls.includes("claim"));
+    const quietFrom = calls.length;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(calls.slice(quietFrom)).toEqual([]);
+
+    // Long after its last heartbeat: the answer to the nudge says it is still there
+    at.clock.now += 10 * 60_000;
+    const { request_id } = EnqueuedAiRequest.type.assert(
+      (await submit(at, ada, jobId).expect(202)).body,
+    );
+
+    await until(async () => (await poll(at, ada, request_id)).body.state === "done");
+  });
+
+  it("refuses at once when the only worker does not answer its nudge", async () => {
+    const { server: at, ada, worker } = await nudged();
+    const jobId = await startedJob(at, ada);
+
+    expect((await submit(at, ada, jobId).expect(503)).body).toMatchObject({
+      reason: "unavailable",
+      error: "No AI worker is running for gemma4.",
+    });
+    expect(await getAiWorker(at.adminDb, worker.worker.id)).toMatchObject({
+      status: "down",
+      unreachable_since: at.clock.now,
+    });
+  });
+
+  it("nudges again as the app polls, and in the end tells it nothing is there", async () => {
+    const setup = await nudged();
+    const { server: at, ada, worker, network } = setup;
+    const jobId = await startedJob(at, ada);
+    // Answers, but never asks for work
+    network.handler = createNudgeHandler({
+      secret: worker.secret,
+      onNudge: () => Promise.resolve({ loaded_models: [], running: [] }),
+      now: () => at.clock.now,
+    });
+    const { request_id } = EnqueuedAiRequest.type.assert(
+      (await submit(at, ada, jobId).expect(202)).body,
+    );
+    expect(network.nudges).toBe(1);
+
+    await poll(at, ada, request_id);
+    expect(network.nudges).toBe(1);
+    at.clock.now += RENUDGE_MS;
+    await poll(at, ada, request_id);
+    expect(network.nudges).toBe(2);
+
+    // The worker goes away, and the request has waited too long
+    network.handler = undefined;
+    at.clock.now += QUEUE_TIMEOUT_MS;
+    expect((await poll(at, ada, request_id)).body).toMatchObject({
+      state: "failed",
+      reason: "unavailable",
+      error: "No AI worker is available for gemma4.",
+    });
+  });
+
+  it("nudges a quiet worker to say whether AI is available", async () => {
+    const { server: at, ada, network, worker } = await nudged();
+    const status = async () => (await asUser(at, ada, "get", "/ai/status")).body;
+    expect(await status()).toMatchObject({ available: false });
+
+    network.handler = createNudgeHandler({
+      secret: worker.secret,
+      onNudge: () => Promise.resolve({ loaded_models: ["gemma4"], running: [] }),
+      now: () => at.clock.now,
+    });
+    expect(await status()).toMatchObject({ available: true });
+    const asked = network.nudges;
+    // Heard from a moment ago, so there is no need to ask again
+    await status();
+    expect(network.nudges).toBe(asked);
   });
 });

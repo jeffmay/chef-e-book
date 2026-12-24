@@ -1,5 +1,5 @@
 import type { AiRunner } from "@recipe-book/ai";
-import type { ClaimedRequest } from "@recipe-book/shared";
+import type { ClaimedRequest, HeartbeatRequest } from "@recipe-book/shared";
 import { runClaimedRequest } from "./runRequest.ts";
 import { WorkerApiError, type WorkerServerApi } from "./serverApi.ts";
 
@@ -11,6 +11,12 @@ export type WorkerOptions = {
   heartbeatMs: number;
   /** How long one claim waits for work. */
   claimWaitMs: number;
+  /**
+   * Whether something calls `nudge` when the server says there is work. If the server says it will,
+   * an idle worker stops asking, and only checks in every `idleCheckMs`.
+   */
+  nudgeable?: boolean;
+  idleCheckMs?: number;
   /** Waits before asking again after the server could not be reached, doubling to `maxBackoffMs`. */
   backoffMs?: number;
   maxBackoffMs?: number;
@@ -34,19 +40,68 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
 }
 
 /**
+ * Something to wait for: `wait` ends once `ring` has been called since `count` gave `seen`, so a
+ * ring that comes before the wait is not lost, or after `ms`, or when `signal` aborts.
+ */
+function bell(): {
+  count(): number;
+  ring(): void;
+  wait(seen: number, signal: AbortSignal, ms?: number): Promise<void>;
+} {
+  let rings = 0;
+  const waiting = new Set<() => void>();
+  return {
+    count: () => rings,
+    ring() {
+      rings += 1;
+      for (const wake of [...waiting]) wake();
+    },
+    wait(seen, signal, ms) {
+      return new Promise((resolve) => {
+        if (rings !== seen || signal.aborted) return resolve();
+        const wake = () => {
+          clearTimeout(timer);
+          waiting.delete(wake);
+          signal.removeEventListener("abort", wake);
+          resolve();
+        };
+        const timer = ms === undefined ? undefined : setTimeout(wake, ms);
+        waiting.add(wake);
+        signal.addEventListener("abort", wake);
+      });
+    },
+  };
+}
+
+/**
  * A worker: it tells the server it is alive, pulls requests it can run, runs them with the models
  * it serves, and posts the answers. `run` ends when `signal` aborts (after giving back what it was
  * running, so another worker can take it over) or rejects with the `WorkerApiError` when the server
  * refuses its secret, which waiting will not fix.
+ *
+ * A nudgeable worker whose server holds an address for it sends nothing while it has nothing to do:
+ * `nudge` makes it ask for work, and answers what a heartbeat would.
  */
 export function createWorker(options: WorkerOptions): {
   run(signal: AbortSignal): Promise<void>;
+  nudge(): Promise<HeartbeatRequest>;
 } {
   const { api, runners, maxConcurrency, heartbeatMs, claimWaitMs } = options;
   const now = options.now ?? Date.now;
   const log = options.log ?? (() => undefined);
   const backoffMs = options.backoffMs ?? 1000;
   const maxBackoffMs = options.maxBackoffMs ?? 30_000;
+  const nudgeable = options.nudgeable ?? false;
+  const idleCheckMs = options.idleCheckMs ?? 60 * 60_000;
+
+  /** Whether the server said it nudges this worker, so it need not ask while idle. */
+  let nudged = false;
+  /** There may be work: a nudge, a request finished, or the server stopped nudging. */
+  const work = bell();
+  /** There is something to report: a request started. */
+  const busy = bell();
+  /** The server has answered a heartbeat, so it is known whether it nudges. */
+  let contacted = bell();
 
   /** What is running now, with what stops it. */
   const running = new Map<string, AbortController>();
@@ -82,6 +137,7 @@ export function createWorker(options: WorkerOptions): {
   async function execute(claimed: ClaimedRequest, signal: AbortSignal): Promise<void> {
     const controller = new AbortController();
     running.set(claimed.id, controller);
+    busy.ring();
     try {
       const runner = runners.get(claimed.model);
       const result =
@@ -116,16 +172,25 @@ export function createWorker(options: WorkerOptions): {
       running.delete(claimed.id);
       cancelled.delete(claimed.id);
       freeSlot();
+      work.ring();
     }
   }
 
   async function heartbeatLoop(signal: AbortSignal): Promise<void> {
     while (!signal.aborted) {
+      const seen = busy.count();
       try {
-        const { cancel } = await api.heartbeat(
+        const reply = await api.heartbeat(
           { loaded_models: await loadedModelNames(), running: [...running.keys()] },
           signal,
         );
+        const { cancel } = reply;
+        const quiet = nudgeable && reply.nudged === true;
+        if (quiet !== nudged) {
+          nudged = quiet;
+          work.ring();
+        }
+        contacted.ring();
         for (const id of cancel) {
           cancelled.add(id);
           running.get(id)?.abort();
@@ -135,19 +200,27 @@ export function createWorker(options: WorkerOptions): {
         if (error instanceof WorkerApiError && error.kind === "unauthorized") throw error;
         log("Could not send a heartbeat:", error);
       }
-      await sleep(heartbeatMs, signal);
+      // With nothing running and a server that will nudge, there is nothing to say until then
+      if (nudged && running.size === 0) await busy.wait(seen, signal, idleCheckMs);
+      else await sleep(heartbeatMs, signal);
     }
   }
 
   async function claimLoop(signal: AbortSignal): Promise<void> {
     let wait = backoffMs;
+    // Otherwise a nudged worker would start with one long wait it has no need of
+    if (nudgeable) await contacted.wait(0, signal);
     while (!signal.aborted) {
       await slotAvailable(signal);
       if (signal.aborted) return;
+      const seen = work.count();
       try {
-        const claimed = await api.claim(claimWaitMs, signal);
+        const claimed = await api.claim(nudged ? 0 : claimWaitMs, signal);
         wait = backoffMs;
-        if (claimed === undefined) continue;
+        if (claimed === undefined) {
+          if (nudged) await work.wait(seen, signal);
+          continue;
+        }
         const task = execute(claimed, signal);
         tasks.add(task);
         void task.finally(() => tasks.delete(task));
@@ -162,8 +235,14 @@ export function createWorker(options: WorkerOptions): {
   }
 
   return {
+    async nudge() {
+      work.ring();
+      return { loaded_models: await loadedModelNames(), running: [...running.keys()] };
+    },
     async run(signal) {
       fatal = undefined;
+      nudged = false;
+      contacted = bell();
       stopLoops = new AbortController();
       const stop = AbortSignal.any([signal, stopLoops.signal]);
       const loops = [heartbeatLoop(stop), claimLoop(stop)].map((loop) =>

@@ -29,10 +29,14 @@ function fakeServer(queue: ClaimedRequest[] = []) {
     claimError: undefined as Error | undefined,
     accept: true,
     claims: 0,
+    claimWaits: [] as number[],
+    /** Whether the server holds a nudge address for this worker. */
+    nudged: false,
   };
   const api: WorkerServerApi = {
     async claim(waitMs, signal) {
       state.claims++;
+      state.claimWaits.push(waitMs);
       if (state.unauthorized) throw new WorkerApiError("unauthorized", "refused");
       if (state.claimError !== undefined) throw state.claimError;
       const next = queue.shift();
@@ -51,7 +55,7 @@ function fakeServer(queue: ClaimedRequest[] = []) {
       if (state.unauthorized) throw new WorkerApiError("unauthorized", "refused");
       calls.heartbeats.push(heartbeat);
       const cancel = state.cancel.filter((id) => heartbeat.running.includes(id));
-      return { cancel };
+      return { cancel, nudged: state.nudged };
     },
     async answer(id, answer) {
       calls.answers.push({ id, answer });
@@ -303,5 +307,88 @@ describe("the worker", () => {
 
     // A timeout on one batch is skipped; the request still answers
     expect(server.calls.answers[0]?.answer.answer).toEqual({ suggestions: [], skipped: ["i"] });
+  });
+});
+
+describe("a worker the server nudges", () => {
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 60));
+
+  /** Starts a nudgeable worker, keeping hold of its `nudge`. */
+  function startNudged(server: ReturnType<typeof fakeServer>, idleCheckMs = 60_000) {
+    const { runner } = fakeRunner(organizeEveryItem);
+    const worker = createWorker({
+      api: server.api,
+      runners: new Map([["fake", runner]]),
+      maxConcurrency: 1,
+      heartbeatMs: 10,
+      claimWaitMs: 1000,
+      nudgeable: true,
+      idleCheckMs,
+    });
+    const stop = new AbortController();
+    const done = worker.run(stop.signal);
+    running.push({
+      stop: async () => {
+        stop.abort();
+        await done;
+      },
+    });
+    return worker;
+  }
+
+  it("asks once, without waiting, and then says nothing", async () => {
+    const server = fakeServer();
+    server.state.nudged = true;
+    startNudged(server);
+
+    await settle();
+
+    expect(server.state.claimWaits).toEqual([0]);
+    expect(server.calls.heartbeats).toHaveLength(1);
+  });
+
+  it("asks for work when nudged, until there is none, and answers the nudge", async () => {
+    const server = fakeServer();
+    server.state.nudged = true;
+    const worker = startNudged(server);
+    await settle();
+
+    server.queue.push(request("r1"), request("r2"));
+    await expect(worker.nudge()).resolves.toEqual({ loaded_models: ["fake"], running: [] });
+
+    await waitFor(() => server.calls.answers.length === 2, "both answers");
+    await settle();
+    const quiet = server.state.claims;
+    await settle();
+    expect(server.state.claims).toBe(quiet);
+  });
+
+  it("still checks in now and then", async () => {
+    const server = fakeServer();
+    server.state.nudged = true;
+    startNudged(server, 20);
+
+    await waitFor(() => server.calls.heartbeats.length >= 3, "check-ins");
+    expect(server.state.claimWaits).toEqual([0]);
+  });
+
+  it("keeps asking when the server has no address for it", async () => {
+    const server = fakeServer();
+    startNudged(server);
+
+    await waitFor(() => server.calls.heartbeats.length >= 2, "heartbeats");
+    await waitFor(() => server.state.claims >= 2, "claims");
+    expect(server.state.claimWaits[0]).toBe(1000);
+  });
+
+  it("starts asking again once the server stops nudging it", async () => {
+    const server = fakeServer();
+    server.state.nudged = true;
+    startNudged(server, 20);
+    await settle();
+
+    server.state.nudged = false;
+
+    await waitFor(() => server.state.claimWaits.includes(1000), "a long poll");
   });
 });

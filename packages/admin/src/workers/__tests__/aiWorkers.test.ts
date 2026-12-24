@@ -19,6 +19,7 @@ import {
   MAX_REQUEST_ATTEMPTS,
   QUEUE_TIMEOUT_MS,
   sweepAiQueue,
+  takeNudgeTurn,
   WORKER_STALE_MS,
   listAiRequestsOfJob,
   queueDepth,
@@ -31,7 +32,9 @@ import {
   getAiWorker,
   listAiWorkers,
   liveWorkerModels,
+  listNudgeTargets,
   markStaleWorkersDown,
+  markWorkerUnreachable,
   pickPreferredWorker,
   recordWorkerHeartbeat,
   rotateAiWorkerSecret,
@@ -72,6 +75,63 @@ describe.each(MIGRATED_ADAPTERS)("AI workers and the queue ($adapter)", ({ open 
     );
   }
 
+  describe("nudged workers", () => {
+    const nudge_url = "https://attic.example.ts.net/";
+
+    it("lists those with an address that are enabled and serve the model", async () => {
+      const { worker } = await newWorker("attic");
+      await newWorker("cellar");
+      await updateAiWorker(test.db, worker.id, { ...FIELDS, name: "attic", nudge_url });
+
+      expect(await listNudgeTargets(test.db, "gemma4")).toEqual([
+        {
+          id: worker.id,
+          name: "attic",
+          nudge_url,
+          secret_hash: expect.any(String),
+          last_heartbeat_at: null,
+        },
+      ]);
+      expect(await listNudgeTargets(test.db, "phi")).toEqual([]);
+      await setAiWorkerDisabled(test.db, worker.id, NOW);
+      expect(await listNudgeTargets(test.db, "gemma4")).toEqual([]);
+    });
+
+    it("notes an unanswered nudge since the first one, until the worker is heard from", async () => {
+      const { worker } = await newWorker();
+
+      await markWorkerUnreachable(test.db, worker.id, NOW, NOW - WORKER_STALE_MS);
+      await markWorkerUnreachable(test.db, worker.id, NOW + 5, NOW);
+      expect(await getAiWorker(test.db, worker.id)).toMatchObject({ unreachable_since: NOW });
+
+      await recordWorkerHeartbeat(test.db, worker.id, [], NOW + 10);
+      expect(await getAiWorker(test.db, worker.id)).toMatchObject({
+        status: "up",
+        unreachable_since: null,
+      });
+      // It has just been heard from: one lost nudge says nothing
+      await markWorkerUnreachable(test.db, worker.id, NOW + 20, NOW);
+      expect(await getAiWorker(test.db, worker.id)).toMatchObject({
+        status: "up",
+        unreachable_since: null,
+      });
+    });
+
+    it("gives one caller at a time the turn to nudge for a request", async () => {
+      const request = await enqueueAiRequest(
+        test.db,
+        { job_id: await newJob(), kind: "organize_ingredients", payload: {}, model: "gemma4" },
+        NOW,
+      );
+
+      expect(await takeNudgeTurn(test.db, request.id, NOW, 10_000)).toBe(true);
+      expect(await takeNudgeTurn(test.db, request.id, NOW + 9_999, 10_000)).toBe(false);
+      expect(await takeNudgeTurn(test.db, request.id, NOW + 10_000, 10_000)).toBe(true);
+      await failAiRequest(test.db, request.id, "unavailable", "gone", NOW);
+      expect(await takeNudgeTurn(test.db, request.id, NOW + 60_000, 10_000)).toBe(false);
+    });
+  });
+
   describe("workers", () => {
     it("makes a worker that is down, with a secret shown once and only its hash kept", async () => {
       const { worker, secret } = await newWorker();
@@ -86,6 +146,8 @@ describe.each(MIGRATED_ADAPTERS)("AI workers and the queue ($adapter)", ({ open 
         loaded_models: [],
         last_heartbeat_at: null,
         disabled_at: null,
+        nudge_url: null,
+        unreachable_since: null,
         created_at: NOW,
         secret_rotated_at: NOW,
       });

@@ -1,5 +1,6 @@
 import { createOllamaRunner, type AiRunner } from "@recipe-book/ai";
 import { parseWorkerConfig } from "./config.ts";
+import { createNudgeHandler, listenForNudges, type NudgeListener } from "./nudgeListener.ts";
 import { createWorkerServerApi, WorkerApiError } from "./serverApi.ts";
 import { createWorker } from "./worker.ts";
 
@@ -30,8 +31,25 @@ const worker = createWorker({
   maxConcurrency: config.WORKER_MAX_CONCURRENCY,
   heartbeatMs: config.WORKER_HEARTBEAT_MS,
   claimWaitMs: config.WORKER_CLAIM_WAIT_MS,
+  nudgeable: config.WORKER_NUDGE_PORT !== undefined,
+  idleCheckMs: config.WORKER_IDLE_CHECK_MS,
   log: (message, detail) => console.warn(message, detail ?? ""),
 });
+
+let listener: NudgeListener | undefined;
+if (config.WORKER_NUDGE_PORT !== undefined) {
+  const handler = createNudgeHandler({ secret: config.WORKER_SECRET, onNudge: worker.nudge });
+  try {
+    listener = await listenForNudges(handler, {
+      port: config.WORKER_NUDGE_PORT,
+      host: config.WORKER_NUDGE_HOST,
+    });
+  } catch (error) {
+    console.error("Cannot take nudges:", error instanceof Error ? error.message : error);
+    process.exit(1);
+  }
+  console.log(`Taking nudges on ${config.WORKER_NUDGE_HOST}:${listener.port}`);
+}
 
 const stop = new AbortController();
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
@@ -51,4 +69,6 @@ try {
       : error,
   );
   process.exitCode = 1;
+} finally {
+  await listener?.close();
 }

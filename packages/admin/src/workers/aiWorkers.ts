@@ -25,6 +25,10 @@ export const AiWorker = Companion(
     loaded_models: "string[]",
     last_heartbeat_at: "number.epoch | null",
     disabled_at: "number.epoch | null",
+    /** Where the server nudges it when there is work; `null` for a worker that asks by itself. */
+    nudge_url: type("string").or(type.null),
+    /** Since when its nudges have gone unanswered. */
+    unreachable_since: "number.epoch | null",
     created_at: "number.epoch",
     secret_rotated_at: "number.epoch",
   }),
@@ -36,10 +40,11 @@ export type AiWorkerFields = {
   name: string;
   models: readonly string[];
   max_concurrency: number;
+  nudge_url?: string | null | undefined;
 };
 
 const COLUMNS = `id, name, models, max_concurrency, status, loaded_models, last_heartbeat_at,
-  disabled_at, created_at, secret_rotated_at`;
+  disabled_at, nudge_url, unreachable_since, created_at, secret_rotated_at`;
 
 function newSecret(): string {
   return WORKER_SECRET_PREFIX + newToken();
@@ -56,8 +61,9 @@ export async function createAiWorker(
 ): Promise<{ worker: AiWorker; secret: string } | undefined> {
   const secret = newSecret();
   const result = await q.query(
-    `INSERT INTO ai_workers (id, name, secret_hash, models, max_concurrency, created_at, secret_rotated_at)
-     VALUES ($1, $2, $3, $4::jsonb, $5, $6, $6) ON CONFLICT (name) DO NOTHING RETURNING ${COLUMNS}`,
+    `INSERT INTO ai_workers (id, name, secret_hash, models, max_concurrency, created_at, secret_rotated_at,
+       nudge_url)
+     VALUES ($1, $2, $3, $4::jsonb, $5, $6, $6, $7) ON CONFLICT (name) DO NOTHING RETURNING ${COLUMNS}`,
     [
       randomId(AiWorkerId),
       fields.name,
@@ -65,6 +71,7 @@ export async function createAiWorker(
       JSON.stringify(fields.models),
       fields.max_concurrency,
       now,
+      fields.nudge_url ?? null,
     ],
   );
   const worker = readRow(AiWorker, result.rows);
@@ -98,7 +105,10 @@ export async function authenticateAiWorker(
   return readRow(AiWorker, result.rows);
 }
 
-/** Changes a worker's name, models and concurrency. False when there is none or the name is taken. */
+/**
+ * Changes a worker's name, models, concurrency and nudge address. False when there is none or the
+ * name is taken. A new address has not been found unreachable yet.
+ */
 export async function updateAiWorker(
   q: Queryable,
   id: AiWorkerId,
@@ -110,8 +120,16 @@ export async function updateAiWorker(
   ]);
   if (taken.rows.length > 0) return false;
   const result = await q.query(
-    "UPDATE ai_workers SET name = $2, models = $3::jsonb, max_concurrency = $4 WHERE id = $1",
-    [id, fields.name, JSON.stringify(fields.models), fields.max_concurrency],
+    `UPDATE ai_workers SET name = $2, models = $3::jsonb, max_concurrency = $4, nudge_url = $5,
+       unreachable_since = CASE WHEN nudge_url IS DISTINCT FROM $5 THEN NULL ELSE unreachable_since END
+     WHERE id = $1`,
+    [
+      id,
+      fields.name,
+      JSON.stringify(fields.models),
+      fields.max_concurrency,
+      fields.nudge_url ?? null,
+    ],
   );
   return result.affected === 1;
 }
@@ -158,11 +176,54 @@ export async function recordWorkerHeartbeat(
   now: number,
 ): Promise<boolean> {
   const result = await q.query(
-    `UPDATE ai_workers SET status = 'up', loaded_models = $2::jsonb, last_heartbeat_at = $3
+    `UPDATE ai_workers SET status = 'up', loaded_models = $2::jsonb, last_heartbeat_at = $3,
+       unreachable_since = NULL
      WHERE id = $1 AND disabled_at IS NULL`,
     [id, JSON.stringify(loadedModels), now],
   );
   return result.affected === 1;
+}
+
+/** A worker the server can nudge, with what signs its nudges. */
+export const NudgeTarget = Companion(
+  "NudgeTarget",
+  type({
+    id: AiWorkerId.type,
+    name: "string",
+    nudge_url: "string",
+    /** SHA-256 of the secret, base64url: the key of its nudges. Never leaves the server. */
+    secret_hash: "string",
+    last_heartbeat_at: "number.epoch | null",
+  }),
+);
+export type NudgeTarget = typeof NudgeTarget.type.infer;
+
+/** The enabled workers with a nudge address that serve `model`, by name. */
+export async function listNudgeTargets(q: Queryable, model: string): Promise<NudgeTarget[]> {
+  const result = await q.query(
+    `SELECT id, name, nudge_url, secret_hash, last_heartbeat_at FROM ai_workers
+     WHERE nudge_url IS NOT NULL AND disabled_at IS NULL AND models @> jsonb_build_array($1::text)
+     ORDER BY name`,
+    [model],
+  );
+  return readRows(NudgeTarget, result.rows);
+}
+
+/**
+ * Notes that a nudge went unanswered and marks the worker down, unless it has sent a heartbeat
+ * since `staleBefore` (it is busy, or the nudge alone was lost).
+ */
+export async function markWorkerUnreachable(
+  q: Queryable,
+  id: AiWorkerId,
+  now: number,
+  staleBefore: number,
+): Promise<void> {
+  await q.query(
+    `UPDATE ai_workers SET status = 'down', unreachable_since = COALESCE(unreachable_since, $2)
+     WHERE id = $1 AND (last_heartbeat_at IS NULL OR last_heartbeat_at < $3)`,
+    [id, now, staleBefore],
+  );
 }
 
 /** Marks every up worker whose last heartbeat is before `staleBefore` down. Returns how many. */

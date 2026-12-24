@@ -94,7 +94,7 @@ describe("the AI worker routes", () => {
       running: [],
     }).expect(200);
 
-    expect(answer.body).toEqual({ cancel: [] });
+    expect(answer.body).toEqual({ cancel: [], nudged: false });
     expect(await getAiWorker(server.adminDb, worker.id)).toMatchObject({
       status: "up",
       loaded_models: ["gemma4"],
