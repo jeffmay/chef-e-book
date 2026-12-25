@@ -1,5 +1,5 @@
 import { createAiRunner } from "./ai/createAiRunner.ts";
-import config from "./config.ts";
+import config from "./envConfig.ts";
 import { startServer } from "./startServer.ts";
 
 await startServer({

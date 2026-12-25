@@ -7,7 +7,7 @@ import {
   terminalPrompter,
   type WizardDeps,
 } from "@recipe-book/admin";
-import config from "../config.ts";
+import config from "../envConfig.ts";
 import { createDocumentStore } from "../storage/index.ts";
 
 /**

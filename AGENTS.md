@@ -53,7 +53,7 @@ npm run setup
 - **`primereact` stays on 10 and `primeicons` on 7.** PrimeReact 11 and PrimeIcons 8 moved from MIT to the commercial PrimeUI license (a license key is required, with a free tier for those who qualify), and PrimeReact 11 is an unstyled rewrite. Do not bump either without the user's agreement.
 - **ArkType 3** cannot type a Type built from a generic parameter, so generic helpers use an overload or `.as<T>()` (see `types/enums.ts`, `types/sets.ts`, `types/ids.ts`). Errors are read with `errors.summary`; `ArkErrors` is not an array. Write a nullable as `.or(type.null)`, never `.or("null")`: under TypeScript 7 the string form infers as `any` once the type is large, which hides missing fields.
 - **Vite pre-bundles a fixed list** (`optimizeDeps.include` in `packages/web/vite.config.ts`). A dependency Vite finds only as the app runs makes it reload the page, which loses what was typed and fails e2e specs on a cold start. When `DEBUG=vite:deps` reports "new dependencies found", add them; a package only `shared` depends on is written `@recipe-book/shared > name`, so the copy `shared` uses is the one bundled.
-- **Server settings** are validated with ArkType directly (`parseServerConfig` in `packages/server/src/config.ts`).
+- **Server settings** are validated with ArkType directly (`parseServerConfig` in `packages/server/src/config.ts`). Importing it reads nothing: a server or script takes the process's settings from `envConfig.ts`, so a Netlify build never fails over a setting it does not use.
 
 ### Local settings (`.env`)
 

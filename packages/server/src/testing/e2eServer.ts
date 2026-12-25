@@ -1,7 +1,7 @@
 import { createBootstrapAdmin, getBootstrapAdmin, totpCode } from "@recipe-book/admin";
 import { Companion } from "@recipe-book/shared";
 import { type } from "arktype";
-import config from "../config.ts";
+import config from "../envConfig.ts";
 import { startServer } from "../startServer.ts";
 import { fakeRunner, organizeEveryItem } from "@recipe-book/ai/testing";
 import { fakeRecipeExtractor } from "./fakeRecipeExtractor.ts";
