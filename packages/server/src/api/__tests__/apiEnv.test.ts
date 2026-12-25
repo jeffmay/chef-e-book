@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { openApiAppFromEnv, runSweepFromEnv } from "../apiEnv.ts";
 
 vi.mock("@netlify/blobs", async () => {
@@ -13,6 +13,22 @@ const GOOD = {
   PUBLIC_URL: "https://sync.example.com",
   CORS_ORIGINS: "https://app.example.com",
 } as const;
+
+describe("importing the functions' code", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  });
+
+  it("reads no settings, so a build that needs none cannot fail on one", async () => {
+    vi.stubEnv("DATABASE_URL", "psql 'postgresql://user@db.example.com/chefe'");
+    vi.resetModules();
+
+    await expect(import("../apiEnv.ts")).resolves.toBeDefined();
+    await expect(import("../../netlify/build.ts")).resolves.toBeDefined();
+    await expect(import("../../storage/index.ts")).resolves.toBeDefined();
+  });
+});
 
 describe("a function's settings", () => {
   it.each([

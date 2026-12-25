@@ -52,7 +52,7 @@ declares. Scope them to **Builds and Functions** (and Edge Functions), and give 
 | `CHEFE_BACKEND`          | yes    | `on`. Without it the site is the web app alone                                                                            |
 | `STORAGE_ENGINE`         | yes    | `netlify-blobs`                                                                                                           |
 | `NETLIFY_PROJECT_ID`     | yes    | This site's ID (Site configuration, "Site ID")                                                                            |
-| `DATABASE_URL`           | yes    | `postgres://…`, Postgres 15 or later, the **pooled** connection string                                                    |
+| `DATABASE_URL`           | yes    | `postgres://…` or `postgresql://…`, Postgres 15 or later: the **pooled** address alone, without `psql` or quotes          |
 | `PUBLIC_URL`             | yes    | The site's address, such as `https://recipes.example.com`. Never change it once in use                                    |
 | `CORS_ORIGINS`           | yes    | The same address                                                                                                          |
 | `WEBAUTHN_RP_ID`         | yes    | Its domain, such as `recipes.example.com`. Passkeys are bound to it                                                       |

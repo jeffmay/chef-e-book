@@ -1,5 +1,4 @@
-import type { StorageEngine } from "../config.ts";
-import config from "../config.ts";
+import { parseServerConfig, type StorageEngine } from "../config.ts";
 import { blobsTokenFrom } from "./blobsToken.ts";
 import { LocalFileStore } from "./localFile.ts";
 import { LocalMemoryStore } from "./localMemory.ts";
@@ -22,7 +21,7 @@ export function createDocumentStore(
   engine?: StorageEngine,
   namespace: StoreNamespace = "books",
 ): DocumentStore {
-  const storageEngine = engine ?? config.STORAGE_ENGINE;
+  const storageEngine = engine ?? parseServerConfig(process.env).STORAGE_ENGINE;
 
   switch (storageEngine) {
     case "local-file":
@@ -30,7 +29,7 @@ export function createDocumentStore(
         ? new LocalFileStore("./data")
         : new LocalFileStore(`./data/${namespace}`, ".bin");
     case "netlify-blobs": {
-      const projectId = config.NETLIFY_PROJECT_ID;
+      const projectId = parseServerConfig(process.env).NETLIFY_PROJECT_ID;
       if (!projectId) {
         throw new Error("NETLIFY_PROJECT_ID is required when STORAGE_ENGINE=netlify-blobs");
       }
