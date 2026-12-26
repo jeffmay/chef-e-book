@@ -266,7 +266,8 @@ export function LinkedServers({
         <form className="linked-servers__form" onSubmit={(e) => void handleLink(e)}>
           <h3 className="linked-servers__subheading">Link a server</h3>
           <p className="linked-servers__note">
-            Joining makes a passkey for the server, which you use to log in to it from any device.
+            Joining makes a passkey for the server, which you use to log in to it from any device. A
+            server you joined before asks for that passkey instead.
           </p>
           <label className="linked-servers__label" htmlFor="linked-servers-address">
             Server address

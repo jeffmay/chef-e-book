@@ -52,6 +52,16 @@ test("links a server from one device and approves a second", async ({ browser })
   await expect(laptop.getByText(/^Synced at /)).toBeVisible();
   await expect(laptop.getByText(SERVER, { exact: true })).toBeVisible();
 
+  // Unlinking and linking again logs in with the passkey made just now. This comes before the
+  // tablet copies it, since each use of one copy puts the other's signature counter behind.
+  await laptop.click(`button[aria-label="Unlink ${SERVER}"]`);
+  await laptop.getByRole("button", { name: "Unlink", exact: true }).click();
+  await expect(
+    laptop.getByText("Your account is only on this device.", { exact: false }),
+  ).toBeVisible();
+  await laptop.click('button:has-text("Link with a passkey")');
+  await expect(laptop.getByText(/^Synced at /)).toBeVisible();
+
   // The tablet: another browser, holding the same passkey (as a synced passkey would be).
   const { credentials } = await laptopKeys.cdp.send("WebAuthn.getCredentials", {
     authenticatorId: laptopKeys.id,

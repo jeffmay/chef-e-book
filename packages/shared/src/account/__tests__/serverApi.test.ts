@@ -34,6 +34,20 @@ describe("createUserServerApi", () => {
     expect(await api.loginOptions({})).toEqual({ ok: false, status: 409, error: "taken" });
   });
 
+  it("passes on a refusal's code, and drops one it does not know", async () => {
+    const { api } = scripted([
+      { status: 409, body: { error: "known", code: "user_exists" } },
+      { status: 409, body: { error: "other", code: "something_new" } },
+    ]);
+    expect(await api.loginOptions({})).toEqual({
+      ok: false,
+      status: 409,
+      error: "known",
+      code: "user_exists",
+    });
+    expect(await api.loginOptions({})).toEqual({ ok: false, status: 409, error: "other" });
+  });
+
   it("names the status when the server gives no reason", async () => {
     const { api } = scripted([{ status: 502, body: null }]);
     expect(await api.loginOptions({})).toEqual({

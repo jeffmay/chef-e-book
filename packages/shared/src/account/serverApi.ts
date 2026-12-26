@@ -54,13 +54,21 @@ export type ServerTransport = (
 export const SESSION_USER_HEADER = "X-Chefe-User";
 
 /**
+ * A refusal the app acts on rather than only shows. `user_exists`: the server already stores this
+ * user, so joining it again takes a login with the passkey made for it.
+ */
+export const ApiErrorCode = Companion("ApiErrorCode", type("'user_exists'"));
+export type ApiErrorCode = typeof ApiErrorCode.type.infer;
+
+/**
  * A server's answer: the checked value, or the status and the server's words (status 0:
- * unreachable). A failed AI request also says why, as `reason`.
+ * unreachable). A failed AI request also says why, as `reason`, and some refusals carry a `code`.
  */
 export type ApiResult<T> =
-  { ok: true; value: T } | { ok: false; status: number; error: string; reason?: AiFailureReason };
+  | { ok: true; value: T }
+  | { ok: false; status: number; error: string; reason?: AiFailureReason; code?: ApiErrorCode };
 
-const ErrorBody = type({ error: "string", "reason?": "string" });
+const ErrorBody = type({ error: "string", "reason?": "string", "code?": "string" });
 const Base64 = type("string.base64");
 /** WebAuthn options as the server sends them; the authenticator library checks them itself. */
 const Options = type("Record<string, unknown>");
@@ -267,11 +275,13 @@ export function createUserServerApi(options: {
         return { ok: false, status: reply.status, error: `${server} answered ${reply.status}.` };
       }
       const reason = AiFailureReason.type(error.reason);
+      const code = ApiErrorCode.type(error.code);
       return {
         ok: false,
         status: reply.status,
         error: error.error,
         ...(!(reason instanceof type.errors) && { reason }),
+        ...(!(code instanceof type.errors) && { code }),
       };
     }
     const value = response.type(reply.body);

@@ -67,6 +67,32 @@ describe("LinkedServers", () => {
     expect(props.onLink).toHaveBeenCalledWith("https://sync.example.com", "ada.l", true);
   });
 
+  it("says a server joined before asks for the passkey made then", () => {
+    renderSection();
+    expect(screen.getByText(/A server you joined before asks for that passkey/)).toBeVisible();
+  });
+
+  it("keeps the link form filled in to try again when linking again fails", async () => {
+    const message =
+      "This server already knows you, so linking it again needs your passkey for it. Ask the " +
+      "server's admin to remove you (admin console, Book users).";
+    const onLink = vi
+      .fn()
+      .mockResolvedValueOnce({ step: "passkey", message })
+      .mockResolvedValue(null);
+    renderSection({ username: "ada", onLink });
+    const link = screen.getByRole("button", { name: "Link with a passkey" });
+
+    await userEvent.click(link);
+    expect(screen.getByRole("alert")).toHaveTextContent(message);
+    expect(screen.getByLabelText("Username")).toHaveValue("ada");
+    expect(link).toBeEnabled();
+
+    await userEvent.click(link);
+    expect(onLink).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("uses the server it links for AI unless unticked", async () => {
     const props = renderSection({ username: "ada" });
     const useAi = screen.getByRole("checkbox", { name: "Use this server for AI" });

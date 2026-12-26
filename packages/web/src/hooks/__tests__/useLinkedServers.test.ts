@@ -59,7 +59,7 @@ async function setUp() {
     { initialProps: { user: entry } },
   );
   await waitFor(() => expect(hook.result.current.account.account?.name).toBe("Ada"));
-  return { ...hook, fake, entry };
+  return { ...hook, fake, entry, deps };
 }
 
 async function setUpLinked() {
@@ -97,6 +97,51 @@ describe("useLinkedServers", () => {
     });
     expect(failure).toEqual({ step: "address", message: "not a server" });
     expect(result.current.account.account?.servers).toEqual([]);
+  });
+
+  it("links a server again after unlinking it, with the passkey made the first time", async () => {
+    const { result, fake, entry, deps } = await setUpLinked();
+    await act(async () => {
+      expect(await result.current.servers.unlinkServer(SERVER)).toBeNull();
+    });
+    await waitFor(() => expect(result.current.servers.servers).toEqual([]));
+    const create = vi.fn(fakeAuthenticator.create);
+    deps.authenticator = { ...fakeAuthenticator, create };
+
+    await act(async () => {
+      expect(await result.current.servers.linkServer(SERVER, "ada")).toBeNull();
+    });
+
+    await waitFor(() => expect(result.current.servers.servers[0]?.status.state).toBe("synced"));
+    expect(create).not.toHaveBeenCalled();
+    expect(fake.account(entry.id)?.servers).toEqual([SERVER]);
+    expect(fake.account(entry.id)?.passkeys).toHaveLength(1);
+    expect(fake.state.session).toBe(entry.id);
+  });
+
+  it("can try linking again after the passkey prompt is cancelled", async () => {
+    const { result, deps } = await setUpLinked();
+    await act(async () => {
+      await result.current.servers.unlinkServer(SERVER);
+    });
+    await waitFor(() => expect(result.current.servers.servers).toEqual([]));
+    deps.authenticator = {
+      ...fakeAuthenticator,
+      get: () => Promise.reject(new Error("cancelled")),
+    };
+
+    let failure: unknown;
+    await act(async () => {
+      failure = await result.current.servers.linkServer(SERVER, "ada");
+    });
+    expect(failure).toEqual({ step: "passkey", message: expect.stringContaining("cancelled") });
+    expect(result.current.account.account?.servers).toEqual([]);
+
+    deps.authenticator = fakeAuthenticator;
+    await act(async () => {
+      expect(await result.current.servers.linkServer(SERVER, "ada")).toBeNull();
+    });
+    await waitFor(() => expect(result.current.account.account?.servers).toEqual([SERVER]));
   });
 
   it("syncs each change made on this device", async () => {

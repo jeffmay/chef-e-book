@@ -175,6 +175,10 @@ describe("joining a server", () => {
         code_challenge_method: "S256",
       });
     expect(res.status).toBe(409);
+    expect(res.body).toEqual({
+      error: "This user is already on this server. Log in to add a passkey.",
+      code: "user_exists",
+    });
   });
 
   it("refuses a registration response for another challenge or origin", async () => {
