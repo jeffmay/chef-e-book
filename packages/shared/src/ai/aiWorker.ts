@@ -48,9 +48,13 @@ export type HeartbeatRequest = typeof HeartbeatRequest.type.infer;
 
 /**
  * What to stop running: requests whose job an admin paused or stopped, and requests this worker no
- * longer holds (another worker took them over, or they finished).
+ * longer holds (another worker took them over, or they finished). `nudged` says the server has an
+ * address to nudge this worker at, so it may stop asking while it has nothing to do.
  */
-export const HeartbeatResponse = Companion("HeartbeatResponse", type({ cancel: "string[]" }));
+export const HeartbeatResponse = Companion(
+  "HeartbeatResponse",
+  type({ cancel: "string[]", "nudged?": "boolean" }),
+);
 export type HeartbeatResponse = typeof HeartbeatResponse.type.infer;
 
 /** One model prompt a worker ran, for the job's trace (`ai_job_steps`). */

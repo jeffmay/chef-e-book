@@ -11,9 +11,13 @@ import {
   getAiRequest,
   getBookUser,
   GroupId,
+  listNudgeTargets,
+  liveWorkerModels,
   applyAiJobEvent,
   pickPreferredWorker,
   stepRefusal,
+  sweepAiQueue,
+  takeNudgeTurn,
   WORKER_STALE_MS,
 } from "@recipe-book/admin";
 import {
@@ -32,6 +36,7 @@ import { type } from "arktype";
 import { Hono, type Context } from "hono";
 import type { ReadonlyDeep } from "type-fest";
 import { type AiJobRegistry, stateRefusal, tracedRunner } from "../ai/aiJobs.ts";
+import { nudgeWorkers } from "../ai/nudgeWorkers.ts";
 import {
   AiRunnerError,
   type AiRunner,
@@ -61,6 +66,9 @@ const FAILURE_STATUS = {
 
 const NEEDS_JOB =
   "Server AI on this server needs a license and a job (POST /ai/jobs). Update the app, then ask for a license.";
+
+/** How often a waiting request's polls nudge the workers again and tidy the queue. */
+export const RENUDGE_MS = 10_000;
 
 /**
  * Answers with what `work` returns. The signal aborts when the client goes away before it has been
@@ -94,6 +102,8 @@ export type AiJobOptions = {
    */
   queued?: boolean;
   now: () => number;
+  /** How nudges are sent; the global `fetch` by default. */
+  nudgeFetch?: typeof fetch | undefined;
 };
 
 /**
@@ -254,10 +264,12 @@ export function createAiRoutes(runner: AiRunner, jobs?: AiJobOptions): Hono<Auth
 
     runnerFor = stepRunner;
 
+    const nudging = { db: options.db, now: options.now, fetch: options.nudgeFetch };
+
     /**
-     * With `queued`: checks the job and the license, picks the worker that should run the request
-     * and queues it, answering 202. Without a worker up for the model, it fails now (503) rather than
-     * wait.
+     * With `queued`: checks the job and the license, queues the request, nudges the workers that
+     * take nudges, and answers 202. Without a worker up for the model, it fails now (503) rather than
+     * wait. Workers that are nudged have no preference among them: whichever claims first has it.
      */
     async function enqueue(
       c: Context<AuthEnv>,
@@ -291,18 +303,35 @@ export function createAiRoutes(runner: AiRunner, jobs?: AiJobOptions): Hono<Auth
           );
         }
       }
-      const preferred = await pickPreferredWorker(options.db, job.model, now - WORKER_STALE_MS);
-      if (preferred === undefined) {
-        return c.json(
+      const targets = await listNudgeTargets(options.db, job.model);
+      const preferred =
+        targets.length > 0
+          ? undefined
+          : await pickPreferredWorker(options.db, job.model, now - WORKER_STALE_MS);
+      const noWorker = () =>
+        c.json(
           { error: `No AI worker is running for ${job.model}.`, reason: "unavailable" },
           FAILURE_STATUS.unavailable,
         );
-      }
+      if (targets.length === 0 && preferred === undefined) return noWorker();
       const request = await enqueueAiRequest(
         options.db,
         { job_id: job.id, kind, payload: body, model: job.model, preferred_worker_id: preferred },
         now,
       );
+      // The first nudge is now (below), so polls leave it a while before the next
+      await takeNudgeTurn(options.db, request.id, now, 0);
+      if (targets.length > 0) {
+        // Queued first: a worker asks for work as soon as it is nudged
+        await nudgeWorkers(targets, nudging);
+        const live = await liveWorkerModels(options.db, options.now() - WORKER_STALE_MS);
+        const waiting = (await getAiRequest(options.db, request.id))?.state === "queued";
+        if (waiting && !live.models.includes(job.model)) {
+          const why = `No AI worker is running for ${job.model}.`;
+          await failAiRequest(options.db, request.id, "unavailable", why, options.now());
+          return noWorker();
+        }
+      }
       const reply: EnqueuedAiRequest = { request_id: request.id, state: "queued" };
       return c.json(reply, 202);
     }
@@ -333,6 +362,16 @@ export function createAiRoutes(runner: AiRunner, jobs?: AiJobOptions): Hono<Auth
             );
             current = (await getAiRequest(options.db, current.id)) ?? current;
           }
+        }
+        // The app's polls are the queue's clock: there is no timer on a serverless host. While a
+        // request is stuck, nudge the workers again, then end what no worker will run
+        const stuck =
+          current.state === "queued" ||
+          (current.state === "running" && (current.lease_expires_at ?? 0) < options.now());
+        if (stuck && (await takeNudgeTurn(options.db, current.id, options.now(), RENUDGE_MS))) {
+          await nudgeWorkers(await listNudgeTargets(options.db, current.model), nudging);
+          await sweepAiQueue(options.db, options.now());
+          current = (await getAiRequest(options.db, current.id)) ?? current;
         }
         const status: AiRequestStatus = {
           id: current.id,

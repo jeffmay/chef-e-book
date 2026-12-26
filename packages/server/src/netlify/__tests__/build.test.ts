@@ -107,7 +107,7 @@ describe("buildNetlify", { timeout: 60_000 }, () => {
 
   beforeAll(async () => {
     out = await mkdtemp(join(tmpdir(), "chefe-netlify-"));
-    const env = { CHEFE_BACKEND: "on", AI_ENGINE: "workers" };
+    const env = { CHEFE_BACKEND: "on" };
     await buildNetlify({ site: "app", plan: planBuild("app", env), root: ROOT, outDir: app() });
     await buildNetlify({
       site: "console",
@@ -119,15 +119,14 @@ describe("buildNetlify", { timeout: 60_000 }, () => {
 
   afterAll(() => rm(out, { recursive: true, force: true }));
 
-  it("bundles the API and both sweeps, each loading on its own with its paths or schedule", async () => {
+  it("bundles the API and the sweep, each loading on its own with its paths or schedule", async () => {
     const dir = join(app(), "functions");
-    expect((await readdir(dir)).sort()).toEqual(["api.mjs", "queueSweep.mjs", "sweep.mjs"]);
+    expect((await readdir(dir)).sort()).toEqual(["api.mjs", "sweep.mjs"]);
 
     const api = await load(dir, "api.mjs");
     expect(api.config).toMatchObject({ path: expect.arrayContaining(["/recipes/extract"]) });
     expect(api.answer).toContain("STORAGE_ENGINE=netlify-blobs");
     expect((await load(dir, "sweep.mjs")).config).toEqual({ schedule: "@hourly" });
-    expect((await load(dir, "queueSweep.mjs")).config).toEqual({ schedule: "* * * * *" });
   });
 
   it("bundles sync for the edge with nothing left to resolve there", async () => {
@@ -163,14 +162,6 @@ describe("buildNetlify", { timeout: 60_000 }, () => {
     expect(await readdir(join(outDir, "edge-functions"))).toEqual([]);
     const sync = await load(join(outDir, "functions"), "sync.mjs");
     expect(sync.answer).toBe("NETLIFY_PROJECT_ID is not set");
-  });
-
-  it("leaves out the every-minute job on a server with no AI workers", async () => {
-    const env = { CHEFE_BACKEND: "on", AI_ENGINE: "none" };
-    const outDir = join(out, "no-workers");
-    await buildNetlify({ site: "app", plan: planBuild("app", env), root: ROOT, outDir });
-
-    expect((await readdir(join(outDir, "functions"))).sort()).toEqual(["api.mjs", "sweep.mjs"]);
   });
 
   it("leaves a site without a server with empty folders, removing what was there", async () => {
