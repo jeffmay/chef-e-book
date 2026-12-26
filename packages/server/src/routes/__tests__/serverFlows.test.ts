@@ -83,6 +83,192 @@ async function linked(server: TestServer) {
   return { ...b, doc, account: result.account };
 }
 
+/** Unlinks the server as the app does: signed, sent there, then logged out. */
+async function unlinked(server: TestServer) {
+  const b = await linked(server);
+  appendAccountEntries(
+    b.doc,
+    await signer(ADA)([{ change_type: "unlink_server", server: ISSUER }]),
+  );
+  expect(await syncUserDoc({ api: b.api, doc: b.doc, user_id: ADA.user_id })).toEqual({
+    status: "synced",
+  });
+  await b.api.logout();
+  return b;
+}
+
+/** Links again as the link form does. */
+function relink(
+  b: Awaited<ReturnType<typeof linked>>,
+  authenticator: PasskeyAuthenticator = b.authenticator,
+  username = "ada",
+) {
+  return linkServer({
+    api: b.api,
+    authenticator,
+    sign: signer(ADA),
+    doc: b.doc,
+    user_id: ADA.user_id,
+    username,
+  });
+}
+
+/** What a browser does when the prompt is closed, or no passkey on the device fits. */
+const noPasskey = () => Promise.reject(new Error("cancelled"));
+
+/** What an authenticator does when it already holds a passkey the server lists to exclude. */
+const alreadyHeld = () => {
+  const error = new Error("The authenticator was previously registered");
+  error.name = "InvalidStateError";
+  return Promise.reject(error);
+};
+
+describe("linking a server again", () => {
+  it("logs in with the old passkey and makes no second one", async () => {
+    const server = createTestServer();
+    const b = await unlinked(server);
+    let made = 0;
+
+    const result = await relink(b, {
+      ...b.authenticator,
+      create: (options) => {
+        made++;
+        return b.authenticator.create(options);
+      },
+    });
+
+    expect(result).toMatchObject({ ok: true });
+    expect(made).toBe(0);
+    const account = readUserAccount(b.doc, ADA.user_id);
+    expect(account?.servers).toEqual([ISSUER]);
+    expect(account?.passkeys).toHaveLength(1);
+    const copy = await b.api.syncUser();
+    if (!copy.ok) throw new Error(copy.error);
+    const there = new Y.Doc();
+    Y.applyUpdate(there, Buffer.from(copy.value.update, "base64"));
+    expect(readUserAccount(there, ADA.user_id)?.servers).toEqual([ISSUER]);
+  });
+
+  it("leaves the account alone when the prompt is cancelled, and can be tried again", async () => {
+    const server = createTestServer();
+    const b = await unlinked(server);
+    const before = Y.encodeStateAsUpdate(b.doc);
+
+    const cancelled = await relink(b, { create: noPasskey, get: noPasskey });
+
+    expect(cancelled).toMatchObject({ ok: false, step: "passkey" });
+    expect(cancelled.ok ? "" : cancelled.message).toMatch(/cancelled.*admin.*Book users/);
+    expect(Y.encodeStateAsUpdate(b.doc)).toEqual(before);
+    expect(await relink(b)).toMatchObject({ ok: true });
+  });
+
+  it("logs in the same way while the server is still listed but logged out", async () => {
+    const server = createTestServer();
+    const b = await linked(server);
+    await b.api.logout();
+
+    const result = await relink(b, { create: noPasskey, get: b.authenticator.get });
+
+    expect(result).toMatchObject({ ok: true });
+    expect(readUserAccount(b.doc, ADA.user_id)?.passkeys).toHaveLength(1);
+    expect(await b.api.me()).toMatchObject({ ok: true });
+  });
+
+  it("only syncs when there is a session and the passkey is already held", async () => {
+    const server = createTestServer();
+    const b = await linked(server);
+
+    const result = await relink(b, { create: alreadyHeld, get: noPasskey });
+
+    expect(result).toMatchObject({ ok: true });
+    expect(readUserAccount(b.doc, ADA.user_id)?.passkeys).toHaveLength(1);
+  });
+
+  it("says no passkey was made when one is already held and there is no session", async () => {
+    const server = createTestServer();
+    const b = browser(server);
+
+    const result = await linkServer({
+      api: b.api,
+      authenticator: { create: alreadyHeld, get: noPasskey },
+      sign: signer(ADA),
+      doc: testUserDoc(ADA),
+      user_id: ADA.user_id,
+      username: "ada",
+    });
+
+    expect(result).toEqual({
+      ok: false,
+      step: "passkey",
+      status: 0,
+      message: "No passkey was made: The authenticator was previously registered",
+    });
+  });
+
+  it("logs another user's passkey straight out again", async () => {
+    const server = createTestServer();
+    const b = await unlinked(server);
+    const bob = testUser("bob", "Bob", testDevice("bob", 2));
+    const other = browser(server);
+    const bobs = await linkServer({
+      api: other.api,
+      authenticator: other.authenticator,
+      sign: signer(bob),
+      doc: testUserDoc(bob),
+      user_id: bob.user_id,
+      username: "bob",
+    });
+    expect(bobs).toMatchObject({ ok: true });
+    const before = Y.encodeStateAsUpdate(b.doc);
+
+    const result = await relink(b, other.authenticator);
+
+    expect(result).toMatchObject({
+      ok: false,
+      step: "passkey",
+      message: "That passkey belongs to another user. Use this user's passkey.",
+    });
+    expect(Y.encodeStateAsUpdate(b.doc)).toEqual(before);
+    expect(await b.api.me()).toMatchObject({ ok: false, status: 401 });
+  });
+
+  it("refuses a username taken by another user before asking for a passkey", async () => {
+    const server = createTestServer();
+    const b = await unlinked(server);
+    const bob = testUser("bob", "Bob", testDevice("bob", 2));
+    const other = browser(server);
+    await linkServer({
+      api: other.api,
+      authenticator: other.authenticator,
+      sign: signer(bob),
+      doc: testUserDoc(bob),
+      user_id: bob.user_id,
+      username: "bob",
+    });
+    const before = Y.encodeStateAsUpdate(b.doc);
+
+    const result = await relink(b, { create: noPasskey, get: noPasskey }, "bob");
+
+    expect(result).toMatchObject({ ok: false, step: "username", status: 409 });
+    expect(Y.encodeStateAsUpdate(b.doc)).toEqual(before);
+  });
+
+  it("joins afresh with a new passkey once an admin has removed the book user", async () => {
+    const server = await createAdminTestServer();
+    const b = await unlinked(server);
+    const { directory } = server;
+    if (directory === undefined) throw new Error("no directory without an admin database");
+    await directory.remove(ADA.user_id);
+
+    // The old passkey is gone, so another authenticator makes the new one.
+    const result = await relink(b, browser(server).authenticator);
+
+    expect(result).toMatchObject({ ok: true });
+    expect(readUserAccount(b.doc, ADA.user_id)?.passkeys).toHaveLength(2);
+    expect(await b.api.me()).toMatchObject({ ok: true });
+  });
+});
+
 describe("linking a server", () => {
   it("joins with a username and passkey, signs the passkey in, and logs in", async () => {
     const server = createTestServer();
