@@ -57,7 +57,8 @@ function merged(state: Uint8Array | undefined, update: Uint8Array): Uint8Array {
 /**
  * A sync server in memory, for web tests: it checks every user update with `checkUserDocUpdate`
  * as the real one does, keeps one session (as the browser's cookies would), and skips the WebAuthn
- * cryptography (any passkey answer is accepted for the user who holds `FAKE_PASSKEY`). Device
+ * cryptography (any passkey answer is accepted for the user who holds `FAKE_PASSKEY`). Joining as a
+ * user it already stores takes their session, as on the real server. Device
  * requests follow the server's own rules (`checkNewDeviceRequest`, `liveDeviceRequests`,
  * `addDeviceRequest`): refused when the device is already on the account, one per device, at most
  * `MAX_DEVICE_REQUESTS`, and gone after `DEVICE_REQUEST_TTL_MS` by `now`. Server users, contacts
@@ -135,6 +136,11 @@ export function fakeUserServer(server: ServerUrl, options: { now?: () => number 
 
   const ai = fakeServerAi({ guard, authed, licensesOf: serverUsers.licensesOf });
 
+  const takenByAnother = (username: string | undefined, userId: UserId) =>
+    username !== undefined && (usernames.get(username) ?? userId) !== userId;
+  const taken = (username: string | undefined) =>
+    no(409, `The username "${username}" is taken on this server.`);
+
   const api: UserServerApi = {
     server,
     ...serverUsers.methods,
@@ -151,14 +157,22 @@ export function fakeUserServer(server: ServerUrl, options: { now?: () => number 
     registerOptions: (body) =>
       guard(() => {
         const update = fromBase64NoPad(body.user_doc);
+        if (users.has(body.user_id) && state.session !== body.user_id) {
+          const sent = checkUserDocUpdate(null, update, body.user_id);
+          const username = sent.ok ? sent.account.username : undefined;
+          if (takenByAnother(username, body.user_id)) return taken(username);
+          return {
+            ok: false,
+            status: 409,
+            error: "This user is already on this server. Log in to add a passkey.",
+            code: "user_exists",
+          };
+        }
         const check = checkUserDocUpdate(users.get(body.user_id) ?? null, update, body.user_id);
         if (!check.ok) return no(400, check.reason);
         const username = check.account.username;
         if (username === undefined) return no(400, "Choose a username first.");
-        const owner = usernames.get(username);
-        if (owner !== undefined && owner !== body.user_id) {
-          return no(409, `The username "${username}" is taken on this server.`);
-        }
+        if (takenByAnother(username, body.user_id)) return taken(username);
         const id = `reg-${pending.size + 1}`;
         pending.set(id, { user_id: body.user_id, state: merged(users.get(body.user_id), update) });
         return ok({ registration_id: id, options: { challenge: "challenge" } });

@@ -1,4 +1,4 @@
-import type { Passkey } from "@recipe-book/shared";
+import type { ApiErrorCode, Passkey } from "@recipe-book/shared";
 import { checkUserDocUpdate, Companion, UserId, Username } from "@recipe-book/shared";
 import { type } from "arktype";
 import { Hono, type Context } from "hono";
@@ -85,6 +85,13 @@ export function createAuthRoutes(services: AuthServices): Hono<AuthEnv> {
     false,
   );
 
+  const takenByAnother = async (username: Username, userId: UserId) => {
+    const owner = await services.users.usernameOwner(username);
+    return owner !== undefined && owner !== userId;
+  };
+  const takenMessage = (username: Username) =>
+    `The username "${username}" is taken on this server.`;
+
   routes.post("/register/options", authenticate, async (c) => {
     const read = await readBody(c);
     if (!read.ok) return c.json({ error: read.error }, read.status);
@@ -94,13 +101,21 @@ export function createAuthRoutes(services: AuthServices): Hono<AuthEnv> {
 
     const existing = await services.users.loadState(body.user_id);
     const auth = optionalAuthOf(c);
+    const userDoc = Buffer.from(body.user_doc, "base64");
     if (existing !== null && auth?.user_id !== body.user_id) {
+      // A taken username is said first: an app that logs in to link again would otherwise sign it
+      // into the account. Only the sent document is read, so nothing stored here is revealed.
+      const sent = checkUserDocUpdate(null, userDoc, body.user_id);
+      const username = sent.ok ? sent.account.username : undefined;
+      if (username !== undefined && (await takenByAnother(username, body.user_id))) {
+        return c.json({ error: takenMessage(username) }, 409);
+      }
+      const code: ApiErrorCode = "user_exists";
       return c.json(
-        { error: "This user is already on this server. Log in to add a passkey." },
+        { error: "This user is already on this server. Log in to add a passkey.", code },
         409,
       );
     }
-    const userDoc = Buffer.from(body.user_doc, "base64");
     const check = checkUserDocUpdate(existing, userDoc, body.user_id);
     if (!check.ok) return invalid(c, check.reason);
     const account = check.account;
@@ -108,9 +123,8 @@ export function createAuthRoutes(services: AuthServices): Hono<AuthEnv> {
     if (!account.servers.includes(services.issuer)) {
       return invalid(c, `The account does not link ${services.issuer}.`);
     }
-    const owner = await services.users.usernameOwner(account.username);
-    if (owner !== undefined && owner !== body.user_id) {
-      return c.json({ error: `The username "${account.username}" is taken on this server.` }, 409);
+    if (await takenByAnother(account.username, body.user_id)) {
+      return c.json({ error: takenMessage(account.username) }, 409);
     }
 
     const options = await registrationOptions(services.rp, {

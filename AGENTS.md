@@ -453,7 +453,10 @@ verifies like a real one.
   `link_server` for this `PUBLIC_URL`, plus a PKCE challenge) → `/register/verify` (the authenticator
   response; returns the verified `passkey`) → `/register/complete` (the update in which the device
   signed `add_passkey` for exactly that passkey; returns `{ code, user_doc }`). The server never signs
-  account changes. An existing user must be logged in to add a passkey.
+  account changes. An existing user must be logged in to add a passkey: without their session,
+  `/register/options` answers 409 with `code: "user_exists"` (`ApiErrorCode` in `serverApi.ts`,
+  `ApiResult.code`), which tells the app to log in instead. A username in the sent document that
+  another user holds is answered as taken first, so the app never signs it in on the way.
 - **Logging in:** `POST /auth/login/options` (optional `username`; an unknown one gets the same answer
   as none) → `/auth/login/verify` (assertion + PKCE challenge) → `{ code }`. The passkey must still be
   in the signed account, so removing it there revokes it here; the counter is kept per server.
@@ -793,6 +796,14 @@ a `PasskeyAuthenticator` and an `AccountSigner`, and return a `FlowResult` namin
   once the server has accepted it, so a taken username or a cancelled passkey leaves the account
   as it was. A server's copy is always checked with `checkUserDocUpdate` before it is applied
   (`applyServerUserDoc`).
+- **Linking again** (after unlinking, or from the link form while logged out): on `user_exists`,
+  `linkServer` logs in with the old passkey (no username, so a rename since does not matter), checks
+  it is this user's (else logs out), and syncs the signed copy; no passkey is made. With a session
+  still open the server offers one, which the authenticator refuses (`InvalidStateError`) when it
+  holds theirs, so `linkServer` only syncs. A passkey that is gone cannot be told from a cancelled
+  prompt, so both say to try again or ask the server's admin to remove the book user (console,
+  Book users), after which linking joins afresh. That removal also deletes the server's books only
+  they own.
 - **One browser, several users.** Everyone using a browser shares its cookies, so a server session
   may be another device user's. Every request names the user it acts for (`SESSION_USER_HEADER`,
   `X-Chefe-User`, set by `createUserServerApi({ userId })`); `createAuthenticate` answers 401 when the
