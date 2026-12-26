@@ -3,9 +3,10 @@
 The runbook for running the sync server without a long-lived process. The design and its open
 questions are in [serverless-plan.md](serverless-plan.md).
 
-**No server has been deployed from this yet.** The bundles are built and loaded by the tests and were
-packaged with Netlify's own bundler locally, but no deploy has happened. Work through
-[First deploy](#first-deploy) on a preview site before pointing anyone at it.
+**First deployed in December 2026, to a test pair of sites**, with a Neon database and an AI worker
+behind Tailscale Funnel: linking with a passkey, licensing and AI imports worked. Parts of the
+[checklist](#first-deploy) have not been tried. Work through it on a test site before pointing anyone
+at a new server.
 
 ## The two sites
 
@@ -127,22 +128,32 @@ the database back.
 ## First deploy
 
 1. Make the Postgres database. Copy its pooled connection string.
-2. On the app site, check the base and package directories are empty, and set the variables above.
-3. Deploy. The log should say `Building the app site's functions (a production build)` and then
+2. On the app site, check the base directory is empty (a package directory of `packages/web` is
+   fine), and set the variables above. To try the server first, make a **new project** for it, not
+   a branch of the live one (see [Previews](#previews-and-branch-deploys)).
+3. Deploy. A changed variable takes effect only at the next deploy (**Deploys, Trigger deploy**).
+   The log should say `Building the app site's functions (a production build)` and then
    `Migrated: …`.
-4. Make the second site from the same repository, with package directory `netlify/console`, set
-   its variables, and deploy it.
-5. Make the first admin from your laptop, against the hosted data: put `STORAGE_ENGINE`,
-   `NETLIFY_PROJECT_ID`, `NETLIFY_BLOBS_TOKEN`, `DATABASE_URL` and `ADMIN_PUBLIC_URL` in the
-   environment, then run `npm run admin:setup`.
+4. Make the second site from the same repository. The import form has no package directory field:
+   leave the build command, publish and functions directories empty, create the site, then set
+   **Package directory** to `netlify/console` under its build settings and deploy again. Set its
+   variables. Make the token under **User settings, Applications, Personal access tokens**, with an
+   expiry date; the console stops working when it expires.
+5. Make the first admin from your laptop, against the hosted data. This asks for the two secrets
+   without putting them in your shell history (zsh):
+
+   ```bash
+   (read -rs "db?Database address: "; echo; read -rs "tok?Netlify token: "; echo; DATABASE_URL="$db" NETLIFY_BLOBS_TOKEN="$tok" STORAGE_ENGINE=netlify-blobs NETLIFY_PROJECT_ID=<app site ID> ADMIN_PUBLIC_URL=https://<console> npm run admin:setup)
+   ```
+
 6. In the console, add an AI worker, and start it next to your model
    ([ai-worker.md](ai-worker.md)) with `WORKER_SERVER_URL` set to the app's address. Give it a
    [nudge address](ai-worker.md#idle-workers-and-the-nudge), so it costs nothing while idle.
 
-Then check, because none of it has been seen on Netlify:
+Then check (ticked: seen working on Netlify):
 
-- [ ] `https://<app>/.well-known/oauth-authorization-server` answers JSON.
-- [ ] Reloading a recipe's page shows the app, not a 404.
+- [x] `https://<app>/.well-known/oauth-authorization-server` answers JSON.
+- [x] Reloading a recipe's page shows the app, not a 404.
 - [ ] Link a server from the app with a new passkey, then sign in on a second browser.
 - [ ] Put a book on the server and sync it between the two. If the edge function fails or runs
       over its 50 ms of CPU on large books (function logs, `SERVER_TIMING=1`), set
@@ -150,11 +161,24 @@ Then check, because none of it has been seen on Netlify:
 - [ ] `GET /books/:id/access` lists members (it is the one `/books` path the `api` function takes).
 - [ ] Sign in to the console and see that its pages are styled. Failed logins lock by username
       (5) and by address (20): from two networks, check one address does not lock out the other.
-- [ ] The hourly `sweep` function runs (Functions, logs).
+- [x] The hourly `sweep` function runs (Functions, logs).
 - [ ] With the nudged worker idle, the `api` function's log stays quiet. Then organize ingredients:
       the request reaches the worker, and the console shows it as idle again afterwards.
 - [ ] Stop the worker and ask again: the app says no worker is running within a few seconds.
 - [ ] Pause and stop a running AI job from the console.
+
+## Logs
+
+From the repository's folder, with the site's ID:
+
+```bash
+NETLIFY_SITE_ID=<site ID> netlify logs --follow --filter @recipe-book/web
+```
+
+It shows the functions and the edge function. Until email is sent some other way, the code that
+verifies a contact is in these logs (`Verification code for …`, good for 10 minutes). The database
+library warns about `sslmode=require`; ending `DATABASE_URL` with `sslmode=verify-full` instead
+keeps the same check without the warning.
 
 ## Going back
 

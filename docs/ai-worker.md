@@ -54,6 +54,18 @@ npm run start --workspace packages/ai-worker
 
 Stop it with Ctrl+C: what it was running is given back to the queue for another worker.
 
+### On Windows, over SSH
+
+A program started in an SSH session ends with it. From the repository's folder, in PowerShell, this
+starts the worker outside the session and writes its log to your user folder:
+
+```powershell
+Invoke-CimMethod Win32_Process -MethodName Create -Arguments @{ CurrentDirectory = "$PWD\packages\ai-worker"; CommandLine = "cmd /c `"`"$((Get-Command node).Source)`" --env-file-if-exists=.env src\main.ts > `"$HOME\chefe-worker.log`" 2>&1`"" }
+Get-Content $HOME\chefe-worker.log -Tail 50 -Wait
+```
+
+It does not start again after a reboot. Ollama's own app logs to `%LOCALAPPDATA%\Ollama\server.log`.
+
 ## Idle workers and the nudge
 
 A worker that asks for work all the time keeps a serverless server busy all the time. Instead, the

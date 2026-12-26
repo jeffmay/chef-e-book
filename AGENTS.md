@@ -673,7 +673,7 @@ packages/server` (`scripts/dbMigrate.ts`) migrates the admin database and is run
   `missingSettings` left unset. **No function path may be a page of the web app** (a function answers
   first): the API takes `/recipes/extract`, not `/recipes/*`, and `functions.test.ts` checks every
   route of `web/src/routes.ts`. A new function goes in `build.ts` too; `build.test.ts` builds and
-  loads the bundles outside the repository. Nothing has been deployed yet.
+  loads the bundles outside the repository. It has run on a test pair of sites (December 2026); the live site serves the web app alone.
 - **Key split** (`auth/verifyKeys.ts` vs `auth/signingKeys.ts`, serverless PR 5): a process that only
   checks tokens needs no secret. `VerifyKeyRing` (`find`, `jwks`; may be empty) is what `verifyJwt`,
   `authenticateRequest` and `/.well-known/jwks.json` take; `SigningKeyRing extends` it with the
