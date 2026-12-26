@@ -1,14 +1,21 @@
 import type { ApiErrorCode, Passkey } from "@recipe-book/shared";
-import { checkUserDocUpdate, Companion, UserId, Username } from "@recipe-book/shared";
+import {
+  checkUserDocUpdate,
+  Companion,
+  UserId,
+  Username,
+  type UserAccount,
+} from "@recipe-book/shared";
 import { type } from "arktype";
 import { Router, type Request, type Response } from "express";
 import { nanoid } from "nanoid";
+import type { ReadonlyDeep } from "type-fest";
 import * as Y from "yjs";
 import { PkceRequest } from "../auth/oauth.ts";
 import {
   authenticationOptions,
+  isUserHandle,
   registrationOptions,
-  userHandle,
   verifyAuthentication,
   verifyRegistration,
 } from "../auth/passkeys.ts";
@@ -89,6 +96,13 @@ export function createAuthRouter(services: AuthServices): Router {
   };
   const takenMessage = (username: Username) =>
     `The username "${username}" is taken on this server.`;
+  /** The account's passkeys made for this server: the account lists every server's. */
+  const registeredHere = async (account: ReadonlyDeep<UserAccount>) => {
+    const records = await Promise.all(
+      account.passkeys.map((p) => services.users.passkeyRecord(p.credential_id)),
+    );
+    return account.passkeys.filter((_, i) => records[i]?.user_id === account.id);
+  };
 
   router.post("/register/options", authenticate, async (req: Request, res: Response) => {
     const body = RegisterOptionsBody.type(req.body);
@@ -125,10 +139,12 @@ export function createAuthRouter(services: AuthServices): Router {
       return;
     }
 
-    const options = await registrationOptions(services.rp, {
-      ...account,
-      username: account.username,
-    });
+    const options = await registrationOptions(
+      services.rp,
+      services.issuer,
+      { ...account, username: account.username },
+      await registeredHere(account),
+    );
     const registrationId = nanoid(21);
     services.registrations.put(
       registrationId,
@@ -231,7 +247,10 @@ export function createAuthRouter(services: AuthServices): Router {
       const owner = await services.users.usernameOwner(username);
       if (owner !== undefined) account = await services.users.loadAccount(owner);
     }
-    const options = await authenticationOptions(services.rp, account);
+    const options = await authenticationOptions(
+      services.rp,
+      account === undefined ? [] : await registeredHere(account),
+    );
     const loginId = nanoid(21);
     services.logins.put(loginId, { challenge: options.challenge }, CEREMONY_TTL_MS);
     res.json({ login_id: loginId, options });
@@ -248,8 +267,13 @@ export function createAuthRouter(services: AuthServices): Router {
     const record = await services.users.passkeyRecord(body.response.id);
     if (record === undefined) return refuse();
     const handle = body.response.response.userHandle;
-    if (handle !== undefined && handle !== "" && handle !== userHandle(record.user_id))
+    if (
+      handle !== undefined &&
+      handle !== "" &&
+      !isUserHandle(handle, record.user_id, services.issuer)
+    ) {
       return refuse();
+    }
     const account = await services.users.loadAccount(record.user_id);
     // The passkey must still be in the signed account: removing it there revokes it here.
     const passkey: Passkey | undefined = account?.passkeys.find(

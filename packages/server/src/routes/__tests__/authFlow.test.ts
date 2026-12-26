@@ -329,6 +329,27 @@ describe("logging in", () => {
     }
   });
 
+  it.each([
+    ["a passkey from before each server had its own user handle", "ada", 200],
+    ["another user's handle", "bob", 401],
+  ])("checks the user handle of %s", async (_, handleOf, status) => {
+    const server = createTestServer();
+    const client = testClient(testUser("ada", "Ada"), "ada");
+    await join(server, client);
+    const handle = Buffer.from(testUser(handleOf, handleOf).user_id).toString("base64url");
+    const options = await request(server.app).post("/auth/login/options").send({}).expect(200);
+    await request(server.app)
+      .post("/auth/login/verify")
+      .send({
+        login_id: options.body.login_id,
+        response: client.authenticator.authenticate(options.body.options, handle),
+        client_id: CLIENT_ID,
+        code_challenge: pkce().challenge,
+        code_challenge_method: "S256",
+      })
+      .expect(status);
+  });
+
   it("answers an unknown username like no username at all", async () => {
     const server = createTestServer();
     const res = await request(server.app)
