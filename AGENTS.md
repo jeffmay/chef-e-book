@@ -406,7 +406,9 @@ Being built as a stack of PRs (`docs/auth-plan.md`). The server side is in place
 tokens, users, passkeys, the OAuth 2 token endpoint, and book roles with access requests. `createApp(deps)` (`app.ts`) builds the whole server
 from injected stores, key ring and clock; `startServer(options)` (`startServer.ts`) opens and migrates the admin database, runs the bootstrap wizard, loads the keys and listens, and `index.ts` only calls it with the real runner (`testing/e2eServer.ts` calls it with a fake model and a bootstrap admin made from `E2E_ADMIN_*` test credentials, for `e2e/ServerAdmin.spec.ts` and `e2e/WebRecipe.spec.ts`). Server tests drive it
 through `testing/testServer.ts` (`createTestServer`, `testClient`, `join`, `login`, `redeem`) and
-`testing/softAuthenticator.ts`, a software passkey (ES256, "none" attestation) the WebAuthn library
+`testing/softAuthenticator.ts`, a software passkey (ES256, "none" attestation; `SoftKeychain` holds
+several as a platform authenticator does, replacing by user handle and honoring
+`excludeCredentials`) the WebAuthn library
 verifies like a real one.
 
 - **Users** (`auth/userRepository.ts`): each user's document in the `users` store; usernames reserved
@@ -423,6 +425,14 @@ verifies like a real one.
   `/register/options` answers 409 with `code: "user_exists"` (`ApiErrorCode` in `serverApi.ts`,
   `ApiResult.code`), which tells the app to log in instead. A username in the sent document that
   another user holds is answered as taken first, so the app never signs it in on the way.
+- **One passkey per server** (`auth/passkeys.ts`). Every server shares the web app's relying party
+  id, and an authenticator keeps one discoverable passkey per relying party and user handle, so the
+  handle is SHA-256 of the server's `PUBLIC_URL` and the user id (`isUserHandle` also accepts the
+  bytes of the id, which passkeys made before this carry), and the passkey is named
+  `<username> @ <server>`. The account lists every server's passkeys, but `excludeCredentials` and
+  `allowCredentials` hold only those this server has a record of (`registeredHere` in
+  `routes/auth.ts`): an excluded passkey the authenticator holds stops it making one at all.
+  Nothing in an assertion names the server it was made for.
 - **Logging in:** `POST /auth/login/options` (optional `username`; an unknown one gets the same answer
   as none) → `/auth/login/verify` (assertion + PKCE challenge) → `{ code }`. The passkey must still be
   in the signed account, so removing it there revokes it here; the counter is kept per server.
@@ -566,7 +576,8 @@ a `PasskeyAuthenticator` and an `AccountSigner`, and return a `FlowResult` namin
   as it was. A server's copy is always checked with `checkUserDocUpdate` before it is applied
   (`applyServerUserDoc`).
 - **Linking again** (after unlinking, or from the link form while logged out): on `user_exists`,
-  `linkServer` logs in with the old passkey (no username, so a rename since does not matter), checks
+  `linkServer` logs in with the old passkey (naming the username, so only this server's passkeys are
+  offered; one the server does not know, as after a rename, offers them all), checks
   it is this user's (else logs out), and syncs the signed copy; no passkey is made. With a session
   still open the server offers one, which the authenticator refuses (`InvalidStateError`) when it
   holds theirs, so `linkServer` only syncs. A passkey that is gone cannot be told from a cancelled
@@ -680,7 +691,10 @@ refused | unavailable`), the mirrored `access`, the user's `role`, and `my_reque
 - Web tests use `server/__tests__/fakeUserServer.ts`, an in-memory server that checks updates like
   the real one, keeps device requests by the same shared rules (pass `{ now }` to control their
   expiry), and skips the WebAuthn cryptography. `e2e/LinkServer.spec.ts` runs two browsers
-  against the real server (Playwright starts it in memory) with Chrome's virtual authenticator.
+  against the real server (Playwright starts it in memory) with Chrome's virtual authenticator, and
+  links two servers with one authenticator (the second is on `127.0.0.1:3021`,
+  `e2e/secondServerSettings.ts`: cookies ignore ports, so two servers on one host take each other's
+  sessions).
   `e2e/ServerAdmin.spec.ts` runs against a second server (`testing/e2eServer.ts` on ports 3011 and
   3012, settings in `e2e/serverAdminSettings.ts`, which also computes TOTP codes): a book user
   asks for a license with a code read from the server's outbox file, the bootstrap admin logs in

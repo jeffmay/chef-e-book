@@ -121,3 +121,58 @@ export class SoftAuthenticator {
     };
   }
 }
+
+export type KeychainCreationOptions = {
+  challenge: string;
+  user: { id: string; name: string };
+  excludeCredentials?: readonly { id: string }[];
+};
+
+export type KeychainRequestOptions = {
+  challenge: string;
+  allowCredentials?: readonly { id: string }[];
+};
+
+/**
+ * One device's platform authenticator, keeping what `SoftAuthenticator` leaves out: it holds one
+ * discoverable passkey per user handle (a new one for the same handle replaces it), and it refuses
+ * to make a passkey when it holds one the server lists to exclude.
+ */
+export class SoftKeychain {
+  private readonly rpId: string;
+  private readonly origin: string;
+  private readonly held = new Map<string, { name: string; passkey: SoftAuthenticator }>();
+
+  constructor(rpId: string, origin: string) {
+    this.rpId = rpId;
+    this.origin = origin;
+  }
+
+  /** The names a passkey picker would show. */
+  get names(): string[] {
+    return [...this.held.values()].map((entry) => entry.name);
+  }
+
+  register(options: KeychainCreationOptions) {
+    const excluded = new Set((options.excludeCredentials ?? []).map((c) => c.id));
+    if ([...this.held.values()].some((entry) => excluded.has(entry.passkey.id))) {
+      const error = new Error("The authenticator was previously registered");
+      error.name = "InvalidStateError";
+      throw error;
+    }
+    const passkey = new SoftAuthenticator(this.rpId, this.origin);
+    this.held.set(options.user.id, { name: options.user.name, passkey });
+    return passkey.register(options);
+  }
+
+  /** Uses a passkey the options allow; with no list, `pick` chooses one as a person would. */
+  authenticate(options: KeychainRequestOptions, pick?: (name: string) => boolean) {
+    const allowed = new Set((options.allowCredentials ?? []).map((c) => c.id));
+    const found = [...this.held.entries()].find(([, entry]) =>
+      allowed.size > 0 ? allowed.has(entry.passkey.id) : (pick?.(entry.name) ?? true),
+    );
+    if (found === undefined) throw new Error("No passkey on this device fits");
+    const [handle, entry] = found;
+    return entry.passkey.authenticate(options, handle);
+  }
+}

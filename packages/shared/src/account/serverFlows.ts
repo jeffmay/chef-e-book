@@ -116,11 +116,13 @@ async function relinkServer(
     api: UserServerApi;
     authenticator: PasskeyAuthenticator;
     user_id: UserId;
+    username: string;
   }> & { doc: Y.Doc; scratch: Y.Doc },
 ): Promise<FlowResult<{ account: UserAccount }>> {
-  const { api, authenticator, user_id, doc, scratch } = input;
-  // No username: the passkey says who it is, even if the account has been renamed since.
-  const login = await logIn({ api, authenticator });
+  const { api, authenticator, user_id, username, doc, scratch } = input;
+  // A username the server knows narrows the passkeys offered to its own, not other servers'. One
+  // it does not know (renamed since) offers them all, and the passkey says who it is.
+  const login = await logIn({ api, authenticator, username });
   if (!login.ok) {
     return login.step === "passkey"
       ? fail("passkey", login.status, `${KNOWN_USER} ${login.message} ${LOST_PASSKEY}`)
@@ -176,7 +178,7 @@ export async function linkServer(
   });
   if (!options.ok) {
     if (options.code === "user_exists") {
-      return relinkServer({ api, authenticator, user_id, doc, scratch });
+      return relinkServer({ api, authenticator, user_id, username, doc, scratch });
     }
     return fromApi(options.status === 409 ? "username" : "server", options);
   }
