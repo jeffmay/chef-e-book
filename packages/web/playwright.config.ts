@@ -1,6 +1,7 @@
 /// <reference types="node" />
 
 import { defineConfig, devices } from "@playwright/test";
+import { secondServerEnv, SECOND_SERVER } from "./e2e/secondServerSettings.ts";
 import { adminServerEnv, ADMIN_E2E } from "./e2e/serverAdminSettings.ts";
 
 export default defineConfig({
@@ -32,6 +33,14 @@ export default defineConfig({
       cwd: "../server",
       url: "http://localhost:3001/.well-known/jwks.json",
       env: { STORAGE_ENGINE: "local-memory", AI_ENGINE: "none" },
+      reuseExistingServer: !process.env.CI,
+    },
+    {
+      // A second one, for linking two
+      command: "node src/index.ts",
+      cwd: "../server",
+      url: `${SECOND_SERVER}/.well-known/jwks.json`,
+      env: secondServerEnv(),
       reuseExistingServer: !process.env.CI,
     },
     {

@@ -1,4 +1,5 @@
 import { expect, test, type BrowserContext, type CDPSession, type Page } from "@playwright/test";
+import { SECOND_SERVER } from "./secondServerSettings.ts";
 
 /** The sync server the config starts beside the web app. */
 const SERVER = "http://localhost:3001";
@@ -111,4 +112,41 @@ test("links a server from one device and approves a second", async ({ browser })
 
   await laptopContext.close();
   await tabletContext.close();
+});
+
+test("links a second server with the same authenticator", async ({ browser }) => {
+  const username = `grace-${Date.now().toString(36)}`;
+  const context = await browser.newContext();
+  const page = await newPage(context);
+  const keys = await virtualAuthenticator(page);
+  await addUserAndBook(page, "Grace");
+  await page.goto("/servers");
+
+  const entry = (server: string) => page.locator(".linked-servers__server", { hasText: server });
+  async function link(server: string) {
+    await page.fill("#linked-servers-address", server);
+    await page.fill("#linked-servers-username", username);
+    await page.click('button:has-text("Link with a passkey")');
+    await expect(entry(server).getByText(/^Synced at /)).toBeVisible();
+  }
+  async function unlink(server: string) {
+    await page.click(`button[aria-label="Unlink ${server}"]`);
+    await page.getByRole("button", { name: "Unlink", exact: true }).click();
+    await expect(entry(server)).toBeHidden();
+  }
+
+  await link(SERVER);
+  await link(SECOND_SERVER);
+  // A passkey each: the second did not replace the first, as one with the same user handle would.
+  const { credentials } = await keys.cdp.send("WebAuthn.getCredentials", {
+    authenticatorId: keys.id,
+  });
+  expect(new Set(credentials.map((c) => c.userHandle)).size).toBe(2);
+
+  // Each server still logs in with its own, so both can be linked again.
+  for (const server of [SERVER, SECOND_SERVER]) {
+    await unlink(server);
+    await link(server);
+  }
+  await context.close();
 });

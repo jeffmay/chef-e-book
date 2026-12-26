@@ -2,6 +2,7 @@ import {
   fromBase64Url,
   Passkey,
   toBase64Url,
+  type ServerUrl,
   type UserAccount,
   type UserId,
 } from "@recipe-book/shared";
@@ -15,6 +16,7 @@ import {
   type PublicKeyCredentialRequestOptionsJSON,
   type RegistrationResponseJSON,
 } from "@simplewebauthn/server";
+import { createHash } from "node:crypto";
 import { decodeCredentialPublicKey, cose } from "@simplewebauthn/server/helpers";
 import type { ReadonlyDeep } from "type-fest";
 
@@ -31,30 +33,55 @@ export type RelyingParty = {
 
 const encoder = new TextEncoder();
 
-/** The WebAuthn user handle for a user: the bytes of their id. */
-export function userHandle(userId: UserId): string {
-  return toBase64Url(encoder.encode(userId));
+function userHandleBytes(userId: UserId, server: ServerUrl) {
+  return new Uint8Array(createHash("sha256").update(`${server}\n${userId}`).digest());
 }
 
-function passkeysFor(account: ReadonlyDeep<UserAccount>, rp: ReadonlyDeep<RelyingParty>) {
-  return account.passkeys.filter((p) => p.rp_id === rp.id);
+/**
+ * Whether a passkey's user handle is this user's, for this server.
+ *
+ * Every server shares the web app's relying party id, and an authenticator keeps one discoverable
+ * passkey per relying party and user handle. So each server has its own handle: joining a second one
+ * adds a passkey instead of replacing the first. Passkeys made before this carry the bytes of the
+ * user's id, and are still accepted.
+ */
+export function isUserHandle(handle: string, userId: UserId, server: ServerUrl): boolean {
+  return (
+    handle === toBase64Url(userHandleBytes(userId, server)) ||
+    handle === toBase64Url(encoder.encode(userId))
+  );
 }
 
+function descriptors(passkeys: ReadonlyDeep<Passkey[]>, rp: ReadonlyDeep<RelyingParty>) {
+  return passkeys
+    .filter((p) => p.rp_id === rp.id)
+    .map((p) => ({
+      id: p.credential_id,
+      ...(p.transports !== undefined ? { transports: [...p.transports] } : {}),
+    }));
+}
+
+/**
+ * Options for a new passkey for `server`. `registered` are the account's passkeys that server holds:
+ * only those are excluded, since an authenticator refuses to make a passkey while it holds an
+ * excluded one, and the account also lists the passkeys of every other server.
+ */
 export async function registrationOptions(
   rp: ReadonlyDeep<RelyingParty>,
+  server: ServerUrl,
   account: ReadonlyDeep<UserAccount> & { username: string },
+  registered: ReadonlyDeep<Passkey[]>,
 ): Promise<PublicKeyCredentialCreationOptionsJSON> {
+  // Says in the passkey picker which server each of a user's passkeys is for
+  const at = server.replace(/^https?:\/\//, "");
   return generateRegistrationOptions({
     rpName: rp.name,
     rpID: rp.id,
-    userID: encoder.encode(account.id),
-    userName: account.username,
-    userDisplayName: account.name,
+    userID: userHandleBytes(account.id, server),
+    userName: `${account.username} @ ${at}`,
+    userDisplayName: `${account.name} @ ${at}`,
     attestationType: "none",
-    excludeCredentials: passkeysFor(account, rp).map((p) => ({
-      id: p.credential_id,
-      ...(p.transports !== undefined ? { transports: [...p.transports] } : {}),
-    })),
+    excludeCredentials: descriptors(registered, rp),
     authenticatorSelection: { residentKey: "required", userVerification: "preferred" },
     supportedAlgorithmIDs: PASSKEY_ALGORITHMS,
   });
@@ -99,20 +126,15 @@ export async function verifyRegistration(
   return { passkey, counter: credential.counter };
 }
 
+/** Options to log in with one of `registered`, or with any passkey when there are none. */
 export async function authenticationOptions(
   rp: ReadonlyDeep<RelyingParty>,
-  account: ReadonlyDeep<UserAccount> | undefined,
+  registered: ReadonlyDeep<Passkey[]>,
 ): Promise<PublicKeyCredentialRequestOptionsJSON> {
   return generateAuthenticationOptions({
     rpID: rp.id,
     userVerification: "preferred",
-    allowCredentials:
-      account === undefined
-        ? []
-        : passkeysFor(account, rp).map((p) => ({
-            id: p.credential_id,
-            ...(p.transports !== undefined ? { transports: [...p.transports] } : {}),
-          })),
+    allowCredentials: descriptors(registered, rp),
   });
 }
 

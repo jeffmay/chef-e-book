@@ -18,6 +18,8 @@ import {
   type PasskeyAuthenticator,
   type TestDevice,
   type TestUser,
+  type UserServerApi,
+  ServerUrl,
 } from "@recipe-book/shared";
 import {
   addGroupMember,
@@ -29,11 +31,12 @@ import {
   linkBookUser,
   UNLIMITED_LICENSE_KIND,
 } from "@recipe-book/admin";
+import { type } from "arktype";
 import type { ReadonlyDeep } from "type-fest";
 import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import { fakeRunner } from "../../testing/fakeAiRunner.ts";
-import { SoftAuthenticator } from "../../testing/softAuthenticator.ts";
+import { SoftAuthenticator, SoftKeychain } from "../../testing/softAuthenticator.ts";
 import {
   CLIENT_ID,
   createAdminTestServer,
@@ -66,6 +69,14 @@ function signer(user: TestUser, device?: TestDevice) {
 }
 
 const ADA = testUser("ada", "Ada");
+
+const Descriptors = type({ id: "string" }).array();
+const PasskeyCreation = type({
+  challenge: "string",
+  user: { id: "string", name: "string" },
+  "excludeCredentials?": Descriptors,
+});
+const PasskeyRequest = type({ challenge: "string", "allowCredentials?": Descriptors });
 
 async function linked(server: TestServer) {
   const b = browser(server);
@@ -122,6 +133,73 @@ const alreadyHeld = () => {
   error.name = "InvalidStateError";
   return Promise.reject(error);
 };
+
+/** A second server, at its own address, for the same web app. */
+const SECOND = ServerUrl.type.assert("https://other.example.com");
+
+/** A browser and its device's authenticator, holding sessions with both servers. */
+function twoServers() {
+  const keychain = new SoftKeychain(RP_ID, WEB_ORIGIN);
+  const at = (server: TestServer, url: ServerUrl) =>
+    createUserServerApi({ server: url, clientId: CLIENT_ID, transport: testTransport(server) });
+  const passkeys: PasskeyAuthenticator = {
+    create: async (options) => keychain.register(PasskeyCreation.assert(options)),
+    get: async (options) => keychain.authenticate(PasskeyRequest.assert(options)),
+  };
+  const first = createTestServer();
+  const second = createTestServer({ PUBLIC_URL: SECOND });
+  return {
+    keychain,
+    passkeys,
+    doc: testUserDoc(ADA),
+    first: { server: first, api: at(first, ISSUER) },
+    second: { server: second, api: at(second, SECOND) },
+  };
+}
+
+describe("linking a second server with the same authenticator", () => {
+  const link = (t: ReturnType<typeof twoServers>, api: UserServerApi) =>
+    linkServer({
+      api,
+      authenticator: t.passkeys,
+      sign: signer(ADA),
+      doc: t.doc,
+      user_id: ADA.user_id,
+      username: "ada",
+    });
+
+  it("makes a passkey for it and keeps the first server's", async () => {
+    const t = twoServers();
+    expect(await link(t, t.first.api)).toMatchObject({ ok: true });
+
+    const result = await link(t, t.second.api);
+
+    expect(result).toMatchObject({ ok: true, account: { servers: [ISSUER, SECOND] } });
+    expect(t.keychain.names).toHaveLength(2);
+    for (const { api } of [t.first, t.second]) {
+      await api.logout();
+      const login = await logIn({ api, authenticator: t.passkeys, username: "ada" });
+      expect(login).toEqual({ ok: true, user_id: ADA.user_id });
+    }
+  });
+
+  it("offers only the server's own passkey when linking it again", async () => {
+    const t = twoServers();
+    await link(t, t.first.api);
+    await link(t, t.second.api);
+    appendAccountEntries(
+      t.doc,
+      await signer(ADA)([{ change_type: "unlink_server", server: SECOND }]),
+    );
+    await t.second.api.logout();
+
+    // The keychain would offer the first server's passkey if the second did not name its own.
+    expect(await link(t, t.second.api)).toMatchObject({ ok: true });
+
+    expect(t.keychain.names).toEqual(["ada @ sync.example.com", "ada @ other.example.com"]);
+    expect(readUserAccount(t.doc, ADA.user_id)?.passkeys).toHaveLength(2);
+  });
+});
 
 describe("linking a server again", () => {
   it("logs in with the old passkey and makes no second one", async () => {
@@ -266,6 +344,27 @@ describe("linking a server again", () => {
     expect(result).toMatchObject({ ok: true });
     expect(readUserAccount(b.doc, ADA.user_id)?.passkeys).toHaveLength(2);
     expect(await b.api.me()).toMatchObject({ ok: true });
+  });
+
+  it("replaces the removed passkey on the authenticator that still holds it", async () => {
+    const server = await createAdminTestServer();
+    const b = await unlinked(server);
+    const keychain = new SoftKeychain(RP_ID, WEB_ORIGIN);
+    const passkeys: PasskeyAuthenticator = {
+      create: async (options) => keychain.register(PasskeyCreation.assert(options)),
+      get: async (options) => keychain.authenticate(PasskeyRequest.assert(options)),
+    };
+    const { directory } = server;
+    if (directory === undefined) throw new Error("no directory without an admin database");
+    await directory.remove(ADA.user_id);
+    expect(await relink(b, passkeys)).toMatchObject({ ok: true });
+    await directory.remove(ADA.user_id);
+
+    // The account still lists that passkey, but the server no longer holds it, so does not
+    // exclude it: the authenticator makes a new one in its place.
+    expect(await relink(b, passkeys)).toMatchObject({ ok: true });
+
+    expect(keychain.names).toEqual(["ada @ sync.example.com"]);
   });
 });
 
