@@ -23,11 +23,7 @@ import type { AuthServices } from "../auth/services.ts";
 import { AuthenticationResponse, RegistrationResponse } from "../auth/webauthnJson.ts";
 import { errorStatus } from "../http/errorStatus.ts";
 import { readBody } from "../http/readBody.ts";
-import {
-  createHonoAuthenticate,
-  optionalHonoAuthOf,
-  type AuthEnv,
-} from "../middleware/honoAuth.ts";
+import { createAuthenticate, optionalAuthOf, type AuthEnv } from "../middleware/requireUser.ts";
 
 const CEREMONY_TTL_MS = 5 * 60_000;
 const Base64 = type("string.base64");
@@ -86,7 +82,7 @@ function merged(state: Uint8Array, update: Uint8Array): Uint8Array {
  */
 export function createAuthRoutes(services: AuthServices): Hono<AuthEnv> {
   const routes = new Hono<AuthEnv>();
-  const authenticate = createHonoAuthenticate(
+  const authenticate = createAuthenticate(
     {
       ring: services.ring,
       issuer: services.issuer,
@@ -118,7 +114,7 @@ export function createAuthRoutes(services: AuthServices): Hono<AuthEnv> {
     if (body.client_id !== services.client_id) return invalid(c, "unknown client_id");
 
     const existing = await services.users.loadState(body.user_id);
-    const auth = optionalHonoAuthOf(c);
+    const auth = optionalAuthOf(c);
     const userDoc = Buffer.from(body.user_doc, "base64");
     if (existing !== null && auth?.user_id !== body.user_id) {
       // A taken username is said first: an app that logs in to link again would otherwise sign it
