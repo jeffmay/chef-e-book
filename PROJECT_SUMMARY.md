@@ -140,6 +140,7 @@
 
 ## Future Development Goals
 
+- Run several server instances (or serverless): server coordination now sits behind `KeyedLock`, `EphemeralStore` and `AttemptLimiter` interfaces with in-memory defaults (`Coordination`). Still to do: shared implementations (a lease-row lock in the admin database, whose held transaction would deadlock nested keys on PGlite; a TTL table for ephemeral values; a database-backed limiter), blob compare-and-swap for book and user documents, an HTTP `AiJobControl`, and an AI pull queue. `AiJobRegistry` is untouched
 - Dashboard: search recipes, kitchenware and folders
 - Smarter ingredient normalizing for ingested recipes: replace or add `IngredientStep`s (a rule-based step, or a `lookupStep` over a classifier's saved answers) (split prep notes from names, merge synonyms, fall back to a classifier for hard cases); the baseline already flags what it guessed (`needs_review`)
 - Interpret directions without a person at the import dialog (for example in `parse:datasets`); the dataset parser still writes plain text blocks

@@ -1,8 +1,9 @@
 import { BookAccess, Companion, type BookRole, type UserId } from "@recipe-book/shared";
 import { type } from "arktype";
 import type { ReadonlyDeep } from "type-fest";
-import { KeyedMutex } from "../auth/keyedMutex.ts";
 import { loadJson, saveJson } from "../auth/storeKeys.ts";
+import { createMemoryCoordination } from "../coordination/coordination.ts";
+import type { KeyedLock } from "../coordination/keyedLock.ts";
 import type { DocumentStore } from "../storage/types.ts";
 
 const UserBooks = Companion("UserBooks", type({ book_ids: "string[]" }));
@@ -24,10 +25,14 @@ function participants(access: ReadonlyDeep<BookAccess> | undefined): Set<string>
 export class BookAccessRepository {
   private readonly store: DocumentStore;
   /** A user's index is changed by several books, each under its own lock, so it needs its own. */
-  private readonly indexLocks = new KeyedMutex();
+  private readonly indexLocks: KeyedLock;
 
-  constructor(store: DocumentStore) {
+  constructor(
+    store: DocumentStore,
+    indexLocks: KeyedLock = createMemoryCoordination().locks("book-access-index"),
+  ) {
     this.store = store;
+    this.indexLocks = indexLocks;
   }
 
   async get(bookId: string): Promise<BookAccess | undefined> {

@@ -1,5 +1,4 @@
 import {
-  AttemptLimiter,
   type Contact,
   ContactId,
   type ContactDelivery,
@@ -80,7 +79,7 @@ export function addLicenseRoutes(
   db: Db,
   delivery: ContactDelivery,
 ): void {
-  const sends = new AttemptLimiter({
+  const sends = services.coordination.limiter("contact-code-sends", {
     max: MAX_CODE_SENDS,
     windowMs: CODE_SEND_WINDOW_MS,
     now: services.now,
@@ -125,7 +124,7 @@ export function addLicenseRoutes(
       return;
     }
     const { user_id } = authOf(req);
-    if (sends.blocked(user_id)) {
+    if (await sends.blocked(user_id)) {
       res.status(429).json({ error: "Too many codes sent. Wait 15 minutes, then try again." });
       return;
     }
@@ -140,7 +139,7 @@ export function addLicenseRoutes(
       return startContactVerification(tx, serverUserId, body.kind, value, now);
     });
     if (started.code !== undefined) {
-      sends.fail(user_id);
+      await sends.fail(user_id);
       await delivery.send({ kind: body.kind, to: value, code: started.code });
     }
     const reply: ContactResponse = { contact: contactSummary(started.contact) };
