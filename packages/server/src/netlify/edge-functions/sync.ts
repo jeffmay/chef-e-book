@@ -1,7 +1,7 @@
 /**
- * `/sync` and `/books` as a Netlify Edge Function (docs/serverless-plan.md PR 6). Not active until
- * `netlify.toml` points `edge_functions` at this folder (PR 13); the same app runs as a Node
- * function from `../fallback-functions/sync.ts` if the edge's CPU limit proves too tight.
+ * `/sync` and `/books` as a Netlify Edge Function (docs/serverless-plan.md PR 6), deployed as a
+ * bundle (`../build.ts`). With `CHEFE_SYNC=function` the same app is deployed as a Node function
+ * from `../fallback-functions/sync.ts` instead, if the edge's CPU limit proves too tight.
  */
 import { buildSyncApp } from "../../edge/buildSyncApp.ts";
 import { handleEdge } from "../../edge/passthrough.ts";
