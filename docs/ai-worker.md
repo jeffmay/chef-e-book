@@ -93,10 +93,86 @@ requests to run, it heartbeats and claims as usual.
 - The address is public, but it does one thing: a `POST` signed with the hash of the worker's secret
   makes the worker ask **its own** server for work. Anything else gets 401. Ollama is not exposed.
 - A machine that is asleep or off does not answer. The console shows it as **unreachable**, and the
-  app is told at once that no worker is running (after at most 4 seconds).
+  app is told at once that no worker is running (after at most 4 seconds), unless it can be woken
+  (below).
 - After taking the nudge address away in the console, restart the worker: an idle one would only
   notice at its next check-in.
 - Without the port, or without the address, the worker polls as before.
+
+## Waking a sleeping worker
+
+A nudge is a web request, which a sleeping computer cannot answer. A **wake relay** on a machine
+that is always on, on the same network, can: it stands at the worker's nudge address, passes each
+nudge on, and when the worker's machine does not answer, asks
+[UpSnap](https://github.com/seriousm4x/UpSnap) to wake it with Wake-on-LAN.
+
+```
+server ──nudge──▶ relay (always on) ──nudge──▶ worker (sleeps)
+                     └──wake──▶ UpSnap ──magic packet──▶ worker's machine
+```
+
+The server asks for a wake only when no worker that serves the model is up: when the app asks whether
+AI is available, when a request is queued, and while one waits. The request stays queued while the
+machine starts ("waking" in the console), and fails if nothing has answered after two minutes, or
+after the worker's wake timeout when that is longer (90 seconds unless changed).
+
+Check first that UpSnap's own **Wake** button wakes the machine from sleep. Then, with Ollama and
+the worker running on it as above:
+
+1. **In UpSnap**, make a user for the relay and give it the **power** permission on that one device,
+   nothing else. UpSnap has no API keys, so the relay logs in with this user's password. Note the
+   device's record id (15 characters; PocketBase's dashboard at `<UpSnap address>/_/`, `devices`).
+2. **On the always-on machine**, make the relay's key from the worker's secret. The relay keeps only
+   this hash, which checks nudges and cannot read any job:
+
+   ```bash
+   read -rsp "Worker secret: " s; echo; printf %s "$s" | openssl dgst -sha256 -binary | openssl base64 | tr '+/' '-_' | tr -d '='; unset s
+   ```
+
+3. Write the settings to a file only you can read, such as `~/chefe-relay.env`:
+
+   | Setting            | Value                                                |
+   | ------------------ | ---------------------------------------------------- |
+   | `WAKE_TARGET_URL`  | The worker machine's `https://….ts.net` address      |
+   | `WAKE_NUDGE_KEY`   | What the command above printed                       |
+   | `UPSNAP_URL`       | Where UpSnap is; `http://localhost:8090` if left out |
+   | `UPSNAP_USERNAME`  | The relay's UpSnap user                              |
+   | `UPSNAP_PASSWORD`  | Its password                                         |
+   | `UPSNAP_DEVICE_ID` | The device's record id                               |
+   | `WAKE_RELAY_PORT`  | `8788` if left out                                   |
+
+4. Run it, with a checkout of this repository in `~/chef-e-book`:
+
+   ```bash
+   docker run --rm -v ~/chef-e-book:/app -w /app node:24 npm ci --ignore-scripts --omit=dev --workspace @recipe-book/ai-worker
+   ```
+
+   ```bash
+   docker run -d --name chefe-wake-relay --restart unless-stopped --network host --env-file ~/chefe-relay.env -v ~/chef-e-book:/app -w /app node:24 node packages/ai-worker/src/relayMain.ts
+   ```
+
+5. Give it a public address. `tailscale funnel status` shows what the machine already serves; if
+   nothing is on port 443:
+
+   ```bash
+   sudo tailscale funnel --bg 8788
+   ```
+
+   Otherwise add `--https=8443` before `8788`.
+
+6. **In the admin console**, on the worker's page, set **Nudge address** to the relay's address and
+   tick **Wake its machine when there is work**.
+
+The worker's own address no longer has to be public: `tailscale serve --bg 8787` (after
+`tailscale funnel reset`) keeps it reachable by the relay alone.
+
+**On Windows**, a machine woken over the network with nobody at it goes back to sleep after about
+two minutes, even while it is working. As administrator, to make that 15 minutes:
+
+```powershell
+powercfg /setacvalueindex SCHEME_CURRENT SUB_SLEEP 7bc4a2f9-d8fc-4469-b07b-33eb785aaca0 900
+powercfg /setactive SCHEME_CURRENT
+```
 
 ## What it does
 

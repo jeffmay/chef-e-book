@@ -41,6 +41,10 @@ import {
   setAiWorkerDisabled,
   updateAiWorker,
   WORKER_SECRET_PREFIX,
+  DEFAULT_WAKE_TIMEOUT_SECONDS,
+  listWakingWorkers,
+  recordWorkerAsleep,
+  wakeGaveUp,
 } from "../aiWorkers.ts";
 
 const NOW = Date.UTC(2027, 0, 15);
@@ -90,6 +94,10 @@ describe.each(MIGRATED_ADAPTERS)("AI workers and the queue ($adapter)", ({ open 
           nudge_url,
           secret_hash: expect.any(String),
           last_heartbeat_at: null,
+          status: "down",
+          can_wake: false,
+          wake_timeout_seconds: DEFAULT_WAKE_TIMEOUT_SECONDS,
+          waking_since: null,
         },
       ]);
       expect(await listNudgeTargets(test.db, "phi")).toEqual([]);
@@ -132,6 +140,96 @@ describe.each(MIGRATED_ADAPTERS)("AI workers and the queue ($adapter)", ({ open 
     });
   });
 
+  describe("waking", () => {
+    const sleeper = {
+      ...FIELDS,
+      nudge_url: "https://relay.example.ts.net/",
+      can_wake: true,
+      wake_timeout_seconds: 60,
+    };
+
+    async function newSleeper() {
+      const made = await createAiWorker(test.db, sleeper, NOW);
+      if (made === undefined) throw new Error("No worker");
+      return made.worker;
+    }
+
+    it("marks a sleeping worker down, not unreachable, until it is heard from", async () => {
+      const { id } = await newSleeper();
+      await recordWorkerHeartbeat(test.db, id, [], NOW);
+
+      await recordWorkerAsleep(test.db, id, false, NOW + 10);
+      await recordWorkerAsleep(test.db, id, false, NOW + 20);
+      expect(await getAiWorker(test.db, id)).toMatchObject({
+        status: "down",
+        unreachable_since: null,
+        asleep_since: NOW + 10,
+        waking_since: null,
+      });
+
+      await recordWorkerHeartbeat(test.db, id, [], NOW + 30);
+      expect(await getAiWorker(test.db, id)).toMatchObject({ status: "up", asleep_since: null });
+    });
+
+    it("keeps when a wake was first sent, and starts over once it has run out", async () => {
+      const { id } = await newSleeper();
+
+      await recordWorkerAsleep(test.db, id, true, NOW);
+      await recordWorkerAsleep(test.db, id, false, NOW + 1_000);
+      await recordWorkerAsleep(test.db, id, true, NOW + 60_000);
+      expect(await getAiWorker(test.db, id)).toMatchObject({ waking_since: NOW });
+      expect(await listWakingWorkers(test.db, "gemma4", NOW + 60_000)).toEqual(["attic"]);
+      expect(await listWakingWorkers(test.db, "gemma4", NOW + 60_001)).toEqual([]);
+      expect(await listWakingWorkers(test.db, "phi", NOW)).toEqual([]);
+
+      await recordWorkerAsleep(test.db, id, true, NOW + 60_001);
+      expect(await getAiWorker(test.db, id)).toMatchObject({ waking_since: NOW + 60_001 });
+    });
+
+    it("gives up on a wake only for work that was waiting while it ran", () => {
+      const target = { waking_since: NOW, wake_timeout_seconds: 60 };
+
+      expect(wakeGaveUp(target, NOW, NOW + 60_000)).toBe(false);
+      expect(wakeGaveUp(target, NOW, NOW + 60_001)).toBe(true);
+      expect(wakeGaveUp(target, NOW + 59_999, NOW + 90_000)).toBe(true);
+      expect(wakeGaveUp(target, NOW + 60_000, NOW + 90_000)).toBe(false);
+      expect(wakeGaveUp({ ...target, waking_since: null }, NOW, NOW + 90_000)).toBe(false);
+    });
+
+    it("forgets a wake when waking is turned off or the address changes", async () => {
+      const { id } = await newSleeper();
+      await recordWorkerAsleep(test.db, id, true, NOW);
+
+      await updateAiWorker(test.db, id, { ...sleeper, can_wake: false });
+      expect(await getAiWorker(test.db, id)).toMatchObject({ waking_since: null });
+      await updateAiWorker(test.db, id, { ...sleeper, nudge_url: null });
+      expect(await getAiWorker(test.db, id)).toMatchObject({ asleep_since: null });
+    });
+
+    it("keeps a request waiting past the queue's time while its worker is waking", async () => {
+      const { id } = await createAiWorker(
+        test.db,
+        { ...sleeper, wake_timeout_seconds: 600 },
+        NOW,
+      ).then((made) => {
+        if (made === undefined) throw new Error("No worker");
+        return made.worker;
+      });
+      const request = await enqueueAiRequest(
+        test.db,
+        { job_id: await newJob(), kind: "organize_ingredients", payload: {}, model: "gemma4" },
+        NOW,
+      );
+      await recordWorkerAsleep(test.db, id, true, NOW);
+
+      expect(await sweepAiQueue(test.db, NOW + QUEUE_TIMEOUT_MS + 1)).toMatchObject({
+        unserved: 0,
+      });
+      expect(await sweepAiQueue(test.db, NOW + 600_001)).toMatchObject({ unserved: 1 });
+      expect(await getAiRequest(test.db, request.id)).toMatchObject({ state: "failed" });
+    });
+  });
+
   describe("workers", () => {
     it("makes a worker that is down, with a secret shown once and only its hash kept", async () => {
       const { worker, secret } = await newWorker();
@@ -148,6 +246,10 @@ describe.each(MIGRATED_ADAPTERS)("AI workers and the queue ($adapter)", ({ open 
         disabled_at: null,
         nudge_url: null,
         unreachable_since: null,
+        can_wake: false,
+        wake_timeout_seconds: DEFAULT_WAKE_TIMEOUT_SECONDS,
+        waking_since: null,
+        asleep_since: null,
         created_at: NOW,
         secret_rotated_at: NOW,
       });

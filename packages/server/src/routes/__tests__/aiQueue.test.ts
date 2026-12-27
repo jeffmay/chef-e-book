@@ -20,7 +20,12 @@ import {
   UNLIMITED_LICENSE_KIND,
   WORKER_STALE_MS,
 } from "@recipe-book/admin";
-import { createNudgeHandler, createWorker, createWorkerServerApi } from "@recipe-book/ai-worker";
+import {
+  createNudgeHandler,
+  createWakeRelayHandler,
+  createWorker,
+  createWorkerServerApi,
+} from "@recipe-book/ai-worker";
 import { fakeRunner, organizeEveryItem } from "@recipe-book/ai/testing";
 import {
   AiRequestStatus,
@@ -28,6 +33,7 @@ import {
   EnqueuedAiRequest,
   StartAiJobResponse,
   testUser,
+  nudgeKey,
 } from "@recipe-book/shared";
 import { afterEach, describe, expect, it } from "vitest";
 import { testTransport } from "../../testing/testTransport.ts";
@@ -507,5 +513,151 @@ describe("workers the server nudges", { timeout: 30_000 }, () => {
     // Heard from a moment ago, so there is no need to ask again
     await status();
     expect(network.nudges).toBe(asked);
+  });
+});
+
+describe("a worker whose machine sleeps", { timeout: 30_000 }, () => {
+  let server: Server | undefined;
+  const stops: (() => Promise<void>)[] = [];
+
+  afterEach(async () => {
+    await Promise.all(stops.splice(0).map((stop) => stop()));
+    await server?.adminDb.close();
+    server = undefined;
+  });
+
+  /**
+   * A server whose only worker is behind a real wake relay. The machine answers once `bootUp` has
+   * run a real worker on it; `wakes` counts what the relay asked of UpSnap.
+   */
+  async function sleeping(options: { can_wake?: boolean } = {}) {
+    const machine: {
+      handler: ((request: Request) => Promise<Response>) | undefined;
+      wakes: number;
+      relay: ((request: Request) => Promise<Response>) | undefined;
+    } = { handler: undefined, wakes: 0, relay: undefined };
+    const setup = await setUp({
+      nudgeFetch: (input, init) =>
+        machine.relay === undefined
+          ? Promise.reject(new Error("Nothing is listening"))
+          : machine.relay(new Request(input, init)),
+    });
+    const at = setup.server;
+    server = at;
+    const made = await createAiWorker(
+      at.adminDb,
+      {
+        name: "attic",
+        models: ["gemma4"],
+        max_concurrency: 1,
+        nudge_url: NUDGE_URL,
+        can_wake: options.can_wake ?? true,
+        wake_timeout_seconds: 60,
+      },
+      at.clock.now,
+    );
+    if (made === undefined) throw new Error("No worker");
+    machine.relay = createWakeRelayHandler({
+      key: nudgeKey(made.secret),
+      targetUrl: NUDGE_URL,
+      wake: () => {
+        machine.wakes += 1;
+        return Promise.resolve();
+      },
+      fetch: (input, init) =>
+        machine.handler === undefined
+          ? Promise.reject(new Error("Asleep"))
+          : machine.handler(new Request(input, init)),
+      now: () => at.clock.now,
+    });
+
+    function bootUp() {
+      const worker = createWorker({
+        api: createWorkerServerApi({
+          url: "http://sync.test",
+          secret: made?.secret ?? "",
+          fetch: (input, init) => Promise.resolve(at.fetch(new Request(input, init))),
+        }),
+        runners: new Map([["gemma4", fakeRunner(organizeEveryItem).runner]]),
+        maxConcurrency: 1,
+        heartbeatMs: 20,
+        claimWaitMs: 1000,
+        nudgeable: true,
+      });
+      const stop = new AbortController();
+      const running = worker.run(stop.signal);
+      stops.push(async () => {
+        stop.abort();
+        await running;
+      });
+      machine.handler = createNudgeHandler({
+        secret: made?.secret ?? "",
+        onNudge: worker.nudge,
+        now: () => at.clock.now,
+      });
+    }
+
+    return { ...setup, server: at, machine, bootUp, worker: made.worker };
+  }
+
+  it("is woken for a request, which waits for it and then runs", async () => {
+    const { server: at, ada, machine, bootUp, worker } = await sleeping();
+    const jobId = await startedJob(at, ada);
+
+    const { request_id } = EnqueuedAiRequest.type.assert(
+      (await submit(at, ada, jobId).expect(202)).body,
+    );
+    expect(machine.wakes).toBe(1);
+    expect(await getAiWorker(at.adminDb, worker.id)).toMatchObject({
+      status: "down",
+      waking_since: at.clock.now,
+      unreachable_since: null,
+    });
+    expect((await poll(at, ada, request_id)).body.state).toBe("queued");
+
+    bootUp();
+    at.clock.now += RENUDGE_MS;
+    for (let i = 0; i < 400; i++) {
+      if ((await poll(at, ada, request_id)).body.state === "done") break;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    expect((await poll(at, ada, request_id)).body.state).toBe("done");
+    expect(await getAiWorker(at.adminDb, worker.id)).toMatchObject({ waking_since: null });
+  });
+
+  it("gives up on a machine that never wakes, and tries again for the next request", async () => {
+    const { server: at, ada, machine } = await sleeping();
+    const jobId = await startedJob(at, ada);
+    const { request_id } = EnqueuedAiRequest.type.assert(
+      (await submit(at, ada, jobId).expect(202)).body,
+    );
+
+    at.clock.now += QUEUE_TIMEOUT_MS + 1;
+    expect((await poll(at, ada, request_id)).body).toMatchObject({
+      state: "failed",
+      reason: "unavailable",
+    });
+    expect(machine.wakes).toBe(1);
+
+    await submit(at, ada, jobId).expect(202);
+    expect(machine.wakes).toBe(2);
+  });
+
+  it("counts as available, and is woken when the app asks", async () => {
+    const { server: at, ada, machine } = await sleeping();
+
+    expect((await asUser(at, ada, "get", "/ai/status")).body).toMatchObject({ available: true });
+    expect(machine.wakes).toBe(1);
+  });
+
+  it("is left asleep when it may not be woken", async () => {
+    const { server: at, ada, machine } = await sleeping({ can_wake: false });
+    const jobId = await startedJob(at, ada);
+
+    expect((await asUser(at, ada, "get", "/ai/status")).body).toMatchObject({ available: false });
+    expect((await submit(at, ada, jobId).expect(503)).body).toMatchObject({
+      reason: "unavailable",
+    });
+    expect(machine.wakes).toBe(0);
   });
 });
