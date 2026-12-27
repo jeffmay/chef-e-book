@@ -3,9 +3,10 @@
 The runbook for running the sync server without a long-lived process. The design and its open
 questions are in [serverless-plan.md](serverless-plan.md).
 
-**No server has been deployed from this yet.** The bundles are built and loaded by the tests and were
-packaged with Netlify's own bundler locally, but no deploy has happened. Work through
-[First deploy](#first-deploy) on a preview site before pointing anyone at it.
+**First deployed in December 2026, to a test pair of sites**, with a Neon database and an AI worker
+behind Tailscale Funnel: linking with a passkey, licensing and AI imports worked. Parts of the
+[checklist](#first-deploy) have not been tried. Work through it on a test site before pointing anyone
+at a new server.
 
 ## The two sites
 
@@ -24,14 +25,13 @@ Netlify's config resolver, not yet by a Netlify build).
 
 ## What runs where
 
-| Path                                                          | Runs as                         |
-| ------------------------------------------------------------- | ------------------------------- |
-| `/sync`, `/books`, `/books/*`                                 | Edge Function `sync`            |
-| `/auth/*`, `/oauth/*`, `/users*`, `/server-user*`, `/ai*`     | Function `api`                  |
-| `/recipes/extract`, `/.well-known/*`, `GET /books/:id/access` | Function `api`                  |
-| `@hourly`                                                     | Scheduled function `sweep`      |
-| every minute, only with `AI_ENGINE=workers`                   | Scheduled function `queueSweep` |
-| everything else                                               | The web app (`_redirects`)      |
+| Path                                                          | Runs as                    |
+| ------------------------------------------------------------- | -------------------------- |
+| `/sync`, `/books`, `/books/*`                                 | Edge Function `sync`       |
+| `/auth/*`, `/oauth/*`, `/users*`, `/server-user*`, `/ai*`     | Function `api`             |
+| `/recipes/extract`, `/.well-known/*`, `GET /books/:id/access` | Function `api`             |
+| `@hourly`                                                     | Scheduled function `sweep` |
+| everything else                                               | The web app (`_redirects`) |
 
 A function answers before the site's pages do, so no function path may be one of the web app's
 pages; `netlify/__tests__/functions.test.ts` checks it.
@@ -53,7 +53,7 @@ declares. Scope them to **Builds and Functions** (and Edge Functions), and give 
 | `CHEFE_BACKEND`          | yes    | `on`. Without it the site is the web app alone                                                                            |
 | `STORAGE_ENGINE`         | yes    | `netlify-blobs`                                                                                                           |
 | `NETLIFY_PROJECT_ID`     | yes    | This site's ID (Site configuration, "Site ID")                                                                            |
-| `DATABASE_URL`           | yes    | `postgres://…`, Postgres 15 or later, the **pooled** connection string                                                    |
+| `DATABASE_URL`           | yes    | `postgres://…` or `postgresql://…`, Postgres 15 or later: the **pooled** address alone, without `psql` or quotes          |
 | `PUBLIC_URL`             | yes    | The site's address, such as `https://recipes.example.com`. Never change it once in use                                    |
 | `CORS_ORIGINS`           | yes    | The same address                                                                                                          |
 | `WEBAUTHN_RP_ID`         | yes    | Its domain, such as `recipes.example.com`. Passkeys are bound to it                                                       |
@@ -92,20 +92,22 @@ other sites need. Check which plan you are on: the older free plan limits functi
 function hours; the newer one spends credits on function time, requests and **each production
 deploy**, and pauses every site when they run out.
 
-| What                           | A month, roughly                                                  |
-| ------------------------------ | ----------------------------------------------------------------- |
-| The hourly sweep               | 720 function calls                                                |
-| The queue job (`workers` only) | 43,000 function calls                                             |
-| **One AI worker left running** | 650,000 function calls and 720 function-hours, beyond a free plan |
+| What                          | A month, roughly                                                  |
+| ----------------------------- | ----------------------------------------------------------------- |
+| The hourly sweep              | 720 function calls                                                |
+| An idle AI worker, **nudged** | 720 function calls                                                |
+| An idle AI worker, polling    | 650,000 function calls and 720 function-hours, beyond a free plan |
 
-An idle worker sends a heartbeat every 5 s, and its wait for work keeps a function running the
-whole time. **Start it when you want AI and stop it afterwards**, or raise
-`WORKER_HEARTBEAT_MS` to 20000 (it must stay under 30 s), which leaves about 100 function-hours
-as the limit. Making an idle worker cheap needs a change to how it asks for work.
+**Give every AI worker a nudge address** ([ai-worker.md](ai-worker.md#idle-workers-and-the-nudge)).
+A worker without one sends a heartbeat every 5 s, and its wait for work keeps a function running
+the whole time: then start it only while you want AI.
 
-The database: with `AI_ENGINE=none` it is woken once an hour. With `workers` the every-minute job
-keeps it awake all month, which is more than some free plans give (Neon's free 100 CU-hours are
-about 400 hours of its smallest size).
+While a request is being answered, the app asks for it every second, and a nudged worker claims and
+heartbeats as a polling one does: that is paid for only when someone uses AI.
+
+The database is woken by the hourly sweep, by the hourly check-in of each nudged worker, and when
+someone uses the server. An idle polling worker keeps it awake all month, which is more than some
+free plans give (Neon's free 100 CU-hours are about 400 hours of its smallest size).
 
 ## Previews and branch deploys
 
@@ -126,21 +128,32 @@ the database back.
 ## First deploy
 
 1. Make the Postgres database. Copy its pooled connection string.
-2. On the app site, check the base and package directories are empty, and set the variables above.
-3. Deploy. The log should say `Building the app site's functions (a production build)` and then
+2. On the app site, check the base directory is empty (a package directory of `packages/web` is
+   fine), and set the variables above. To try the server first, make a **new project** for it, not
+   a branch of the live one (see [Previews](#previews-and-branch-deploys)).
+3. Deploy. A changed variable takes effect only at the next deploy (**Deploys, Trigger deploy**).
+   The log should say `Building the app site's functions (a production build)` and then
    `Migrated: …`.
-4. Make the second site from the same repository, with package directory `netlify/console`, set
-   its variables, and deploy it.
-5. Make the first admin from your laptop, against the hosted data: put `STORAGE_ENGINE`,
-   `NETLIFY_PROJECT_ID`, `NETLIFY_BLOBS_TOKEN`, `DATABASE_URL` and `ADMIN_PUBLIC_URL` in the
-   environment, then run `npm run admin:setup`.
+4. Make the second site from the same repository. The import form has no package directory field:
+   leave the build command, publish and functions directories empty, create the site, then set
+   **Package directory** to `netlify/console` under its build settings and deploy again. Set its
+   variables. Make the token under **User settings, Applications, Personal access tokens**, with an
+   expiry date; the console stops working when it expires.
+5. Make the first admin from your laptop, against the hosted data. This asks for the two secrets
+   without putting them in your shell history (zsh):
+
+   ```bash
+   (read -rs "db?Database address: "; echo; read -rs "tok?Netlify token: "; echo; DATABASE_URL="$db" NETLIFY_BLOBS_TOKEN="$tok" STORAGE_ENGINE=netlify-blobs NETLIFY_PROJECT_ID=<app site ID> ADMIN_PUBLIC_URL=https://<console> npm run admin:setup)
+   ```
+
 6. In the console, add an AI worker, and start it next to your model
-   ([ai-worker.md](ai-worker.md)) with `WORKER_SERVER_URL` set to the app's address.
+   ([ai-worker.md](ai-worker.md)) with `WORKER_SERVER_URL` set to the app's address. Give it a
+   [nudge address](ai-worker.md#idle-workers-and-the-nudge), so it costs nothing while idle.
 
-Then check, because none of it has been seen on Netlify:
+Then check (ticked: seen working on Netlify):
 
-- [ ] `https://<app>/.well-known/oauth-authorization-server` answers JSON.
-- [ ] Reloading a recipe's page shows the app, not a 404.
+- [x] `https://<app>/.well-known/oauth-authorization-server` answers JSON.
+- [x] Reloading a recipe's page shows the app, not a 404.
 - [ ] Link a server from the app with a new passkey, then sign in on a second browser.
 - [ ] Put a book on the server and sync it between the two. If the edge function fails or runs
       over its 50 ms of CPU on large books (function logs, `SERVER_TIMING=1`), set
@@ -148,11 +161,24 @@ Then check, because none of it has been seen on Netlify:
 - [ ] `GET /books/:id/access` lists members (it is the one `/books` path the `api` function takes).
 - [ ] Sign in to the console and see that its pages are styled. Failed logins lock by username
       (5) and by address (20): from two networks, check one address does not lock out the other.
-- [ ] Both scheduled functions run (Functions, logs). Netlify's docs do not say whether
-      `* * * * *` is allowed.
-- [ ] Organize ingredients with a worker running. The worker's claim waits up to 20 s by default
-      (`WORKER_CLAIM_WAIT_MS`); lower it if the function is cut off first.
+- [x] The hourly `sweep` function runs (Functions, logs).
+- [ ] With the nudged worker idle, the `api` function's log stays quiet. Then organize ingredients:
+      the request reaches the worker, and the console shows it as idle again afterwards.
+- [ ] Stop the worker and ask again: the app says no worker is running within a few seconds.
 - [ ] Pause and stop a running AI job from the console.
+
+## Logs
+
+From the repository's folder, with the site's ID:
+
+```bash
+NETLIFY_SITE_ID=<site ID> netlify logs --follow --filter @recipe-book/web
+```
+
+It shows the functions and the edge function. Until email is sent some other way, the code that
+verifies a contact is in these logs (`Verification code for …`, good for 10 minutes). The database
+library warns about `sslmode=require`; ending `DATABASE_URL` with `sslmode=verify-full` instead
+keeps the same check without the warning.
 
 ## Going back
 

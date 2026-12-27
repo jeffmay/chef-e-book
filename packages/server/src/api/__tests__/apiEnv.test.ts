@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
-import { openApiAppFromEnv, runQueueSweepFromEnv, runSweepFromEnv } from "../apiEnv.ts";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { openApiAppFromEnv, runSweepFromEnv } from "../apiEnv.ts";
 
 vi.mock("@netlify/blobs", async () => {
   const { FakeBlobs } = await import("../../testing/fakeBlobs.ts");
@@ -14,6 +14,22 @@ const GOOD = {
   CORS_ORIGINS: "https://app.example.com",
 } as const;
 
+describe("importing the functions' code", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  });
+
+  it("reads no settings, so a build that needs none cannot fail on one", async () => {
+    vi.stubEnv("DATABASE_URL", "psql 'postgresql://user@db.example.com/chefe'");
+    vi.resetModules();
+
+    await expect(import("../apiEnv.ts")).resolves.toBeDefined();
+    await expect(import("../../netlify/build.ts")).resolves.toBeDefined();
+    await expect(import("../../storage/index.ts")).resolves.toBeDefined();
+  });
+});
+
 describe("a function's settings", () => {
   it.each([
     [{ ...GOOD, STORAGE_ENGINE: "local-file" }, "STORAGE_ENGINE=netlify-blobs"],
@@ -23,7 +39,6 @@ describe("a function's settings", () => {
   ])("refuse a setup that would not work across instances: %#", async (env, message) => {
     await expect(openApiAppFromEnv(env)).rejects.toThrow(message);
     await expect(runSweepFromEnv(env)).rejects.toThrow(message);
-    await expect(runQueueSweepFromEnv(env)).rejects.toThrow(message);
   });
 
   it("refuse an invalid value with arktype's reason", async () => {

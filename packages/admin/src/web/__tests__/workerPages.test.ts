@@ -3,7 +3,12 @@ import { type } from "arktype";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { readRows } from "../../db/rows.ts";
 import { consoleKit, type ConsoleKit } from "../../testing/consoleKit.ts";
-import { authenticateAiWorker, listAiWorkers } from "../../workers/aiWorkers.ts";
+import {
+  authenticateAiWorker,
+  listAiWorkers,
+  markWorkerUnreachable,
+  recordWorkerHeartbeat,
+} from "../../workers/aiWorkers.ts";
 
 const AuditAction = Companion("AuditAction", type({ action: "string", detail: "object" }));
 
@@ -73,6 +78,47 @@ describe("the AI worker pages", () => {
 
     const mo = await kit.login("mo");
     await mo.get("/workers").expect(404);
+  });
+
+  it("keeps an https nudge address, and says when a worker is idle or unreachable", async () => {
+    const root = await kit.login("root");
+    const url = "https://attic.example.ts.net/";
+    await root.post("/workers", { ...FORM, nudge_url: "http://attic.local:8787/" }).expect(400);
+    await root.post("/workers", { ...FORM, nudge_url: "not an address" }).expect(400);
+    await root.post("/workers", { ...FORM, nudge_url: url }).expect(200);
+    const [worker] = await listAiWorkers(kit.db);
+    if (worker === undefined) throw new Error("No worker");
+    expect(worker.nudge_url).toBe(url);
+    const list = async () => (await root.get("/workers").expect(200)).text;
+    expect(await list()).toContain(">down</span>");
+
+    const at = 1_000;
+    // Its one heartbeat is long past: down as far as heartbeats go, which for this one is idle
+    await recordWorkerHeartbeat(kit.db, worker.id, [], at);
+    expect(await list()).toContain(">idle</span>");
+
+    await markWorkerUnreachable(kit.db, worker.id, at + 60_000, at + 1);
+    expect(await list()).toContain(">unreachable</span>");
+    expect((await root.get(`/workers/${worker.id}`).expect(200)).text).toContain(
+      "Nudges unanswered since",
+    );
+
+    await root.post(`/workers/${worker.id}`, { ...FORM, nudge_url: "  " }).expect(303);
+    expect((await listAiWorkers(kit.db))[0]).toMatchObject({
+      nudge_url: null,
+      unreachable_since: null,
+    });
+  });
+
+  it("shows a worker down once its heartbeats have stopped, with nothing running on a timer", async () => {
+    const root = await kit.login("root");
+    await root.post("/workers", FORM).expect(200);
+    const [worker] = await listAiWorkers(kit.db);
+    if (worker === undefined) throw new Error("No worker");
+    await recordWorkerHeartbeat(kit.db, worker.id, [], 1_000);
+
+    expect((await root.get("/workers").expect(200)).text).toContain(">down</span>");
+    expect((await listAiWorkers(kit.db))[0]?.status).toBe("down");
   });
 
   it("edits a worker", async () => {

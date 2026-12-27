@@ -86,5 +86,3 @@ export type ServerConfig = typeof ServerConfig.infer;
 export function parseServerConfig(env: Readonly<Record<string, string | undefined>>): ServerConfig {
   return ServerConfig.assert(env);
 }
-
-export default parseServerConfig(process.env);

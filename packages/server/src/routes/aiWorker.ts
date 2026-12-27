@@ -65,7 +65,7 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
  * - `POST /claim` waits up to `wait_ms` (at most 25 s) for a request the worker can run: 200 with
  *   the request, or 204. The wait ends when the worker goes away.
  * - `POST /heartbeat` marks the worker up, notes the models it holds, renews the leases of the
- *   requests it says it runs, and names those it should stop.
+ *   requests it says it runs, names those it should stop, and says whether the server nudges it.
  * - `POST /requests/:id/answer` and `POST /requests/:id/release`.
  */
 export function createAiWorkerRoutes(options: AiWorkerRoutesOptions): Hono<WorkerEnv> {
@@ -141,7 +141,10 @@ export function createAiWorkerRoutes(options: AiWorkerRoutesOptions): Hono<Worke
     const cancel = await renewAiRequests(db, worker.id, running, at, leaseMs);
     // An id that was not even an id is also something this worker does not hold
     const unknown = read.body.running.filter((id) => !running.some((known) => known === id));
-    const reply: HeartbeatResponse = { cancel: [...cancel, ...unknown] };
+    const reply: HeartbeatResponse = {
+      cancel: [...cancel, ...unknown],
+      nudged: worker.nudge_url !== null,
+    };
     return c.json(reply);
   });
 

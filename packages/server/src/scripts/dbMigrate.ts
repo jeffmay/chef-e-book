@@ -1,5 +1,5 @@
 import { migrate, openDb } from "@recipe-book/admin";
-import config from "../config.ts";
+import config from "../envConfig.ts";
 
 /**
  * Brings the admin database (`DATABASE_URL`) up to date and exits. A deployment runs this before

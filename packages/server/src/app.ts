@@ -59,6 +59,8 @@ export type AppDependencies = {
   adminDb?: Db;
   /** Sends verification codes. Without it, as `CONTACT_DELIVERY` says. */
   contactDelivery?: ContactDelivery;
+  /** How AI workers are nudged; the global `fetch` by default. */
+  nudgeFetch?: typeof fetch;
 };
 
 /**
@@ -94,7 +96,12 @@ export function createApp(deps: AppDependencies): {
   // With AI_ENGINE=workers requests are queued, not run here, so the "runner" only reports on them
   const queued = deps.config.AI_ENGINE === "workers" && adminDb !== undefined;
   const aiRunner = queued
-    ? createQueueRunner({ db: adminDb, model: deps.config.OLLAMA_MODEL, now: auth.now })
+    ? createQueueRunner({
+        db: adminDb,
+        model: deps.config.OLLAMA_MODEL,
+        now: auth.now,
+        nudgeFetch: deps.nudgeFetch,
+      })
     : deps.aiRunner;
   const aiJobs = new AiJobRegistry(aiRunner);
   const app = createHttpApp({
@@ -135,6 +142,7 @@ export function createApp(deps: AppDependencies): {
                 requireLicense: deps.config.AI_REQUIRE_LICENSE,
                 queued,
                 now: auth.now,
+                nudgeFetch: deps.nudgeFetch,
               },
         ),
       );
