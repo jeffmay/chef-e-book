@@ -1,6 +1,9 @@
 import { readFile } from "node:fs/promises";
-import express, { type Express, type NextFunction, type Request, type Response } from "express";
+import { Hono } from "hono";
+import { etag } from "hono/etag";
 import { type AdminAppDependencies, createRequireAdmin } from "./adminRequest.ts";
+import { clientAddressBehind } from "./clientAddress.ts";
+import { type AdminEnv, adminExchange, adminMiddleware } from "./http.ts";
 import { errorPage } from "./layout.ts";
 import { createAdminPagesRouter } from "./pages/adminPages.ts";
 import { createBookUserPagesRouter } from "./pages/bookUserPages.ts";
@@ -12,64 +15,74 @@ import { createLoginRouter } from "./pages/loginPages.ts";
 
 export type { AdminAppDependencies } from "./adminRequest.ts";
 
+/** The console as a web-standard app: `app.fetch(request)`. */
+export type AdminApp = Hono<AdminEnv>;
+
 const STYLESHEET = new URL("./admin.css", import.meta.url);
 
 /** A proxy on the same machine, such as one that ends TLS in front of the console. */
 export const DEFAULT_TRUST_PROXY = "loopback";
 
+/** What every answer carries. */
+const SECURITY_HEADERS = {
+  "Content-Security-Policy":
+    "default-src 'none'; style-src 'self'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+  "X-Content-Type-Options": "nosniff",
+  // Setup links carry a token, so the address never goes to another site. Not "no-referrer":
+  // under it browsers post forms with `Origin: null`, which allowChange refuses
+  "Referrer-Policy": "same-origin",
+  "Cache-Control": "no-store",
+} as const;
+
 /**
- * The admin console, served on its own port (`ADMIN_PORT`) beside the sync server: server-rendered
- * pages and plain forms, no script. Every page but login and setup needs a console session.
+ * The admin console: server-rendered pages and plain forms, no script. Every page but login and
+ * setup needs a console session. It is a web-standard Hono app (`app.fetch(request)`), served on its
+ * own port (`ADMIN_PORT`) beside the sync server or as a Netlify function.
  */
-export function createAdminApp(deps: AdminAppDependencies): Express {
-  const app = express();
-  app.disable("x-powered-by");
-  app.set("trust proxy", deps.trustProxy ?? DEFAULT_TRUST_PROXY);
-  const stylesheet = readFile(STYLESHEET, "utf8");
+export function createAdminApp(deps: AdminAppDependencies): AdminApp {
+  const app = new Hono<AdminEnv>({ strict: false });
+  // Read on the first request, so a bundle that moved the file fails that page, not the whole app
+  let stylesheet: Promise<string> | undefined;
+  const clientAddress =
+    deps.clientAddress ?? clientAddressBehind(deps.trustProxy ?? DEFAULT_TRUST_PROXY);
 
-  app.use((_req: Request, res: Response, next: NextFunction) => {
-    res.set({
-      "Content-Security-Policy":
-        "default-src 'none'; style-src 'self'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
-      "X-Content-Type-Options": "nosniff",
-      // Setup links carry a token, so the address never goes to another site. Not "no-referrer":
-      // under it browsers post forms with `Origin: null`, which allowChange refuses
-      "Referrer-Policy": "same-origin",
-      "Cache-Control": "no-store",
-    });
-    next();
-  });
-  app.use(express.urlencoded({ extended: false, limit: "64kb" }));
+  app.use(adminExchange(clientAddress, SECURITY_HEADERS));
 
-  app.get("/healthz", async (_req: Request, res: Response) => {
+  app.get("/healthz", async (c) => {
     await deps.db.query("SELECT 1");
-    res.json({ ok: true });
+    return c.json({ ok: true }, 200, SECURITY_HEADERS);
   });
-  app.get("/assets/admin.css", async (_req: Request, res: Response) => {
-    res
-      .type("text/css")
-      // Asked for again each time (answered 304 by its ETag), so a new build's styles show at once
-      .set("Cache-Control", "no-cache")
-      .send(await stylesheet);
-  });
-
-  app.use(createLoginRouter(deps));
-  app.use(
-    createRequireAdmin(deps),
-    createAdminPagesRouter(deps),
-    createBookUserPagesRouter(deps),
-    createServerUserPagesRouter(deps),
-    createGroupPagesRouter(deps),
-    createLicensePagesRouter(deps),
-    createJobPagesRouter(deps),
+  // Asked for again each time (answered 304 by its ETag), so a new build's styles show at once
+  app.get("/assets/admin.css", etag(), async (c) =>
+    c.body(await (stylesheet ??= readFile(STYLESHEET, "utf8")), 200, {
+      ...SECURITY_HEADERS,
+      "Content-Type": "text/css; charset=utf-8",
+      "Cache-Control": "no-cache",
+    }),
   );
 
-  app.use((_req: Request, res: Response) => {
+  app.route("/", createLoginRouter(deps).hono);
+  app.use(adminMiddleware(createRequireAdmin(deps)));
+  app.route("/", createAdminPagesRouter(deps).hono);
+  app.route("/", createBookUserPagesRouter(deps).hono);
+  app.route("/", createServerUserPagesRouter(deps).hono);
+  app.route("/", createGroupPagesRouter(deps).hono);
+  app.route("/", createLicensePagesRouter(deps).hono);
+  app.route("/", createJobPagesRouter(deps).hono);
+
+  app.notFound((c) => {
+    const { res } = c.get("exchange");
     res.status(404).send(errorPage("Not found", "There is no such page."));
+    return res.finish();
   });
-  app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
+  app.onError((error, c) => {
     console.error("Admin console error:", error);
-    res.status(500).send(errorPage("Something went wrong", "The server could not do that."));
+    // The exchange may not exist if the error came before it was made
+    return c.html(
+      errorPage("Something went wrong", "The server could not do that."),
+      500,
+      SECURITY_HEADERS,
+    );
   });
   return app;
 }

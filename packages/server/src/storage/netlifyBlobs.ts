@@ -21,12 +21,24 @@ export class NetlifyBlobStore implements DocumentStore {
   private readonly storeName: string;
   private readonly keyPrefix: string;
   private readonly blobs: RawBlobs | undefined;
+  private readonly token: string | undefined;
 
-  constructor(siteId: string, storeName = "recipe-books", keyPrefix = "book-", blobs?: RawBlobs) {
+  /**
+   * `blobs` replaces the real store (tests). `token` is for code running outside the site's own
+   * runtime (see `blobsTokenFrom`); inside it the platform supplies access.
+   */
+  constructor(
+    siteId: string,
+    storeName = "recipe-books",
+    keyPrefix = "book-",
+    blobs?: RawBlobs,
+    token?: string,
+  ) {
     this.siteId = siteId;
     this.storeName = storeName;
     this.keyPrefix = keyPrefix;
     this.blobs = blobs;
+    this.token = token;
   }
 
   private store(): RawBlobs {
@@ -35,6 +47,7 @@ export class NetlifyBlobStore implements DocumentStore {
       getStore({
         siteID: this.siteId,
         name: this.storeName,
+        ...(this.token !== undefined ? { token: this.token } : {}),
       })
     );
   }

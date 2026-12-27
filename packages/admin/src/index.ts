@@ -42,6 +42,7 @@ export {
 export * from "./serverUsers/groups.ts";
 export * from "./serverUsers/setupTokens.ts";
 export {
+  type AdminApp,
   type AdminAppDependencies,
   createAdminApp,
   DEFAULT_TRUST_PROXY,

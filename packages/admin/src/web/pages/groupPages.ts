@@ -1,7 +1,7 @@
 import type { ContactKind } from "@recipe-book/shared";
 import { Companion, Username } from "@recipe-book/shared";
 import { type } from "arktype";
-import { type Request, type Response, Router } from "express";
+import { type AdminRequest, type AdminResponse, adminRouter, type AdminRouter } from "../http.ts";
 import { recordAudit } from "../../audit/auditLog.ts";
 import { normalizeContact, serverUsersWithContact } from "../../contacts/contacts.ts";
 import {
@@ -86,15 +86,12 @@ async function findMember(q: Queryable, text: string): Promise<ServerUser | unde
 }
 
 /** `/groups`: server users who share licenses and AI usage, such as a family. */
-export function createGroupPagesRouter(deps: AdminAppDependencies): Router {
-  const router = Router();
+export function createGroupPagesRouter(deps: AdminAppDependencies): AdminRouter {
+  const router = adminRouter();
   const now = deps.now ?? Date.now;
 
-  async function loadGroup(
-    req: Request<{ id: string }>,
-    res: Response,
-  ): Promise<GroupRow | undefined> {
-    const id = GroupId.type(req.params.id);
+  async function loadGroup(req: AdminRequest, res: AdminResponse): Promise<GroupRow | undefined> {
+    const id = GroupId.type(req.params["id"]);
     const group = id instanceof type.errors ? undefined : await getGroup(deps.db, id);
     if (
       group === undefined ||
@@ -106,7 +103,7 @@ export function createGroupPagesRouter(deps: AdminAppDependencies): Router {
     return group;
   }
 
-  router.get("/groups", async (req: Request, res: Response) => {
+  router.get("/groups", async (req: AdminRequest, res: AdminResponse) => {
     const context = adminOf(req);
     const groups = (await listGroups(deps.db)).filter((group) =>
       can(context.grants, "view_identity", { kind: "group", id: group.id }),
@@ -160,7 +157,7 @@ export function createGroupPagesRouter(deps: AdminAppDependencies): Router {
     );
   });
 
-  router.post("/groups", async (req: Request, res: Response) => {
+  router.post("/groups", async (req: AdminRequest, res: AdminResponse) => {
     const context = adminOf(req);
     if (!allowChange(req, res, deps, context)) return;
     const form = readForm(req, res, NewGroupForm);
@@ -199,7 +196,7 @@ export function createGroupPagesRouter(deps: AdminAppDependencies): Router {
     res.redirect(303, `/groups/${group.id}`);
   });
 
-  router.get("/groups/:id", async (req: Request<{ id: string }>, res: Response) => {
+  router.get("/groups/:id", async (req: AdminRequest, res: AdminResponse) => {
     const context = adminOf(req);
     const group = await loadGroup(req, res);
     if (group === undefined) return;
@@ -373,7 +370,7 @@ export function createGroupPagesRouter(deps: AdminAppDependencies): Router {
     );
   });
 
-  router.post("/groups/:id/assign-license", async (req: Request<{ id: string }>, res: Response) => {
+  router.post("/groups/:id/assign-license", async (req: AdminRequest, res: AdminResponse) => {
     const context = adminOf(req);
     if (!allowChange(req, res, deps, context)) return;
     const form = readForm(req, res, AssignLicenseForm);
@@ -417,7 +414,7 @@ export function createGroupPagesRouter(deps: AdminAppDependencies): Router {
     res.redirect(303, `/groups/${group.id}`);
   });
 
-  router.post("/groups/:id/end-license", async (req: Request<{ id: string }>, res: Response) => {
+  router.post("/groups/:id/end-license", async (req: AdminRequest, res: AdminResponse) => {
     const context = adminOf(req);
     if (!allowChange(req, res, deps, context)) return;
     const form = readForm(req, res, EndLicenseForm);
@@ -449,7 +446,7 @@ export function createGroupPagesRouter(deps: AdminAppDependencies): Router {
     res.redirect(303, `/groups/${group.id}`);
   });
 
-  router.post("/groups/:id/add-member", async (req: Request<{ id: string }>, res: Response) => {
+  router.post("/groups/:id/add-member", async (req: AdminRequest, res: AdminResponse) => {
     const context = adminOf(req);
     if (!allowChange(req, res, deps, context)) return;
     const form = readForm(req, res, AddMemberForm);
@@ -482,7 +479,7 @@ export function createGroupPagesRouter(deps: AdminAppDependencies): Router {
     res.redirect(303, `/groups/${group.id}`);
   });
 
-  router.post("/groups/:id/remove-member", async (req: Request<{ id: string }>, res: Response) => {
+  router.post("/groups/:id/remove-member", async (req: AdminRequest, res: AdminResponse) => {
     const context = adminOf(req);
     if (!allowChange(req, res, deps, context)) return;
     const form = readForm(req, res, RemoveMemberForm);
