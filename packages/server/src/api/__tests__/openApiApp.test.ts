@@ -3,7 +3,7 @@ import { testUser } from "@recipe-book/shared";
 import { type } from "arktype";
 import { afterEach, describe, expect, it } from "vitest";
 import * as Y from "yjs";
-import { createDisabledRunner } from "../../ai/aiRunner.ts";
+import { createDisabledRunner } from "@recipe-book/ai";
 import { createVerifyKeyReader } from "../../auth/verifyKeys.ts";
 import { parseServerConfig } from "../../config.ts";
 import { createSyncApp } from "../../edge/createSyncApp.ts";

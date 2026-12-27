@@ -1,9 +1,25 @@
 import { BookUserId, fixedId } from "@recipe-book/shared";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createAiJob, deleteAiJobResults, sweepAiJobs } from "../../jobs/aiJobs.ts";
+import {
+  aiJobSteps,
+  applyAiJobEvent,
+  createAiJob,
+  deleteAiJobResults,
+  getAiJob,
+  sweepAiJobs,
+} from "../../jobs/aiJobs.ts";
 import { MIGRATED_ADAPTERS, type TestDb } from "../../testing/testDb.ts";
 import { AiJobId, AiWorkerId } from "../../types/ids.ts";
-import { enqueueAiRequest, getAiRequest, listAiRequestsOfJob, queueDepth } from "../aiRequests.ts";
+import {
+  claimAiRequest,
+  completeAiRequest,
+  enqueueAiRequest,
+  getAiRequest,
+  listAiRequestsOfJob,
+  queueDepth,
+  releaseAiRequest,
+  renewAiRequests,
+} from "../aiRequests.ts";
 import {
   authenticateAiWorker,
   createAiWorker,
@@ -289,6 +305,291 @@ describe.each(MIGRATED_ADAPTERS)("AI workers and the queue ($adapter)", ({ open 
         payload: { secret: "recipe" },
         answer: { parents: [] },
       });
+    });
+  });
+
+  describe("claiming", () => {
+    const LEASE = 60_000;
+
+    async function queue(
+      jobId: Awaited<ReturnType<typeof newJob>>,
+      options: {
+        model?: string;
+        preferred?: Awaited<ReturnType<typeof newWorker>>["worker"];
+        at?: number;
+      } = {},
+    ) {
+      return enqueueAiRequest(
+        test.db,
+        {
+          job_id: jobId,
+          kind: "organize_ingredients",
+          payload: { items: [] },
+          model: options.model ?? "gemma4",
+          preferred_worker_id: options.preferred?.id,
+        },
+        options.at ?? NOW,
+      );
+    }
+
+    it("hands the oldest queued request to a worker that serves its model, once, with a lease", async () => {
+      const { worker } = await newWorker();
+      const jobId = await newJob();
+      const first = await queue(jobId, { at: NOW });
+      const second = await queue(jobId, { at: NOW + 1 });
+
+      const claimed = await claimAiRequest(test.db, worker, NOW + 10, LEASE);
+
+      expect(claimed).toMatchObject({
+        id: first.id,
+        state: "running",
+        claimed_by: worker.id,
+        lease_expires_at: NOW + 10 + LEASE,
+        attempts: 1,
+      });
+      expect((await getAiRequest(test.db, second.id))?.state).toBe("queued");
+    });
+
+    it("leaves a request that needs a model the worker lacks, or another worker's, or a paused job's", async () => {
+      const { worker } = await newWorker("attic");
+      const other = (await newWorker("cellar")).worker;
+      const jobId = await newJob();
+      await queue(jobId, { model: "unknown" });
+      await queue(jobId, { preferred: other });
+      const pausedJob = await newJob();
+      await queue(pausedJob);
+      await applyAiJobEvent(test.db, pausedJob, "pause", NOW);
+
+      expect(await claimAiRequest(test.db, worker, NOW + 1)).toBeUndefined();
+      // The preferred worker gets its own
+      expect((await claimAiRequest(test.db, other, NOW + 1))?.preferred_worker_id).toBe(other.id);
+    });
+
+    it("gives a worker no more than it may run at once, and again once one is done", async () => {
+      const { worker } = await newWorker();
+      const jobId = await newJob();
+      await queue(jobId);
+      await queue(jobId);
+      await queue(jobId);
+
+      const one = await claimAiRequest(test.db, worker, NOW);
+      const two = await claimAiRequest(test.db, worker, NOW);
+      expect(await claimAiRequest(test.db, worker, NOW)).toBeUndefined();
+
+      if (one === undefined || two === undefined) throw new Error("No claims");
+      await completeAiRequest(test.db, one.id, worker.id, { answer: {} }, [], NOW + 1);
+      expect((await claimAiRequest(test.db, worker, NOW + 2))?.id).not.toBe(two.id);
+    });
+
+    it("gives each request to exactly one of several workers claiming at once", async () => {
+      const workers = await Promise.all(
+        ["a", "b", "c", "d"].map(async (name) => (await newWorker(name)).worker),
+      );
+      const jobId = await newJob();
+      for (let i = 0; i < 3; i++) await queue(jobId, { at: NOW + i });
+
+      const claims = await Promise.all(
+        workers.map((worker) => claimAiRequest(test.db, worker, NOW + 10)),
+      );
+
+      const ids = claims.flatMap((claim) => (claim === undefined ? [] : [claim.id]));
+      expect(ids).toHaveLength(3);
+      expect(new Set(ids).size).toBe(3);
+    });
+
+    it("renews the leases of what a worker holds and says to stop what it does not", async () => {
+      const { worker } = await newWorker();
+      const jobId = await newJob();
+      await queue(jobId);
+      const held = await claimAiRequest(test.db, worker, NOW, LEASE);
+      if (held === undefined) throw new Error("No claim");
+      const stranger = await queue(jobId);
+
+      const cancel = await renewAiRequests(
+        test.db,
+        worker.id,
+        [held.id, stranger.id],
+        NOW + 30_000,
+        LEASE,
+      );
+
+      expect(cancel).toEqual([stranger.id]);
+      expect((await getAiRequest(test.db, held.id))?.lease_expires_at).toBe(NOW + 30_000 + LEASE);
+      expect(await renewAiRequests(test.db, worker.id, [], NOW)).toEqual([]);
+    });
+
+    it("puts a paused job's request back in the queue and fails a stopped job's", async () => {
+      const { worker } = await newWorker();
+      const pausedJob = await newJob();
+      const stoppedJob = await newJob();
+      await queue(pausedJob, { at: NOW });
+      await queue(stoppedJob, { at: NOW + 1 });
+      const paused = await claimAiRequest(test.db, worker, NOW + 2);
+      const stopped = await claimAiRequest(test.db, worker, NOW + 2);
+      if (paused === undefined || stopped === undefined) throw new Error("No claims");
+      await applyAiJobEvent(test.db, pausedJob, "pause", NOW + 3);
+      await applyAiJobEvent(test.db, stoppedJob, "stop", NOW + 3);
+
+      const cancel = await renewAiRequests(test.db, worker.id, [paused.id, stopped.id], NOW + 4);
+
+      expect(new Set(cancel)).toEqual(new Set([paused.id, stopped.id]));
+      expect(await getAiRequest(test.db, paused.id)).toMatchObject({
+        state: "queued",
+        claimed_by: null,
+        lease_expires_at: null,
+      });
+      expect(await getAiRequest(test.db, stopped.id)).toMatchObject({
+        state: "failed",
+        error_reason: "stopped",
+        finished_at: NOW + 4,
+      });
+      // Resuming the job lets the paused request be claimed again
+      await applyAiJobEvent(test.db, pausedJob, "resume", NOW + 5);
+      expect((await claimAiRequest(test.db, worker, NOW + 6))?.id).toBe(paused.id);
+    });
+
+    it("takes the first answer, records its steps against the job and settles the tokens", async () => {
+      const { worker } = await newWorker();
+      const jobId = await newJob();
+      await queue(jobId);
+      const claimed = await claimAiRequest(test.db, worker, NOW);
+      if (claimed === undefined) throw new Error("No claim");
+      const step = {
+        model: "gemma4",
+        system: "S",
+        prompt: "P",
+        answer: "{}",
+        total_ms: 1200.4,
+        prompt_tokens: 50,
+        answer_tokens: 7,
+        started_at: NOW + 1,
+        finished_at: NOW + 2,
+      };
+
+      expect(
+        await completeAiRequest(
+          test.db,
+          claimed.id,
+          worker.id,
+          { answer: { parents: [] } },
+          [step, step],
+          NOW + 3,
+        ),
+      ).toBe(true);
+      expect(
+        await completeAiRequest(
+          test.db,
+          claimed.id,
+          worker.id,
+          { error_reason: "timeout" },
+          [step],
+          NOW + 4,
+        ),
+      ).toBe(false);
+
+      expect(await getAiRequest(test.db, claimed.id)).toMatchObject({
+        state: "done",
+        answer: { parents: [] },
+        lease_expires_at: null,
+        finished_at: NOW + 3,
+      });
+      expect(await getAiJob(test.db, jobId)).toMatchObject({
+        prompt_tokens: 100,
+        answer_tokens: 14,
+      });
+      const steps = await aiJobSteps(test.db, jobId);
+      expect(steps).toHaveLength(2);
+      expect(steps[0]).toMatchObject({ system: "S", prompt: "P", total_ms: 1200, answer: "{}" });
+      const linked = await test.db.query(
+        "SELECT count(*) AS n FROM ai_job_steps WHERE request_id = $1",
+        [claimed.id],
+      );
+      expect(JSON.stringify(linked.rows)).toContain("2");
+    });
+
+    it("fails a request with the reason, and refuses an answer from a worker that does not hold it", async () => {
+      const { worker } = await newWorker("attic");
+      const other = (await newWorker("cellar")).worker;
+      const jobId = await newJob();
+      await queue(jobId);
+      const claimed = await claimAiRequest(test.db, worker, NOW);
+      if (claimed === undefined) throw new Error("No claim");
+
+      expect(await completeAiRequest(test.db, claimed.id, other.id, { answer: {} }, [], NOW)).toBe(
+        false,
+      );
+      expect(
+        await completeAiRequest(
+          test.db,
+          claimed.id,
+          worker.id,
+          { error_reason: "unavailable" },
+          [],
+          NOW + 1,
+        ),
+      ).toBe(true);
+
+      expect(await getAiRequest(test.db, claimed.id)).toMatchObject({
+        state: "failed",
+        error_reason: "unavailable",
+        answer: null,
+      });
+    });
+
+    it("keeps no text for a job whose results were deleted", async () => {
+      const { worker } = await newWorker();
+      const jobId = await newJob();
+      await queue(jobId);
+      const claimed = await claimAiRequest(test.db, worker, NOW);
+      if (claimed === undefined) throw new Error("No claim");
+      await deleteAiJobResults(test.db, jobId, NOW + 1);
+
+      await completeAiRequest(
+        test.db,
+        claimed.id,
+        worker.id,
+        { answer: {} },
+        [
+          {
+            model: "m",
+            system: "S",
+            prompt: "P",
+            answer: "A",
+            prompt_tokens: 3,
+            answer_tokens: 1,
+            started_at: NOW,
+            finished_at: NOW + 2,
+          },
+        ],
+        NOW + 2,
+      );
+
+      expect((await aiJobSteps(test.db, jobId))[0]).toMatchObject({
+        system: null,
+        prompt: null,
+        answer: null,
+        prompt_tokens: 3,
+      });
+    });
+
+    it("lets a worker give a request back, only if it holds it", async () => {
+      const { worker } = await newWorker("attic");
+      const other = (await newWorker("cellar")).worker;
+      const jobId = await newJob();
+      await queue(jobId);
+      const claimed = await claimAiRequest(test.db, worker, NOW);
+      if (claimed === undefined) throw new Error("No claim");
+
+      expect(await releaseAiRequest(test.db, claimed.id, other.id, NOW + 1)).toBe(false);
+      expect(await releaseAiRequest(test.db, claimed.id, worker.id, NOW + 1)).toBe(true);
+      expect(await releaseAiRequest(test.db, claimed.id, worker.id, NOW + 2)).toBe(false);
+
+      expect(await getAiRequest(test.db, claimed.id)).toMatchObject({
+        state: "queued",
+        claimed_by: null,
+        attempts: 1,
+      });
+      expect((await claimAiRequest(test.db, other, NOW + 3))?.attempts).toBe(2);
     });
   });
 });

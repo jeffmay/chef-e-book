@@ -1,5 +1,5 @@
 import type { AnyCompanion } from "@recipe-book/shared";
-import type { AiRunner, GenerateObjectRequest } from "../ai/aiRunner.ts";
+import type { AiRunner, GenerateObjectRequest } from "../aiRunner.ts";
 
 /** Tokens the fake model reports for every answer. */
 export const FAKE_PROMPT_TOKENS = 100;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mentionedContainers, type NamedContents } from "../prompts/mentionsContainer.ts";
+import { mentionedContainers, type NamedContents } from "../mentionsContainer.ts";
 
 const CREAMED = {
   descriptor: "creamed butter",
