@@ -20,6 +20,8 @@ export const AiWorker = Companion(
     /** The models it can run. */
     models: "string[]",
     max_concurrency: "number.integer >= 1",
+    /** Its place in the order workers are given work: the lowest first. */
+    priority: "number.integer >= 1",
     status: "'up' | 'down'",
     /** What its model server last reported holding in memory. */
     loaded_models: "string[]",
@@ -48,6 +50,7 @@ export type AiWorkerFields = {
   name: string;
   models: readonly string[];
   max_concurrency: number;
+  priority?: number | undefined;
   nudge_url?: string | null | undefined;
   can_wake?: boolean | undefined;
   wake_timeout_seconds?: number | undefined;
@@ -58,7 +61,7 @@ export const DEFAULT_WAKE_TIMEOUT_SECONDS = 90;
 
 const COLUMNS = `id, name, models, max_concurrency, status, loaded_models, last_heartbeat_at,
   disabled_at, nudge_url, unreachable_since, can_wake, wake_timeout_seconds, waking_since,
-  asleep_since, created_at, secret_rotated_at`;
+  asleep_since, priority, created_at, secret_rotated_at`;
 
 function newSecret(): string {
   return WORKER_SECRET_PREFIX + newToken();
@@ -76,8 +79,8 @@ export async function createAiWorker(
   const secret = newSecret();
   const result = await q.query(
     `INSERT INTO ai_workers (id, name, secret_hash, models, max_concurrency, created_at, secret_rotated_at,
-       nudge_url, can_wake, wake_timeout_seconds)
-     VALUES ($1, $2, $3, $4::jsonb, $5, $6, $6, $7, $8, $9) ON CONFLICT (name) DO NOTHING RETURNING ${COLUMNS}`,
+       nudge_url, can_wake, wake_timeout_seconds, priority)
+     VALUES ($1, $2, $3, $4::jsonb, $5, $6, $6, $7, $8, $9, $10) ON CONFLICT (name) DO NOTHING RETURNING ${COLUMNS}`,
     [
       randomId(AiWorkerId),
       fields.name,
@@ -88,6 +91,7 @@ export async function createAiWorker(
       fields.nudge_url ?? null,
       fields.can_wake ?? false,
       fields.wake_timeout_seconds ?? DEFAULT_WAKE_TIMEOUT_SECONDS,
+      fields.priority ?? 1,
     ],
   );
   const worker = readRow(AiWorker, result.rows);
@@ -99,9 +103,9 @@ export async function getAiWorker(q: Queryable, id: AiWorkerId): Promise<AiWorke
   return readRow(AiWorker, result.rows);
 }
 
-/** Every worker by name. */
+/** Every worker, in the order they are given work. */
 export async function listAiWorkers(q: Queryable): Promise<AiWorker[]> {
-  const result = await q.query(`SELECT ${COLUMNS} FROM ai_workers ORDER BY name`);
+  const result = await q.query(`SELECT ${COLUMNS} FROM ai_workers ORDER BY priority, name`);
   return readRows(AiWorker, result.rows);
 }
 
@@ -122,7 +126,7 @@ export async function authenticateAiWorker(
 }
 
 /**
- * Changes a worker's name, models, concurrency, nudge address and waking. False when there is none
+ * Changes a worker's name, models, concurrency, priority, nudge address and waking. False when there is none
  * or the name is taken. A new address has not been found unreachable, asleep or waking yet.
  */
 export async function updateAiWorker(
@@ -137,7 +141,7 @@ export async function updateAiWorker(
   if (taken.rows.length > 0) return false;
   const result = await q.query(
     `UPDATE ai_workers SET name = $2, models = $3::jsonb, max_concurrency = $4, nudge_url = $5,
-       can_wake = $6, wake_timeout_seconds = $7,
+       can_wake = $6, wake_timeout_seconds = $7, priority = $8,
        unreachable_since = CASE WHEN nudge_url IS DISTINCT FROM $5 THEN NULL ELSE unreachable_since END,
        asleep_since = CASE WHEN nudge_url IS DISTINCT FROM $5 THEN NULL ELSE asleep_since END,
        waking_since = CASE WHEN nudge_url IS DISTINCT FROM $5 OR NOT $6::boolean THEN NULL
@@ -151,6 +155,7 @@ export async function updateAiWorker(
       fields.nudge_url ?? null,
       fields.can_wake ?? false,
       fields.wake_timeout_seconds ?? DEFAULT_WAKE_TIMEOUT_SECONDS,
+      fields.priority ?? 1,
     ],
   );
   return result.affected === 1;
@@ -220,18 +225,34 @@ export const NudgeTarget = Companion(
     can_wake: "boolean",
     wake_timeout_seconds: "number.integer >= 1",
     waking_since: "number.epoch | null",
+    max_concurrency: "number.integer >= 1",
+    /** The requests it holds whose leases have not run out. */
+    running: "number.integer >= 0",
   }),
 );
 export type NudgeTarget = typeof NudgeTarget.type.infer;
 
-/** The enabled workers with a nudge address that serve `model`, by name. */
-export async function listNudgeTargets(q: Queryable, model: string): Promise<NudgeTarget[]> {
+/** How many requests worker `w` holds under a lease that has not run out at `$2`. */
+const RUNNING_SQL = `(SELECT count(*) FROM ai_requests r
+  WHERE r.claimed_by = w.id AND r.state = 'running' AND r.lease_expires_at >= $2::bigint)`;
+
+/**
+ * The enabled workers with a nudge address that serve `model`, in the order they are given work,
+ * with how much each is running at `now`.
+ */
+export async function listNudgeTargets(
+  q: Queryable,
+  model: string,
+  now: number,
+): Promise<NudgeTarget[]> {
   const result = await q.query(
-    `SELECT id, name, nudge_url, secret_hash, last_heartbeat_at, status, can_wake,
-       wake_timeout_seconds, waking_since FROM ai_workers
-     WHERE nudge_url IS NOT NULL AND disabled_at IS NULL AND models @> jsonb_build_array($1::text)
-     ORDER BY name`,
-    [model],
+    `SELECT w.id, w.name, w.nudge_url, w.secret_hash, w.last_heartbeat_at, w.status, w.can_wake,
+       w.wake_timeout_seconds, w.waking_since, w.max_concurrency, ${RUNNING_SQL} AS running
+     FROM ai_workers w
+     WHERE w.nudge_url IS NOT NULL AND w.disabled_at IS NULL
+       AND w.models @> jsonb_build_array($1::text)
+     ORDER BY w.priority, w.name`,
+    [model, now],
   );
   return readRows(NudgeTarget, result.rows);
 }
@@ -293,6 +314,27 @@ export function wakeGaveUp(
   return deadline < now && deadline > since;
 }
 
+/**
+ * Whether a worker that asks for work by itself (no nudge address) is up with room for more: it
+ * takes a queued request with nothing done for it.
+ */
+export async function hasFreePollingWorker(
+  q: Queryable,
+  model: string,
+  staleBefore: number,
+  now: number,
+): Promise<boolean> {
+  const result = await q.query(
+    `SELECT w.id FROM ai_workers w
+     WHERE w.nudge_url IS NULL AND w.status = 'up' AND w.disabled_at IS NULL
+       AND w.last_heartbeat_at >= $3 AND w.models @> jsonb_build_array($1::text)
+       AND ${RUNNING_SQL} < w.max_concurrency
+     LIMIT 1`,
+    [model, now, staleBefore],
+  );
+  return result.rows.length > 0;
+}
+
 /** The names of the workers being woken now that serve `model`. */
 export async function listWakingWorkers(
   q: Queryable,
@@ -303,7 +345,7 @@ export async function listWakingWorkers(
     `SELECT name FROM ai_workers
      WHERE disabled_at IS NULL AND can_wake AND models @> jsonb_build_array($1::text)
        AND waking_since + wake_timeout_seconds * 1000 >= $2::bigint
-     ORDER BY name`,
+     ORDER BY priority, name`,
     [model, now],
   );
   return readRows(Companion("WakingWorker", type({ name: "string" })), result.rows).map(
@@ -323,9 +365,9 @@ export async function markStaleWorkersDown(q: Queryable, staleBefore: number): P
 
 /**
  * The worker a new request for `model` should wait for: one that is up, not disabled, serves the
- * model and has sent a heartbeat since `staleBefore`; preferring one that already has the model in
- * memory (no load time), then the one with the least work per slot. `undefined` when none is
- * available.
+ * model and has sent a heartbeat since `staleBefore`; preferring one with room for it, then the
+ * first in order, then one that already has the model in memory (no load time), then the one with
+ * the least work per slot. `undefined` when none is available.
  */
 export async function pickPreferredWorker(
   q: Queryable,
@@ -336,7 +378,11 @@ export async function pickPreferredWorker(
     `SELECT w.id FROM ai_workers w
      WHERE w.status = 'up' AND w.disabled_at IS NULL AND w.last_heartbeat_at >= $2
        AND w.models @> jsonb_build_array($1::text)
-     ORDER BY (w.loaded_models @> jsonb_build_array($1::text)) DESC,
+     ORDER BY ((SELECT count(*) FROM ai_requests r
+        WHERE r.state IN ('queued', 'running')
+          AND (r.claimed_by = w.id OR r.preferred_worker_id = w.id)) < w.max_concurrency) DESC,
+       w.priority,
+       (w.loaded_models @> jsonb_build_array($1::text)) DESC,
        (SELECT count(*) FROM ai_requests r
         WHERE r.state IN ('queued', 'running')
           AND (r.claimed_by = w.id OR r.preferred_worker_id = w.id))::float

@@ -1,6 +1,6 @@
 import {
   type Db,
-  liveWorkerModels,
+  hasFreePollingWorker,
   markWorkerUnreachable,
   type NudgeTarget,
   recordWorkerAsleep,
@@ -88,24 +88,48 @@ export async function nudgeWorkers(
 }
 
 /**
- * Nudges `targets`, and when no worker that serves `model` turns out to be up, asks for the
- * sleeping ones that may be woken to be woken. `since` is how long the work has waited: a wake that
- * failed for it is not tried again (`wakeGaveUp`). Says whether a wake could still bring a worker up.
+ * Gets one worker onto work that has waited since `since`, going by the order of `targets`
+ * (`listNudgeTargets`):
+ *
+ * 1. the first that is up with room is nudged, and it is the only one;
+ * 2. when none is, one sleeping machine that may be woken is: the one already being woken, else the
+ *    first whose wake has not already run out on this work (`wakeGaveUp`). So a later one is woken
+ *    only after an earlier one has had its whole wake timeout.
+ *
+ * Workers are tried one at a time, since a nudged one asks for work at once. `firstOnly` wakes none
+ * but the first in order: for asking whether AI is available, which is no reason to start a second
+ * machine. Says whether a wake could bring a worker up.
  */
 export async function reachWorkers(
   targets: ReadonlyDeep<NudgeTarget[]>,
-  options: ReadonlyDeep<NudgeOptions & { model: string; since: number }>,
+  options: ReadonlyDeep<NudgeOptions & { model: string; since: number; firstOnly?: boolean }>,
 ): Promise<{ wakeable: boolean }> {
   const { db, model, since, now } = options;
-  const asleep = (await nudgeWorkers(targets, options)).filter(
-    ({ target, result }) => result === "asleep" && target.can_wake,
-  );
+  const asleep: ReadonlyDeep<NudgeTarget>[] = [];
+  for (const target of targets) {
+    if (target.running >= target.max_concurrency) continue;
+    const [outcome] = await nudgeWorkers([target], options);
+    if (outcome?.result === "awake") return { wakeable: asleep.length > 0 };
+    if (outcome?.result === "asleep" && target.can_wake) asleep.push(target);
+  }
   if (asleep.length === 0) return { wakeable: false };
-  const live = await liveWorkerModels(db, now() - WORKER_STALE_MS);
-  if (live.models.includes(model)) return { wakeable: true };
-  const toWake = asleep
-    .map(({ target }) => target)
-    .filter((target) => !wakeGaveUp(target, since, now()));
-  await nudgeWorkers(toWake, { ...options, wake: true });
+  if (await hasFreePollingWorker(db, model, now() - WORKER_STALE_MS, now())) {
+    return { wakeable: true };
+  }
+  const candidates =
+    options.firstOnly === true ? asleep.filter((t) => t.id === targets[0]?.id) : asleep;
+  // `waking_since` is as it was listed: the nudges above ask for no wake, so they leave it be
+  const beingWoken = candidates.find(
+    (t) => t.waking_since !== null && t.waking_since + t.wake_timeout_seconds * 1000 >= now(),
+  );
+  const toTry =
+    beingWoken !== undefined
+      ? [beingWoken]
+      : candidates.filter((t) => !wakeGaveUp(t, since, now()));
+  for (const target of toTry) {
+    const [outcome] = await nudgeWorkers([target], { ...options, wake: true });
+    // One whose wake cannot even be sent does not hold up the next
+    if (outcome?.result !== "unreachable") break;
+  }
   return { wakeable: true };
 }

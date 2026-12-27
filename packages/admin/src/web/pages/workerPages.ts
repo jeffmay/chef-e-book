@@ -48,6 +48,7 @@ const WorkerForm = Companion(
     models: ModelList,
     max_concurrency: type("string.integer.parse").to("1 <= number.integer <= 64"),
     "nudge_url?": type("string.trim").to(type("''").or(NudgeUrl)),
+    "priority?": type("string.integer.parse").to("1 <= number.integer <= 1000"),
     "can_wake?": "'yes'",
     "wake_timeout_seconds?": type("string.integer.parse").to("5 <= number.integer <= 600"),
   }),
@@ -87,6 +88,16 @@ function workerFields(prefix: string, worker?: AiWorker): SafeHtml {
         pattern="[0-9]*"
         required
         value="${worker?.max_concurrency ?? 1}"
+      />
+    </div>
+    <div class="admin-form__field">
+      <label for="${prefix}-priority">Priority (1 is given work first)</label>
+      <input
+        id="${prefix}-priority"
+        name="priority"
+        inputmode="numeric"
+        pattern="[0-9]*"
+        value="${worker?.priority ?? 1}"
       />
     </div>
     <div class="admin-form__field">
@@ -175,6 +186,7 @@ export function createWorkerPagesRouter(deps: AdminAppDependencies): AdminRouter
       name: form.name,
       models: form.models,
       max_concurrency: form.max_concurrency,
+      priority: form.priority,
       nudge_url: form.nudge_url || null,
       can_wake: form.can_wake === "yes",
       wake_timeout_seconds: form.wake_timeout_seconds,
@@ -204,6 +216,7 @@ export function createWorkerPagesRouter(deps: AdminAppDependencies): AdminRouter
               <tr>
                 <th>Worker</th>
                 <th>Status</th>
+                <th>Priority</th>
                 <th>Models</th>
                 <th>At once</th>
                 <th>Loaded now</th>
@@ -218,6 +231,7 @@ export function createWorkerPagesRouter(deps: AdminAppDependencies): AdminRouter
                       ${canManage ? html`<a href="/workers/${worker.id}">${worker.name}</a>` : worker.name}
                     </td>
                     <td>${statusTag(worker, now())}</td>
+                    <td>${worker.priority}</td>
                     <td>${worker.models.join(", ")}</td>
                     <td>${worker.max_concurrency}</td>
                     <td>${worker.loaded_models.join(", ") || "—"}</td>
@@ -265,6 +279,7 @@ export function createWorkerPagesRouter(deps: AdminAppDependencies): AdminRouter
           detail: {
             name: fields.name,
             models: [...fields.models],
+            priority: fields.priority ?? 1,
             nudge_url: fields.nudge_url ?? null,
             can_wake: fields.can_wake ?? false,
           },
@@ -363,6 +378,7 @@ export function createWorkerPagesRouter(deps: AdminAppDependencies): AdminRouter
             name: fields.name,
             models: [...fields.models],
             max_concurrency: fields.max_concurrency,
+            priority: fields.priority ?? 1,
             nudge_url: fields.nudge_url ?? null,
             can_wake: fields.can_wake ?? false,
           },

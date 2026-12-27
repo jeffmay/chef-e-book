@@ -270,8 +270,7 @@ export function createAiRoutes(runner: AiRunner, jobs?: AiJobOptions): Hono<Auth
     /**
      * With `queued`: checks the job and the license, queues the request, nudges the workers that
      * take nudges, and answers 202. Without a worker up or waking for the model, it fails now (503)
-     * rather than wait. Workers that are nudged have no preference among them: whichever claims first
-     * has it.
+     * rather than wait. Nudged workers are tried in their order (`reachWorkers`).
      */
     async function enqueue(
       c: Context<AuthEnv>,
@@ -305,7 +304,7 @@ export function createAiRoutes(runner: AiRunner, jobs?: AiJobOptions): Hono<Auth
           );
         }
       }
-      const targets = await listNudgeTargets(options.db, job.model);
+      const targets = await listNudgeTargets(options.db, job.model, now);
       const preferred =
         targets.length > 0
           ? undefined
@@ -372,7 +371,8 @@ export function createAiRoutes(runner: AiRunner, jobs?: AiJobOptions): Hono<Auth
           current.state === "queued" ||
           (current.state === "running" && (current.lease_expires_at ?? 0) < options.now());
         if (stuck && (await takeNudgeTurn(options.db, current.id, options.now(), RENUDGE_MS))) {
-          await reachWorkers(await listNudgeTargets(options.db, current.model), {
+          const targets = await listNudgeTargets(options.db, current.model, options.now());
+          await reachWorkers(targets, {
             ...nudging,
             model: current.model,
             since: current.created_at,
@@ -380,9 +380,14 @@ export function createAiRoutes(runner: AiRunner, jobs?: AiJobOptions): Hono<Auth
           await sweepAiQueue(options.db, options.now());
           current = (await getAiRequest(options.db, current.id)) ?? current;
         }
+        const [waking] =
+          current.state === "queued"
+            ? await listWakingWorkers(options.db, current.model, options.now())
+            : [];
         const status: AiRequestStatus = {
           id: current.id,
           state: current.state,
+          ...(waking !== undefined && { waking }),
           ...(current.state === "done" && current.answer !== null && { answer: current.answer }),
           ...(current.state === "failed" && {
             reason: current.error_reason ?? "unavailable",

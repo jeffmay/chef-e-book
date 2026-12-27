@@ -248,6 +248,29 @@ describe("createUserServerApi — books", () => {
       expect(sent.map((request) => request.path)).toEqual(["/ai/organize-ingredients"]);
     });
 
+    it("tells which worker's machine a queued request is waiting to start", async () => {
+      const { api } = queued([
+        QUEUED,
+        poll({ id: "r1", state: "queued", waking: "attic" }),
+        poll({ id: "r1", state: "queued", waking: "attic" }),
+        poll({ id: "r1", state: "queued", waking: "cellar" }),
+        poll({ id: "r1", state: "running" }),
+        poll({ id: "r1", state: "done", answer: ANSWER }),
+      ]);
+      const states: [string, string | undefined][] = [];
+
+      await api.organizeIngredients(ORGANIZE, undefined, (state, waking) =>
+        states.push([state, waking]),
+      );
+
+      expect(states).toEqual([
+        ["queued", undefined],
+        ["queued", "attic"],
+        ["queued", "cellar"],
+        ["running", undefined],
+      ]);
+    });
+
     it("waits for a queued request, telling where it is, and answers with what the worker made", async () => {
       const { api, sent } = queued([
         QUEUED,

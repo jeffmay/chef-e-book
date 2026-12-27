@@ -7,9 +7,9 @@ import { reachWorkers } from "./nudgeWorkers.ts";
  * server needs to know about the engine: whether a worker that is up serves the model. It runs
  * nothing: requests are queued (`routes/ai.ts`) and an AI worker (`packages/ai-worker`) runs them
  * next to its own model server. An idle worker that is nudged sends no heartbeats, so `status`
- * nudges the silent ones to find out whether they are there, and wakes a sleeping one when none is
- * up: asking comes before a request, so the machine gets a head start. A server with a sleeping
- * worker it can wake is available.
+ * nudges them in order to find out whether they are there, when none is known to be up, and wakes the
+ * first in order when it sleeps: asking comes before a request, so that machine gets a head start,
+ * and no other is started for it. A server with a sleeping worker it can wake is available.
  */
 export function createQueueRunner(options: {
   db: Db;
@@ -22,18 +22,19 @@ export function createQueueRunner(options: {
     model,
     async status() {
       try {
-        const silent = (await listNudgeTargets(db, model)).filter(
-          (target) =>
-            target.status === "down" || (target.last_heartbeat_at ?? 0) < now() - WORKER_STALE_MS,
-        );
-        const { wakeable } = await reachWorkers(silent, {
-          db,
-          now,
-          model,
-          since: now(),
-          fetch: options.nudgeFetch,
-        });
-        const live = await liveWorkerModels(db, now() - WORKER_STALE_MS);
+        let live = await liveWorkerModels(db, now() - WORKER_STALE_MS);
+        let wakeable = false;
+        if (!live.models.includes(model)) {
+          ({ wakeable } = await reachWorkers(await listNudgeTargets(db, model, now()), {
+            db,
+            now,
+            model,
+            since: now(),
+            firstOnly: true,
+            fetch: options.nudgeFetch,
+          }));
+          live = await liveWorkerModels(db, now() - WORKER_STALE_MS);
+        }
         const available = wakeable || live.models.includes(model);
         return {
           available,

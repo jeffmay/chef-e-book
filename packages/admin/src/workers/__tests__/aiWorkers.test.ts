@@ -45,6 +45,7 @@ import {
   listWakingWorkers,
   recordWorkerAsleep,
   wakeGaveUp,
+  hasFreePollingWorker,
 } from "../aiWorkers.ts";
 
 const NOW = Date.UTC(2027, 0, 15);
@@ -87,7 +88,7 @@ describe.each(MIGRATED_ADAPTERS)("AI workers and the queue ($adapter)", ({ open 
       await newWorker("cellar");
       await updateAiWorker(test.db, worker.id, { ...FIELDS, name: "attic", nudge_url });
 
-      expect(await listNudgeTargets(test.db, "gemma4")).toEqual([
+      expect(await listNudgeTargets(test.db, "gemma4", NOW)).toEqual([
         {
           id: worker.id,
           name: "attic",
@@ -98,11 +99,59 @@ describe.each(MIGRATED_ADAPTERS)("AI workers and the queue ($adapter)", ({ open 
           can_wake: false,
           wake_timeout_seconds: DEFAULT_WAKE_TIMEOUT_SECONDS,
           waking_since: null,
+          max_concurrency: 2,
+          running: 0,
         },
       ]);
-      expect(await listNudgeTargets(test.db, "phi")).toEqual([]);
+      expect(await listNudgeTargets(test.db, "phi", NOW)).toEqual([]);
       await setAiWorkerDisabled(test.db, worker.id, NOW);
-      expect(await listNudgeTargets(test.db, "gemma4")).toEqual([]);
+      expect(await listNudgeTargets(test.db, "gemma4", NOW)).toEqual([]);
+    });
+
+    it("lists them in order, with how much each is running under a live lease", async () => {
+      const first = await createAiWorker(
+        test.db,
+        { ...FIELDS, name: "cellar", priority: 1, nudge_url },
+        NOW,
+      );
+      await createAiWorker(test.db, { ...FIELDS, name: "attic", priority: 2, nudge_url }, NOW);
+      if (first === undefined) throw new Error("No worker");
+      await enqueueAiRequest(
+        test.db,
+        { job_id: await newJob(), kind: "organize_ingredients", payload: {}, model: "gemma4" },
+        NOW,
+      );
+      await claimAiRequest(test.db, first.worker, NOW, 1_000);
+
+      const listed = async (at: number) =>
+        (await listNudgeTargets(test.db, "gemma4", at)).map((t) => [t.name, t.running]);
+      expect(await listed(NOW + 1_000)).toEqual([
+        ["cellar", 1],
+        ["attic", 0],
+      ]);
+      // Its lease has run out: it is not known to be busy with it any more
+      expect(await listed(NOW + 1_001)).toEqual([
+        ["cellar", 0],
+        ["attic", 0],
+      ]);
+    });
+
+    it("knows whether a worker that asks by itself is up with room", async () => {
+      const { worker } = await newWorker();
+      const free = () => hasFreePollingWorker(test.db, "gemma4", NOW - WORKER_STALE_MS, NOW);
+      expect(await free()).toBe(false);
+      await recordWorkerHeartbeat(test.db, worker.id, [], NOW);
+      expect(await free()).toBe(true);
+
+      for (let i = 0; i < FIELDS.max_concurrency; i++) {
+        await enqueueAiRequest(
+          test.db,
+          { job_id: await newJob(), kind: "organize_ingredients", payload: {}, model: "gemma4" },
+          NOW,
+        );
+        await claimAiRequest(test.db, worker, NOW);
+      }
+      expect(await free()).toBe(false);
     });
 
     it("notes an unanswered nudge since the first one, until the worker is heard from", async () => {
@@ -250,6 +299,7 @@ describe.each(MIGRATED_ADAPTERS)("AI workers and the queue ($adapter)", ({ open 
         wake_timeout_seconds: DEFAULT_WAKE_TIMEOUT_SECONDS,
         waking_since: null,
         asleep_since: null,
+        priority: 1,
         created_at: NOW,
         secret_rotated_at: NOW,
       });
@@ -903,7 +953,7 @@ describe.each(MIGRATED_ADAPTERS)("AI workers and the queue ($adapter)", ({ open 
       });
     });
 
-    it("picks the worker that has the model loaded, then the least busy, and none that is down", async () => {
+    it("picks one with room, with the model loaded, then the least busy, and none that is down", async () => {
       const cold = await workerUp("a-cold");
       const warm = await workerUp("b-warm", { loaded: ["gemma4"] });
       const other = await workerUp("c-other", { models: ["llama3"] });
@@ -914,8 +964,11 @@ describe.each(MIGRATED_ADAPTERS)("AI workers and the queue ($adapter)", ({ open 
       expect(await pick("llama3")).toBe(other.id);
       expect(await pick("mistral")).toBeUndefined();
 
-      // Busy workers lose to idle ones with the same model state
+      // A full worker loses to one with room, even with the model loaded
       await queueFor(warm.id);
+      expect(await pick()).toBe(cold.id);
+      // With room in both, the loaded model wins over the lighter load
+      await test.db.query("UPDATE ai_workers SET max_concurrency = 2 WHERE id = $1", [warm.id]);
       expect(await pick()).toBe(warm.id);
       await test.db.query("UPDATE ai_workers SET loaded_models = '[\"gemma4\"]' WHERE id = $1", [
         cold.id,
@@ -924,6 +977,14 @@ describe.each(MIGRATED_ADAPTERS)("AI workers and the queue ($adapter)", ({ open 
 
       // A silent worker is not picked
       expect(await pick("gemma4", NOW + WORKER_STALE_MS + 1)).toBeUndefined();
+    });
+
+    it("picks by the workers' order before anything else", async () => {
+      const second = await workerUp("a-second", { loaded: ["gemma4"] });
+      const first = await workerUp("b-first");
+      await test.db.query("UPDATE ai_workers SET priority = 2 WHERE id = $1", [second.id]);
+
+      expect(await pickPreferredWorker(test.db, "gemma4", NOW - WORKER_STALE_MS)).toBe(first.id);
     });
 
     it("lists the models workers that are up serve and hold", async () => {
