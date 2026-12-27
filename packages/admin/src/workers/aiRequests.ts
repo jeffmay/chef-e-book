@@ -337,8 +337,8 @@ export type AiQueueSweep = { workers_down: number; exhausted: number; unserved: 
  * is what makes a silent worker show as `down`, and what ends requests nothing will ever run:
  * - workers with no heartbeat since `now - staleMs` are marked down;
  * - a running request whose lease ran out after `MAX_REQUEST_ATTEMPTS` hand-outs fails as `unavailable`;
- * - a queued request that waited `queueTimeoutMs` while no worker that is up serves its model fails
- *   as `unavailable`, so the app is told rather than left waiting.
+ * - a queued request that waited `queueTimeoutMs` while no worker that is up, or still waking,
+ *   serves its model fails as `unavailable`, so the app is told rather than left waiting.
  * Safe to run on any number of instances at once.
  */
 export async function sweepAiQueue(
@@ -366,8 +366,9 @@ export async function sweepAiQueue(
        WHERE r.state = 'queued' AND r.created_at < $2
          AND NOT EXISTS (
            SELECT 1 FROM ai_workers w
-           WHERE w.status = 'up' AND w.disabled_at IS NULL
-             AND w.models @> jsonb_build_array(r.model))`,
+           WHERE w.disabled_at IS NULL AND w.models @> jsonb_build_array(r.model)
+             AND (w.status = 'up'
+               OR (w.can_wake AND w.waking_since + w.wake_timeout_seconds * 1000 >= $1)))`,
       [now, now - queueTimeoutMs],
     )
   ).affected;

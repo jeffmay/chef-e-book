@@ -7,6 +7,7 @@ import {
   authenticateAiWorker,
   listAiWorkers,
   markWorkerUnreachable,
+  recordWorkerAsleep,
   recordWorkerHeartbeat,
 } from "../../workers/aiWorkers.ts";
 
@@ -107,6 +108,36 @@ describe("the AI worker pages", () => {
     expect((await listAiWorkers(kit.db))[0]).toMatchObject({
       nudge_url: null,
       unreachable_since: null,
+    });
+  });
+
+  it("sets whether to wake a worker, and says when it is waking or asleep", async () => {
+    const root = await kit.login("root");
+    const sleeper = {
+      ...FORM,
+      nudge_url: "https://relay.example.ts.net/",
+      can_wake: "yes",
+      wake_timeout_seconds: "60",
+    };
+    await root.post("/workers", { ...sleeper, wake_timeout_seconds: "1" }).expect(400);
+    await root.post("/workers", sleeper).expect(200);
+    const [worker] = await listAiWorkers(kit.db);
+    if (worker === undefined) throw new Error("No worker");
+    expect(worker).toMatchObject({ can_wake: true, wake_timeout_seconds: 60 });
+    expect((await root.get(`/workers/${worker.id}`).expect(200)).text).toMatch(/\schecked\s/);
+    const list = async () => (await root.get("/workers").expect(200)).text;
+
+    await recordWorkerAsleep(kit.db, worker.id, true, kit.now());
+    expect(await list()).toContain(">waking</span>");
+    await recordWorkerAsleep(kit.db, worker.id, false, 1_000);
+    kit.advance(61_000);
+    expect(await list()).toContain(">asleep</span>");
+
+    // An unchecked box is not sent at all
+    await root.post(`/workers/${worker.id}`, FORM).expect(303);
+    expect((await listAiWorkers(kit.db))[0]).toMatchObject({
+      can_wake: false,
+      wake_timeout_seconds: 90,
     });
   });
 

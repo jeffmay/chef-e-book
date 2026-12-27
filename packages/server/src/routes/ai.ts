@@ -13,6 +13,7 @@ import {
   GroupId,
   listNudgeTargets,
   liveWorkerModels,
+  listWakingWorkers,
   applyAiJobEvent,
   pickPreferredWorker,
   stepRefusal,
@@ -36,7 +37,7 @@ import { type } from "arktype";
 import { Hono, type Context } from "hono";
 import type { ReadonlyDeep } from "type-fest";
 import { type AiJobRegistry, stateRefusal, tracedRunner } from "../ai/aiJobs.ts";
-import { nudgeWorkers } from "../ai/nudgeWorkers.ts";
+import { reachWorkers } from "../ai/nudgeWorkers.ts";
 import {
   AiRunnerError,
   type AiRunner,
@@ -268,8 +269,9 @@ export function createAiRoutes(runner: AiRunner, jobs?: AiJobOptions): Hono<Auth
 
     /**
      * With `queued`: checks the job and the license, queues the request, nudges the workers that
-     * take nudges, and answers 202. Without a worker up for the model, it fails now (503) rather than
-     * wait. Workers that are nudged have no preference among them: whichever claims first has it.
+     * take nudges, and answers 202. Without a worker up or waking for the model, it fails now (503)
+     * rather than wait. Workers that are nudged have no preference among them: whichever claims first
+     * has it.
      */
     async function enqueue(
       c: Context<AuthEnv>,
@@ -323,10 +325,11 @@ export function createAiRoutes(runner: AiRunner, jobs?: AiJobOptions): Hono<Auth
       await takeNudgeTurn(options.db, request.id, now, 0);
       if (targets.length > 0) {
         // Queued first: a worker asks for work as soon as it is nudged
-        await nudgeWorkers(targets, nudging);
+        await reachWorkers(targets, { ...nudging, model: job.model, since: now });
         const live = await liveWorkerModels(options.db, options.now() - WORKER_STALE_MS);
+        const waking = await listWakingWorkers(options.db, job.model, options.now());
         const waiting = (await getAiRequest(options.db, request.id))?.state === "queued";
-        if (waiting && !live.models.includes(job.model)) {
+        if (waiting && !live.models.includes(job.model) && waking.length === 0) {
           const why = `No AI worker is running for ${job.model}.`;
           await failAiRequest(options.db, request.id, "unavailable", why, options.now());
           return noWorker();
@@ -369,7 +372,11 @@ export function createAiRoutes(runner: AiRunner, jobs?: AiJobOptions): Hono<Auth
           current.state === "queued" ||
           (current.state === "running" && (current.lease_expires_at ?? 0) < options.now());
         if (stuck && (await takeNudgeTurn(options.db, current.id, options.now(), RENUDGE_MS))) {
-          await nudgeWorkers(await listNudgeTargets(options.db, current.model), nudging);
+          await reachWorkers(await listNudgeTargets(options.db, current.model), {
+            ...nudging,
+            model: current.model,
+            since: current.created_at,
+          });
           await sweepAiQueue(options.db, options.now());
           current = (await getAiRequest(options.db, current.id)) ?? current;
         }

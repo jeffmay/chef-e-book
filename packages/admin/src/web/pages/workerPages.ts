@@ -8,6 +8,7 @@ import {
   type AiWorker,
   type AiWorkerFields,
   createAiWorker,
+  DEFAULT_WAKE_TIMEOUT_SECONDS,
   getAiWorker,
   listAiWorkers,
   markStaleWorkersDown,
@@ -47,6 +48,8 @@ const WorkerForm = Companion(
     models: ModelList,
     max_concurrency: type("string.integer.parse").to("1 <= number.integer <= 64"),
     "nudge_url?": type("string.trim").to(type("''").or(NudgeUrl)),
+    "can_wake?": "'yes'",
+    "wake_timeout_seconds?": type("string.integer.parse").to("5 <= number.integer <= 600"),
   }),
 );
 
@@ -96,13 +99,41 @@ function workerFields(prefix: string, worker?: AiWorker): SafeHtml {
         type="url"
         value="${worker?.nudge_url ?? ""}"
       />
+    </div>
+    <div>
+      <input
+        type="checkbox"
+        id="${prefix}-can-wake"
+        name="can_wake"
+        value="yes"
+        ${worker?.can_wake === true ? html`checked` : ""}
+      />
+      <label for="${prefix}-can-wake" class="admin-inline-label"
+        >Wake its machine when there is work (the nudge address is a wake relay)</label
+      >
+    </div>
+    <div class="admin-form__field">
+      <label for="${prefix}-wake-timeout">Seconds to wait for it to wake</label>
+      <input
+        id="${prefix}-wake-timeout"
+        name="wake_timeout_seconds"
+        inputmode="numeric"
+        pattern="[0-9]*"
+        value="${worker?.wake_timeout_seconds ?? DEFAULT_WAKE_TIMEOUT_SECONDS}"
+      />
     </div>`;
 }
 
-function statusTag(worker: AiWorker): SafeHtml {
+function statusTag(worker: AiWorker, at: number): SafeHtml {
   if (worker.disabled_at !== null)
     return html`<span class="admin-tag admin-tag--solid">disabled</span>`;
   if (worker.status === "up") return html`<span class="admin-tag">up</span>`;
+  if (
+    worker.waking_since !== null &&
+    worker.waking_since + worker.wake_timeout_seconds * 1000 >= at
+  )
+    return html`<span class="admin-tag">waking</span>`;
+  if (worker.asleep_since !== null) return html`<span class="admin-tag">asleep</span>`;
   if (worker.unreachable_since !== null)
     return html`<span class="admin-tag admin-tag--solid">unreachable</span>`;
   // Quiet as it should be: it sends nothing until it is nudged
@@ -145,6 +176,8 @@ export function createWorkerPagesRouter(deps: AdminAppDependencies): AdminRouter
       models: form.models,
       max_concurrency: form.max_concurrency,
       nudge_url: form.nudge_url || null,
+      can_wake: form.can_wake === "yes",
+      wake_timeout_seconds: form.wake_timeout_seconds,
     };
   }
 
@@ -184,7 +217,7 @@ export function createWorkerPagesRouter(deps: AdminAppDependencies): AdminRouter
                     <td>
                       ${canManage ? html`<a href="/workers/${worker.id}">${worker.name}</a>` : worker.name}
                     </td>
-                    <td>${statusTag(worker)}</td>
+                    <td>${statusTag(worker, now())}</td>
                     <td>${worker.models.join(", ")}</td>
                     <td>${worker.max_concurrency}</td>
                     <td>${worker.loaded_models.join(", ") || "—"}</td>
@@ -233,6 +266,7 @@ export function createWorkerPagesRouter(deps: AdminAppDependencies): AdminRouter
             name: fields.name,
             models: [...fields.models],
             nudge_url: fields.nudge_url ?? null,
+            can_wake: fields.can_wake ?? false,
           },
         },
         at,
@@ -264,7 +298,7 @@ export function createWorkerPagesRouter(deps: AdminAppDependencies): AdminRouter
         html`<p>
             AI worker <span class="admin-code">${worker.id}</span>, made
             ${formatTime(worker.created_at)} UTC, secret made
-            ${formatTime(worker.secret_rotated_at)} UTC. ${statusTag(worker)}
+            ${formatTime(worker.secret_rotated_at)} UTC. ${statusTag(worker, now())}
             ${disabled ? html`Disabled ${formatTime(worker.disabled_at ?? 0)} UTC.` : ""}
             ${
               worker.unreachable_since === null
@@ -330,6 +364,7 @@ export function createWorkerPagesRouter(deps: AdminAppDependencies): AdminRouter
             models: [...fields.models],
             max_concurrency: fields.max_concurrency,
             nudge_url: fields.nudge_url ?? null,
+            can_wake: fields.can_wake ?? false,
           },
         },
         now(),

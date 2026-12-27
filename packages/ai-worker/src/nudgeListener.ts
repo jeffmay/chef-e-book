@@ -1,5 +1,11 @@
 import { createServer } from "node:http";
-import { type HeartbeatRequest, NUDGE_HEADER, nudgeKey, verifyNudge } from "@recipe-book/shared";
+import {
+  type HeartbeatRequest,
+  NUDGE_HEADER,
+  nudgeKey,
+  verifyNudge,
+  WAKE_HEADER,
+} from "@recipe-book/shared";
 
 export type NudgeHandlerOptions = {
   /** The worker's secret, which the server's nudges are signed with the hash of. */
@@ -42,8 +48,11 @@ export async function listenForNudges(
     incoming.resume();
     const respond = async () => {
       const headers = new Headers();
-      const signature = incoming.headers[NUDGE_HEADER];
-      if (typeof signature === "string") headers.set(NUDGE_HEADER, signature);
+      // The only headers a handler reads: a nudge, and whether it may wake (see `wakeRelay.ts`)
+      for (const name of [NUDGE_HEADER, WAKE_HEADER]) {
+        const signature = incoming.headers[name];
+        if (typeof signature === "string") headers.set(name, signature);
+      }
       const method = incoming.method ?? "GET";
       const response = await handler(new Request("http://worker/", { method, headers }));
       outgoing.writeHead(response.status, Object.fromEntries(response.headers));

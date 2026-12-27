@@ -29,6 +29,14 @@ export const AiWorker = Companion(
     nudge_url: type("string").or(type.null),
     /** Since when its nudges have gone unanswered. */
     unreachable_since: "number.epoch | null",
+    /** Whether the server may ask for its machine to be woken. */
+    can_wake: "boolean",
+    /** How long a wake may take before the worker is given up on. */
+    wake_timeout_seconds: "number.integer >= 1",
+    /** When the wake now under way was first sent. */
+    waking_since: "number.epoch | null",
+    /** Since when its machine has been found asleep. */
+    asleep_since: "number.epoch | null",
     created_at: "number.epoch",
     secret_rotated_at: "number.epoch",
   }),
@@ -41,10 +49,16 @@ export type AiWorkerFields = {
   models: readonly string[];
   max_concurrency: number;
   nudge_url?: string | null | undefined;
+  can_wake?: boolean | undefined;
+  wake_timeout_seconds?: number | undefined;
 };
 
+/** How long a wake may take, unless the worker says otherwise. */
+export const DEFAULT_WAKE_TIMEOUT_SECONDS = 90;
+
 const COLUMNS = `id, name, models, max_concurrency, status, loaded_models, last_heartbeat_at,
-  disabled_at, nudge_url, unreachable_since, created_at, secret_rotated_at`;
+  disabled_at, nudge_url, unreachable_since, can_wake, wake_timeout_seconds, waking_since,
+  asleep_since, created_at, secret_rotated_at`;
 
 function newSecret(): string {
   return WORKER_SECRET_PREFIX + newToken();
@@ -62,8 +76,8 @@ export async function createAiWorker(
   const secret = newSecret();
   const result = await q.query(
     `INSERT INTO ai_workers (id, name, secret_hash, models, max_concurrency, created_at, secret_rotated_at,
-       nudge_url)
-     VALUES ($1, $2, $3, $4::jsonb, $5, $6, $6, $7) ON CONFLICT (name) DO NOTHING RETURNING ${COLUMNS}`,
+       nudge_url, can_wake, wake_timeout_seconds)
+     VALUES ($1, $2, $3, $4::jsonb, $5, $6, $6, $7, $8, $9) ON CONFLICT (name) DO NOTHING RETURNING ${COLUMNS}`,
     [
       randomId(AiWorkerId),
       fields.name,
@@ -72,6 +86,8 @@ export async function createAiWorker(
       fields.max_concurrency,
       now,
       fields.nudge_url ?? null,
+      fields.can_wake ?? false,
+      fields.wake_timeout_seconds ?? DEFAULT_WAKE_TIMEOUT_SECONDS,
     ],
   );
   const worker = readRow(AiWorker, result.rows);
@@ -106,8 +122,8 @@ export async function authenticateAiWorker(
 }
 
 /**
- * Changes a worker's name, models, concurrency and nudge address. False when there is none or the
- * name is taken. A new address has not been found unreachable yet.
+ * Changes a worker's name, models, concurrency, nudge address and waking. False when there is none
+ * or the name is taken. A new address has not been found unreachable, asleep or waking yet.
  */
 export async function updateAiWorker(
   q: Queryable,
@@ -121,7 +137,11 @@ export async function updateAiWorker(
   if (taken.rows.length > 0) return false;
   const result = await q.query(
     `UPDATE ai_workers SET name = $2, models = $3::jsonb, max_concurrency = $4, nudge_url = $5,
-       unreachable_since = CASE WHEN nudge_url IS DISTINCT FROM $5 THEN NULL ELSE unreachable_since END
+       can_wake = $6, wake_timeout_seconds = $7,
+       unreachable_since = CASE WHEN nudge_url IS DISTINCT FROM $5 THEN NULL ELSE unreachable_since END,
+       asleep_since = CASE WHEN nudge_url IS DISTINCT FROM $5 THEN NULL ELSE asleep_since END,
+       waking_since = CASE WHEN nudge_url IS DISTINCT FROM $5 OR NOT $6::boolean THEN NULL
+         ELSE waking_since END
      WHERE id = $1`,
     [
       id,
@@ -129,6 +149,8 @@ export async function updateAiWorker(
       JSON.stringify(fields.models),
       fields.max_concurrency,
       fields.nudge_url ?? null,
+      fields.can_wake ?? false,
+      fields.wake_timeout_seconds ?? DEFAULT_WAKE_TIMEOUT_SECONDS,
     ],
   );
   return result.affected === 1;
@@ -177,7 +199,7 @@ export async function recordWorkerHeartbeat(
 ): Promise<boolean> {
   const result = await q.query(
     `UPDATE ai_workers SET status = 'up', loaded_models = $2::jsonb, last_heartbeat_at = $3,
-       unreachable_since = NULL
+       unreachable_since = NULL, waking_since = NULL, asleep_since = NULL
      WHERE id = $1 AND disabled_at IS NULL`,
     [id, JSON.stringify(loadedModels), now],
   );
@@ -194,6 +216,10 @@ export const NudgeTarget = Companion(
     /** SHA-256 of the secret, base64url: the key of its nudges. Never leaves the server. */
     secret_hash: "string",
     last_heartbeat_at: "number.epoch | null",
+    status: "'up' | 'down'",
+    can_wake: "boolean",
+    wake_timeout_seconds: "number.integer >= 1",
+    waking_since: "number.epoch | null",
   }),
 );
 export type NudgeTarget = typeof NudgeTarget.type.infer;
@@ -201,7 +227,8 @@ export type NudgeTarget = typeof NudgeTarget.type.infer;
 /** The enabled workers with a nudge address that serve `model`, by name. */
 export async function listNudgeTargets(q: Queryable, model: string): Promise<NudgeTarget[]> {
   const result = await q.query(
-    `SELECT id, name, nudge_url, secret_hash, last_heartbeat_at FROM ai_workers
+    `SELECT id, name, nudge_url, secret_hash, last_heartbeat_at, status, can_wake,
+       wake_timeout_seconds, waking_since FROM ai_workers
      WHERE nudge_url IS NOT NULL AND disabled_at IS NULL AND models @> jsonb_build_array($1::text)
      ORDER BY name`,
     [model],
@@ -220,9 +247,67 @@ export async function markWorkerUnreachable(
   staleBefore: number,
 ): Promise<void> {
   await q.query(
-    `UPDATE ai_workers SET status = 'down', unreachable_since = COALESCE(unreachable_since, $2)
+    `UPDATE ai_workers SET status = 'down', unreachable_since = COALESCE(unreachable_since, $2),
+       asleep_since = NULL
      WHERE id = $1 AND (last_heartbeat_at IS NULL OR last_heartbeat_at < $3)`,
     [id, now, staleBefore],
+  );
+}
+
+/**
+ * Notes that a worker's wake relay says its machine is asleep, and `waking` when the relay has just
+ * been asked to wake it. Asleep is down, whatever it last said, but not unreachable. A wake under
+ * way keeps the time it was first sent, so polling cannot put off giving up on it.
+ */
+export async function recordWorkerAsleep(
+  q: Queryable,
+  id: AiWorkerId,
+  waking: boolean,
+  now: number,
+): Promise<void> {
+  await q.query(
+    `UPDATE ai_workers SET status = 'down', unreachable_since = NULL,
+       asleep_since = COALESCE(asleep_since, $3::bigint),
+       waking_since = CASE
+         WHEN NOT $2::boolean THEN waking_since
+         WHEN waking_since IS NULL OR waking_since + wake_timeout_seconds * 1000 < $3::bigint
+           THEN $3::bigint
+         ELSE waking_since END
+     WHERE id = $1 AND disabled_at IS NULL`,
+    [id, waking, now],
+  );
+}
+
+/**
+ * Whether waking `target` has been tried and failed for work that has waited since `since`: the
+ * wake under way ran out of time, and it ran out after that work arrived. Work that arrives later
+ * gets a new try.
+ */
+export function wakeGaveUp(
+  target: Pick<NudgeTarget, "waking_since" | "wake_timeout_seconds">,
+  since: number,
+  now: number,
+): boolean {
+  if (target.waking_since === null) return false;
+  const deadline = target.waking_since + target.wake_timeout_seconds * 1000;
+  return deadline < now && deadline > since;
+}
+
+/** The names of the workers being woken now that serve `model`. */
+export async function listWakingWorkers(
+  q: Queryable,
+  model: string,
+  now: number,
+): Promise<string[]> {
+  const result = await q.query(
+    `SELECT name FROM ai_workers
+     WHERE disabled_at IS NULL AND can_wake AND models @> jsonb_build_array($1::text)
+       AND waking_since + wake_timeout_seconds * 1000 >= $2::bigint
+     ORDER BY name`,
+    [model, now],
+  );
+  return readRows(Companion("WakingWorker", type({ name: "string" })), result.rows).map(
+    (row) => row.name,
   );
 }
 
