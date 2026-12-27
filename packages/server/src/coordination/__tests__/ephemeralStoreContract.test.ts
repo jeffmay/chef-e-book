@@ -1,4 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { FakeBlobs } from "../../testing/fakeBlobs.ts";
+import { createBlobCoordination } from "../blobs/blobCoordination.ts";
+import { createBlobsVersionedStore } from "../blobs/versionedStore.ts";
 import { jsonCodec } from "../codec.ts";
 import { createMemoryCoordination } from "../coordination.ts";
 import { MemoryEphemeralStore, type EphemeralStore } from "../ephemeralStore.ts";
@@ -21,6 +24,17 @@ const IMPLEMENTATIONS = [
     (): Made => {
       const clock = { now: 0 };
       const store = createMemoryCoordination(() => clock.now).ephemeral("test", textCodec);
+      return { store, clock };
+    },
+  ],
+  [
+    "createBlobCoordination().ephemeral",
+    (): Made => {
+      const clock = { now: 0 };
+      const store = createBlobCoordination(
+        createBlobsVersionedStore(new FakeBlobs({ yields: 2 })),
+        { now: () => clock.now },
+      ).ephemeral("test", textCodec);
       return { store, clock };
     },
   ],
