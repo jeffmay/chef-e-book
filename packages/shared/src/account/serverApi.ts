@@ -218,7 +218,8 @@ export type UserServerApi = {
   /**
    * One step: suggestions for up to `ORGANIZE_BATCH_SIZE` ingredients. A server that queues AI for
    * workers (`AI_ENGINE=workers`) answers 202; the call then polls `GET /ai/requests/:id` until it
-   * is done or failed, calling `onState` when the request is `queued` and when it is `running`.
+   * is done or failed, calling `onState` when the request is `queued` and when it is `running`,
+   * and with the worker's name while a queued one waits for its machine to wake.
    */
   organizeIngredients(
     request: ReadonlyDeep<OrganizeIngredientsRequest>,
@@ -239,7 +240,7 @@ export type UserServerApi = {
 };
 
 /** Told where a queued AI request is, each time it changes. */
-export type AiRequestStateListener = (state: "queued" | "running") => void;
+export type AiRequestStateListener = (state: "queued" | "running", waking?: string) => void;
 
 /** How long to wait between asks about a queued AI request. */
 export const AI_POLL_MS = 1000;
@@ -365,6 +366,7 @@ export function createUserServerApi(options: {
 
     onState?.("queued");
     let seen: "queued" | "running" = "queued";
+    let seenWaking: string | undefined;
     let misses = 0;
     for (;;) {
       await new Promise<void>((resolve) => {
@@ -408,9 +410,11 @@ export function createUserServerApi(options: {
           ...(status.reason !== undefined && { reason: status.reason }),
         };
       }
-      if (status.state !== seen) {
+      if (status.state !== seen || status.waking !== seenWaking) {
         seen = status.state;
-        onState?.(status.state);
+        seenWaking = status.waking;
+        if (status.waking === undefined) onState?.(status.state);
+        else onState?.(status.state, status.waking);
       }
     }
   }

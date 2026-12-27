@@ -421,13 +421,15 @@ VerifyKeyRing`) is never imported by the edge, which a test checks. `loadAndPubl
     - **Open:** a worker that is asleep delays each new request by up to 4 s while others are awake.
       **Unverified until a deploy:** Netlify reaching a Tailscale Funnel address.
 
-15. **Priority queue and waking. Waking is built; the order is not.** A **wake relay**
+15. **Priority queue and waking. Built.** A **wake relay**
     (`packages/ai-worker`, `docs/ai-worker.md`) on an always-on machine stands at a sleeping worker's
     nudge address and wakes it through UpSnap when the server asks (a signed `x-chefe-wake` header
     beside the nudge). The server asks only when no worker serving the model is up, keeps the request
     queued while the machine starts, and gives up after the worker's wake timeout (90 s unless
-    changed). Every sleeping worker that may be woken is woken at once until the order exists. What
-    is wanted in all:
+    changed). Workers have a `priority`; the server tries them in that order, one at a time, and wakes one
+    sleeping machine at a time, the next only once the one before has had its whole wake timeout
+    (`reachWorkers`). Asking whether AI is available wakes only the first in order. The app says
+    "Waking the AI worker …". What was wanted:
     - The admin puts the AI workers **in priority order**, each with its most requests at once and
       whether it **can be woken**.
     - A request goes to the highest worker on the list that is awake and has a free slot. Always-on

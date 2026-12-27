@@ -111,7 +111,12 @@ server ──nudge──▶ relay (always on) ──nudge──▶ worker (sleep
                      └──wake──▶ UpSnap ──magic packet──▶ worker's machine
 ```
 
-The server asks for a wake only when no worker that serves the model is up: when the app asks whether
+Workers have a **priority** on their console page, 1 first. The server gives work to the first in
+that order that is up with room. When none is, it wakes one sleeping machine, the first in order, and
+tries the next only after that one has had its whole wake timeout. Asking whether AI is available
+wakes only the first in order, so put the machine you would rather leave asleep further down.
+
+The server asks for a wake only when no worker that serves the model is up with room: when the app asks whether
 AI is available, when a request is queued, and while one waits. The request stays queued while the
 machine starts ("waking" in the console), and fails if nothing has answered after two minutes, or
 after the worker's wake timeout when that is longer (90 seconds unless changed).

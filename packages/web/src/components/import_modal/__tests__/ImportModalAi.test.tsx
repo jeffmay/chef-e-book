@@ -414,6 +414,20 @@ describe("organizing ingredients", () => {
     expect(screen.queryByText(/Waiting for an AI worker/)).not.toBeInTheDocument();
   });
 
+  it("says which AI worker is being woken while the step waits for it", async () => {
+    client.organizeIngredients.mockImplementation((_request, _signal, onState) => {
+      act(() => onState?.("queued", "attic"));
+      return new Promise<OrganizeResult>(() => {});
+    });
+    const user = await renderModal();
+    await organize(user);
+
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Waking the AI worker attic on https://main.example.com",
+    );
+    expect(screen.queryByText(/Waiting for an AI worker/)).not.toBeInTheDocument();
+  });
+
   it("can go back to the options while waiting", async () => {
     client.organizeIngredients.mockReturnValue(new Promise<OrganizeResult>(() => {}));
     const user = await renderModal();

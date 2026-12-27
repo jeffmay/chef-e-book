@@ -107,8 +107,10 @@ export function ImportAiProgress({
   const error = failure?.server === ai.server ? failure.message : null;
   const final = failure?.server === ai.server && failure.final;
   /** Whether the server has queued the step for a worker that has not picked it up yet. */
-  const [queuedOn, setQueuedOn] = useState<ServerUrl | null>(null);
-  const waiting = queuedOn === ai.server;
+  const [queued, setQueued] = useState<{ server: ServerUrl; waking?: string | undefined } | null>(
+    null,
+  );
+  const waiting = queued?.server === ai.server;
   const [pausedOn, setPausedOn] = useState<ServerUrl | null>(null);
   const paused = pausedOn === ai.server;
   const [attempt, setAttempt] = useState(0);
@@ -226,9 +228,9 @@ export function ImportAiProgress({
       void ai.finishJob(jobId, false);
     }
 
-    /** Hears from the server whether a queued step is still waiting for a worker. */
-    const noteState: AiRequestStateListener = (state) =>
-      setQueuedOn(state === "queued" ? ai.server : null);
+    /** Hears from the server whether a queued step is still waiting for a worker, or waking one. */
+    const noteState: AiRequestStateListener = (state, waking) =>
+      setQueued(state === "queued" ? { server: ai.server, waking } : null);
 
     void (async () => {
       const items = work.organize ?? [];
@@ -242,7 +244,7 @@ export function ImportAiProgress({
           signal,
           noteState,
         );
-        setQueuedOn(null);
+        setQueued(null);
         if (signal.aborted) return;
         if (!result.ok) {
           fail(result, "organize_ingredients");
@@ -282,7 +284,7 @@ export function ImportAiProgress({
             signal,
             noteState,
           );
-          setQueuedOn(null);
+          setQueued(null);
           if (signal.aborted) return;
           if (!result.ok) {
             fail(result, "interpret_instructions");
@@ -373,7 +375,13 @@ export function ImportAiProgress({
             </p>
           )}
           {skippedCount > 0 && <p>Skipped so far: {skippedCount}</p>}
-          {waiting && !paused && <p>Waiting for an AI worker on {ai.server}…</p>}
+          {waiting && !paused && (
+            <p>
+              {queued?.waking === undefined
+                ? `Waiting for an AI worker on ${ai.server}…`
+                : `Waking the AI worker ${queued.waking} on ${ai.server}…`}
+            </p>
+          )}
           {paused && (
             <p>
               Paused on {ai.server} by its admin. Asking again every {PAUSED_RETRY_MS / 1000}{" "}

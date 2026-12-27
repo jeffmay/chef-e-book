@@ -19,6 +19,8 @@ import {
   sweepAiQueue,
   UNLIMITED_LICENSE_KIND,
   WORKER_STALE_MS,
+  claimAiRequest,
+  listAiWorkers,
 } from "@recipe-book/admin";
 import {
   createNudgeHandler,
@@ -659,5 +661,150 @@ describe("a worker whose machine sleeps", { timeout: 30_000 }, () => {
       reason: "unavailable",
     });
     expect(machine.wakes).toBe(0);
+  });
+});
+
+describe("waking in order", { timeout: 30_000 }, () => {
+  let server: Server | undefined;
+
+  afterEach(async () => {
+    await server?.adminDb.close();
+    server = undefined;
+  });
+
+  /**
+   * A server with two workers behind nudge addresses, `first` ahead of `second`. `awake` says whose
+   * machines answer, `woken` which were woken, in order, and `nudged` which were reached.
+   */
+  async function twoWorkers() {
+    const awake = new Set<string>();
+    const broken = new Set<string>();
+    const woken: string[] = [];
+    const nudged: string[] = [];
+    const relays = new Map<string, (request: Request) => Promise<Response>>();
+    const setup = await setUp({
+      nudgeFetch: (input, init) => {
+        const request = new Request(input, init);
+        const relay = relays.get(request.url);
+        return relay === undefined
+          ? Promise.reject(new Error("Nothing is listening"))
+          : relay(request);
+      },
+    });
+    const at = setup.server;
+    server = at;
+    for (const [priority, name] of ["first", "second"].entries()) {
+      const url = `https://${name}.example.ts.net/`;
+      const made = await createAiWorker(
+        at.adminDb,
+        {
+          name,
+          models: ["gemma4"],
+          max_concurrency: 1,
+          priority: priority + 1,
+          nudge_url: url,
+          can_wake: true,
+          wake_timeout_seconds: 60,
+        },
+        at.clock.now,
+      );
+      if (made === undefined) throw new Error("No worker");
+      const handler = createNudgeHandler({
+        secret: made.secret,
+        onNudge: () => {
+          nudged.push(name);
+          return Promise.resolve({ loaded_models: [], running: [] });
+        },
+        now: () => at.clock.now,
+      });
+      relays.set(
+        url,
+        createWakeRelayHandler({
+          key: nudgeKey(made.secret),
+          targetUrl: url,
+          wake: () => {
+            if (broken.has(name)) return Promise.reject(new Error("UpSnap refused"));
+            woken.push(name);
+            return Promise.resolve();
+          },
+          fetch: (input, init) =>
+            awake.has(name)
+              ? handler(new Request(input, init))
+              : Promise.reject(new Error("Asleep")),
+          now: () => at.clock.now,
+        }),
+      );
+    }
+    const jobId = await startedJob(at, setup.ada);
+    const request = async () =>
+      EnqueuedAiRequest.type.assert((await submit(at, setup.ada, jobId).expect(202)).body)
+        .request_id;
+    return { ...setup, server: at, awake, broken, woken, nudged, request };
+  }
+
+  it("wakes the first, and the next only once the first has had its whole timeout", async () => {
+    const { server: at, ada, woken, request } = await twoWorkers();
+    const id = await request();
+    expect(woken).toEqual(["first"]);
+    expect((await poll(at, ada, id)).body).toMatchObject({ state: "queued", waking: "first" });
+
+    at.clock.now += 60_000;
+    await poll(at, ada, id);
+    expect(woken).not.toContain("second");
+
+    at.clock.now += RENUDGE_MS;
+    expect((await poll(at, ada, id)).body).toMatchObject({ state: "queued", waking: "second" });
+    expect(woken.at(-1)).toBe("second");
+  });
+
+  it("wakes the next at once when the first one's wake cannot be sent", async () => {
+    const { broken, woken, request } = await twoWorkers();
+    broken.add("first");
+
+    await request();
+
+    expect(woken).toEqual(["second"]);
+  });
+
+  it("wakes nothing while one that is up has room", async () => {
+    const { awake, woken, nudged, request } = await twoWorkers();
+    awake.add("second");
+
+    await request();
+
+    expect(nudged).toEqual(["second"]);
+    expect(woken).toEqual([]);
+  });
+
+  it("gives the work to the first that is up, and leaves the rest alone", async () => {
+    const { awake, woken, nudged, request } = await twoWorkers();
+    awake.add("first").add("second");
+
+    await request();
+
+    expect(nudged).toEqual(["first"]);
+    expect(woken).toEqual([]);
+  });
+
+  it("wakes the next when the one that is up is full", async () => {
+    const { server: at, awake, woken, request } = await twoWorkers();
+    awake.add("first");
+    const busy = await request();
+    const [first] = await listAiWorkers(at.adminDb);
+    if (first === undefined) throw new Error("No worker");
+    expect(await claimAiRequest(at.adminDb, first, at.clock.now)).toMatchObject({ id: busy });
+
+    await request();
+
+    expect(woken).toEqual(["second"]);
+  });
+
+  it("wakes only the first in order when the app asks whether AI is there", async () => {
+    const { server: at, ada, woken } = await twoWorkers();
+
+    expect((await asUser(at, ada, "get", "/ai/status")).body).toMatchObject({ available: true });
+    expect((await asUser(at, ada, "get", "/ai/status")).body).toMatchObject({ available: true });
+
+    expect(new Set(woken)).toEqual(new Set(["first"]));
   });
 });

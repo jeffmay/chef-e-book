@@ -186,9 +186,14 @@ The sync server runs a local language model through Ollama; the runner and the p
   nudge address. The relay passes a signed nudge on; when nothing answers it replies
   `AsleepNudgeResponse`, and wakes the machine through UpSnap (`upsnap.ts`) only when the nudge also
   carries `x-chefe-wake` (`signWake`). A separate header, so a worker that knows nothing of waking
-  still takes nudges. `reachWorkers` (`server/src/ai/nudgeWorkers.ts`) nudges, and when no worker
-  serving the model is up, wakes the sleeping ones; `wakeGaveUp` keeps a failed wake from being
-  retried for work that waited through it. A waking worker (`waking_since` within
+  still takes nudges. **Order** (`ai_workers.priority`, 1 first, migration 0007): `reachWorkers`
+  (`server/src/ai/nudgeWorkers.ts`) nudges the workers in order, one at a time, stopping at the first
+  that is up with room (`running < max_concurrency`, by live leases). When none is, it wakes one
+  sleeping machine: the one already waking, else the first whose wake has not run out on this work
+  (`wakeGaveUp`), so a later one waits out an earlier one's whole timeout. Asking whether AI is
+  available wakes only the first in order. `GET /ai/requests/:id` names the `waking` worker, which
+  `ImportAiProgress` shows. `pickPreferredWorker` (workers that poll) picks one with room, then by
+  order. A waking worker (`waking_since` within
   `wake_timeout_seconds`) keeps requests queued (no 503, and `sweepAiQueue` leaves them), and a
   server that could wake one says AI is available. Migration 0006. Tests: `routes/__tests__/aiQueue.test.ts`
   ("a worker whose machine sleeps").

@@ -18,12 +18,14 @@ export type EnqueuedAiRequest = typeof EnqueuedAiRequest.type.infer;
  * same call answers when the server runs the model itself; `reason` and `error` (when `failed`)
  * are what its failure answers: a `FAILURE_STATUS` reason (`paused`, `stopped`, `unavailable`, ...)
  * and its words. A request still `queued` or `running` is asked about again a moment later.
+ * `waking` names the worker whose machine a queued request is waiting to start.
  */
 export const AiRequestStatus = Companion(
   "AiRequestStatus",
   type({
     id: "string > 0",
     state: "'queued' | 'running' | 'done' | 'failed'",
+    "waking?": "string",
     "answer?": "object",
     "reason?": AiFailureReason.type,
     "error?": "string",

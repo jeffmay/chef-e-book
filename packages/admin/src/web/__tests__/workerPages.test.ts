@@ -111,6 +111,21 @@ describe("the AI worker pages", () => {
     });
   });
 
+  it("lists workers in the order they are given work, which is set on each", async () => {
+    const root = await kit.login("root");
+    await root.post("/workers", { ...FORM, name: "attic", priority: "2" }).expect(200);
+    await root.post("/workers", { ...FORM, name: "cellar", priority: "1" }).expect(200);
+    await root.post("/workers", { ...FORM, name: "shed", priority: "0" }).expect(400);
+
+    expect((await listAiWorkers(kit.db)).map((w) => [w.name, w.priority])).toEqual([
+      ["cellar", 1],
+      ["attic", 2],
+    ]);
+    const list = (await root.get("/workers").expect(200)).text;
+    expect(list).toContain("<th>Priority</th>");
+    expect(list.indexOf("cellar")).toBeLessThan(list.indexOf("attic"));
+  });
+
   it("sets whether to wake a worker, and says when it is waking or asleep", async () => {
     const root = await kit.login("root");
     const sleeper = {
