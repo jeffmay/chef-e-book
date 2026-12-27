@@ -1,3 +1,4 @@
+import { Buffer } from "node:buffer";
 import { Companion } from "@recipe-book/shared";
 import { type } from "arktype";
 import { Hono } from "hono";
@@ -6,6 +7,15 @@ import type { BookService } from "../books/bookService.ts";
 import { errorStatus } from "../http/errorStatus.ts";
 import { readBody } from "../http/readBody.ts";
 import { createAuthenticate, authOf, type AuthEnv } from "../middleware/requireUser.ts";
+
+/**
+ * What `/sync` needs from the auth services: the keys, issuer and clock that check a token, and
+ * whether the user is still known here. A narrow type so an edge function can build it without the
+ * passkey, OAuth and admin services.
+ */
+export type SyncAuth = Pick<AuthServices, "ring" | "issuer" | "allowed_origins" | "now"> & {
+  users: Pick<AuthServices["users"], "loadState">;
+};
 
 export const BookIdParam = type("string > 0").narrow(
   (id, ctx) => /^[A-Za-z0-9_-]{1,128}$/.test(id) || ctx.mustBe("an id of letters, digits, _ or -"),
@@ -25,7 +35,7 @@ const SyncRequestBody = Companion(
  * book and the user's role on it. 403 when the user has no role or a viewer's update would change
  * the book.
  */
-export function createSyncRoutes(auth: AuthServices, books: BookService): Hono<AuthEnv> {
+export function createSyncRoutes(auth: SyncAuth, books: BookService): Hono<AuthEnv> {
   const routes = new Hono<AuthEnv>();
   routes.use(
     createAuthenticate(

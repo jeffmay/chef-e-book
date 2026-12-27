@@ -11,7 +11,8 @@
     "build": "tsc",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --passWithNoTests",
-    "lint": "eslint src"
+    "lint": "eslint src",
+    "bench:edge": "node src/bench/edgeBench.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
