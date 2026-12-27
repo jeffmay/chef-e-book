@@ -10,17 +10,18 @@ import {
   sweepAiJobs,
   terminalPrompter,
 } from "@recipe-book/admin";
+import { KEY_REFRESH_MS } from "./api/openApiApp.ts";
 import { NODE_ADAPTER_OPTIONS } from "./http/createHttpApp.ts";
 import { exitOnStartupFailure, openAdminDb } from "./admin/openAdminDb.ts";
 import type { AiRunner } from "./ai/aiRunner.ts";
 import { createApp } from "./app.ts";
+import { openSigningKeyHolder } from "./auth/signingKeyHolder.ts";
 import { loadAndPublishSigningKeys, signingKeyOptions } from "./auth/signingKeys.ts";
 import type { ServerConfig } from "./config.ts";
 import type { RecipeExtractor } from "@recipe-book/shared";
 import { createNetlifyCoordination } from "./coordination/blobs/netlifyCoordination.ts";
 import { createDocumentStore } from "./storage/index.ts";
 
-const KEY_REFRESH_MS = 60 * 60 * 1000;
 const AI_SWEEP_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -65,14 +66,16 @@ export async function startServer(options: StartServerOptions): Promise<void> {
   );
   // The public keys go to their own store, which the edge reads (and the seeds' store it never does)
   const publicKeyStore = createDocumentStore(undefined, "public_keys");
-  let signingKeys = await loadAndPublishSigningKeys(keyStore, publicKeyStore, keyOptions);
+  const signingKeys = await openSigningKeyHolder(
+    () => loadAndPublishSigningKeys(keyStore, publicKeyStore, keyOptions),
+    { refresh_ms: KEY_REFRESH_MS },
+  );
   // Re-read the keys every hour, so a long-running server rotates on schedule and every instance
   // sharing the store picks up a key another one made.
   setInterval(() => {
-    loadAndPublishSigningKeys(keyStore, publicKeyStore, keyOptions).then(
-      (ring) => (signingKeys = ring),
-      (e: unknown) => console.error("Could not refresh the token signing keys", e),
-    );
+    signingKeys.refresh().catch((e: unknown) => {
+      console.error("Could not refresh the token signing keys", e);
+    });
   }, KEY_REFRESH_MS).unref();
 
   // Instances sharing Netlify Blobs share their locks, codes and attempt counts too
@@ -89,7 +92,7 @@ export async function startServer(options: StartServerOptions): Promise<void> {
       auth_state: createDocumentStore(undefined, "auth_state"),
       book_access: createDocumentStore(undefined, "book_access"),
     },
-    ring: () => signingKeys,
+    ring: signingKeys.ring,
     aiRunner,
     ...(recipeExtractor !== undefined && { recipeExtractor }),
     adminDb,

@@ -16,12 +16,20 @@ function queryable(client: Client): Queryable {
   };
 }
 
-/** The admin database on a Postgres server (15 or later), through a `pg` connection pool. */
-export function createPgDb(connectionString: string): Db {
+/**
+ * The admin database on a Postgres server (15 or later), through a `pg` connection pool. `max` caps
+ * the pool (10 by default): a serverless function handles one request at a time and many run at
+ * once, so each should hold one or two connections, not ten.
+ */
+export function createPgDb(connectionString: string, options: { max?: number } = {}): Db {
   // Only this pool reads bigints as numbers: `pg.types` is global to the process
   const types = new pg.TypeOverrides();
   types.setTypeParser(INT8_OID, parseInt8);
-  const pool = new pg.Pool({ connectionString, types });
+  const pool = new pg.Pool({
+    connectionString,
+    types,
+    ...(options.max !== undefined ? { max: options.max } : {}),
+  });
   return {
     ...queryable(pool),
     async transaction<T>(work: (tx: Queryable) => Promise<T>): Promise<T> {
