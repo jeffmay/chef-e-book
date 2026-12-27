@@ -52,16 +52,16 @@ Environment variables of the server
 [env template](../packages/server/.env.example) to `packages/server/.env`, which `npm run server`
 reads:
 
-| Variable                | Default                  | Meaning                                              |
-| ----------------------- | ------------------------ | ---------------------------------------------------- |
-| `AI_ENGINE`             | `ollama`                 | `ollama`, or `none` to turn server AI off            |
-| `OLLAMA_URL`            | `http://localhost:11434` | Where Ollama listens                                 |
-| `OLLAMA_MODEL`          | `gemma4`                 | Any pulled model that supports structured output     |
-| `AI_TIMEOUT_MS`         | `30000`                  | How long one model request may take                  |
-| `AI_MAX_CONCURRENCY`    | `1`                      | Requests sent to Ollama at once; the rest wait       |
-| `CORS_ORIGINS`          | `http://localhost:5173`  | Comma-separated web origins that may call the server |
-| `AI_REQUIRE_LICENSE`    | `true`                   | Run AI only as licensed, traced jobs (see Licenses)  |
-| `AI_JOB_RETENTION_DAYS` | `30`                     | Days a job's prompts and answers are kept            |
+| Variable                | Default                  | Meaning                                                                                                       |
+| ----------------------- | ------------------------ | ------------------------------------------------------------------------------------------------------------- |
+| `AI_ENGINE`             | `ollama`                 | `ollama`, `workers` (queue for AI workers, see [ai-worker.md](ai-worker.md)), or `none` to turn server AI off |
+| `OLLAMA_URL`            | `http://localhost:11434` | Where Ollama listens                                                                                          |
+| `OLLAMA_MODEL`          | `gemma4`                 | Any pulled model that supports structured output                                                              |
+| `AI_TIMEOUT_MS`         | `30000`                  | How long one model request may take                                                                           |
+| `AI_MAX_CONCURRENCY`    | `1`                      | Requests sent to Ollama at once; the rest wait                                                                |
+| `CORS_ORIGINS`          | `http://localhost:5173`  | Comma-separated web origins that may call the server                                                          |
+| `AI_REQUIRE_LICENSE`    | `true`                   | Run AI only as licensed, traced jobs (see Licenses)                                                           |
+| `AI_JOB_RETENTION_DAYS` | `30`                     | Days a job's prompts and answers are kept                                                                     |
 
 ## How it behaves
 

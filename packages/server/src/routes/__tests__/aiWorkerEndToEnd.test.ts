@@ -15,7 +15,7 @@ import { createAdminTestServer } from "../../testing/testServer.ts";
 
 describe("an AI worker against the server", () => {
   it("claims a queued request, runs it and has its answer and trace stored", async () => {
-    const server = await createAdminTestServer();
+    const server = await createAdminTestServer({ AI_REQUIRE_LICENSE: "false" });
     const made = await createAiWorker(
       server.adminDb,
       { name: "attic", models: ["fake"], max_concurrency: 1 },
@@ -89,7 +89,7 @@ describe("an AI worker against the server", () => {
   });
 
   it("ends when the secret is not the server's", async () => {
-    const server = await createAdminTestServer();
+    const server = await createAdminTestServer({ AI_REQUIRE_LICENSE: "false" });
     const { runner } = fakeRunner(organizeEveryItem);
     const worker = createWorker({
       api: createWorkerServerApi({

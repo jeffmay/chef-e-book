@@ -2,8 +2,12 @@ import { type } from "arktype";
 import { Companion } from "../types/companion.ts";
 import { EnumCompanion } from "../types/enums.ts";
 
-/** What answers the server's AI requests. */
-export const AiEngine = EnumCompanion("AiEngine", ["none", "ollama"]);
+/**
+ * What answers the server's AI requests: nothing, the Ollama the server itself talks to (the
+ * request waits for the answer), or `workers`: the AI workers that pull from the server's queue
+ * (the request answers 202 and is polled with `GET /ai/requests/:id`).
+ */
+export const AiEngine = EnumCompanion("AiEngine", ["none", "ollama", "workers"]);
 export type AiEngine = typeof AiEngine.type.infer;
 
 /**
