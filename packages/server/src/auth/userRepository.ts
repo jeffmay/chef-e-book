@@ -16,8 +16,6 @@ import { type KeyedLock } from "../coordination/keyedLock.ts";
 import { createMemoryCoordination } from "../coordination/coordination.ts";
 import { hashedKey, loadJson, saveJson } from "./storeKeys.ts";
 
-const USERNAMES_LOCK = "\u0000usernames";
-
 const UsernameRecord = Companion(
   "UsernameRecord",
   type({ user_id: UserId.type, username: "string > 0" }),
@@ -47,6 +45,8 @@ function stateOf(doc: Y.Doc): Uint8Array {
 /**
  * The users this server knows: their documents (`users` store), the usernames reserved here and the
  * passkeys' counters (`auth_state` store). Every change to a user runs under that user's lock.
+ * Usernames are shared by everyone, so they are claimed by compare-and-swap (the first writer of
+ * `username-<hash>` wins) instead of a lock all users would queue on.
  */
 export class UserRepository {
   private readonly users: DocumentStore;
@@ -134,11 +134,7 @@ export class UserRepository {
       if (state !== null) Y.applyUpdate(doc, state);
       Y.applyUpdate(doc, update);
 
-      // Usernames are shared by every user, so reservations take one lock of their own (always after
-      // the user's, so the two can never wait on each other in the opposite order).
-      const username = await this.locks.run(USERNAMES_LOCK, () =>
-        this.reconcileUsername(doc, userId, check.account),
-      );
+      const username = await this.reconcileUsername(doc, userId, check.account);
       const next = stateOf(doc);
       await this.users.save(userId, next);
       return { ok: true, state: next, account: check.account, username };
@@ -159,18 +155,13 @@ export class UserRepository {
           await this.authState.delete(key);
         }
       }
-      await this.locks.run(USERNAMES_LOCK, async () => {
-        const held = UsernameRecord.type(
-          await loadJson(this.authState, hashedKey("user-username", userId)),
-        );
-        if (
-          !(held instanceof type.errors) &&
-          (await this.usernameOwner(held.username)) === userId
-        ) {
-          await this.authState.delete(hashedKey("username", held.username));
-        }
-        await this.authState.delete(hashedKey("user-username", userId));
-      });
+      const held = UsernameRecord.type(
+        await loadJson(this.authState, hashedKey("user-username", userId)),
+      );
+      if (!(held instanceof type.errors) && (await this.usernameOwner(held.username)) === userId) {
+        await this.authState.delete(hashedKey("username", held.username));
+      }
+      await this.authState.delete(hashedKey("user-username", userId));
       await this.users.delete(userId);
     });
   }
@@ -187,8 +178,15 @@ export class UserRepository {
     const wanted = account.username;
     if (wanted === undefined || wanted === held) return wanted;
 
-    const owner = await this.usernameOwner(wanted);
-    if (owner !== undefined && owner !== userId) {
+    // The claim is one conditional create: of users racing for a name, exactly one writes it. A
+    // claim this user already holds (a crash between the steps below) is theirs to finish.
+    const record = { user_id: userId, username: wanted };
+    const claimed = await this.authState.saveIfAbsent(
+      hashedKey("username", wanted),
+      new TextEncoder().encode(JSON.stringify(record)),
+    );
+    const owner = claimed ? userId : await this.usernameOwner(wanted);
+    if (owner !== userId) {
       doc.transact(() => {
         recordSyncFailure(doc, {
           failure_id: hashedKey("username-taken", `${this.server} ${wanted}`),
@@ -201,15 +199,11 @@ export class UserRepository {
       return undefined;
     }
 
-    if (held !== undefined) await this.authState.delete(hashedKey("username", held));
-    await saveJson(this.authState, hashedKey("username", wanted), {
-      user_id: userId,
-      username: wanted,
-    });
-    await saveJson(this.authState, hashedKey("user-username", userId), {
-      user_id: userId,
-      username: wanted,
-    });
+    // Give up the old name only once the new one is ours, and only if it is still ours to give
+    if (held !== undefined && (await this.usernameOwner(held)) === userId) {
+      await this.authState.delete(hashedKey("username", held));
+    }
+    await saveJson(this.authState, hashedKey("user-username", userId), record);
     return wanted;
   }
 }

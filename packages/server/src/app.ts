@@ -84,7 +84,7 @@ export function createApp(deps: AppDependencies): {
   );
   const books = new BookService(
     deps.stores.books,
-    new BookAccessRepository(deps.stores.book_access, coordination.locks("book-access-index")),
+    new BookAccessRepository(deps.stores.book_access),
     deps.config.PUBLIC_URL,
     deps.now,
     coordination.locks("books"),
