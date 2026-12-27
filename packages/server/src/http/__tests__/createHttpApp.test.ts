@@ -22,6 +22,9 @@ function createTestHttpApp() {
   const app = createHttpApp({
     corsOrigins: [ORIGIN],
     wellKnown: { ring: () => ring, issuer },
+    routes: (http) => {
+      http.get("/native", (c) => c.json({ native: true }));
+    },
     legacy,
   });
   return { app, listener: getRequestListener(app.fetch, NODE_ADAPTER_OPTIONS), ring };
@@ -33,6 +36,13 @@ describe("createHttpApp", () => {
     const res = await request(listener).get("/.well-known/jwks.json").set("Origin", ORIGIN);
     expect(res.status).toBe(200);
     expect(res.body).toEqual(ring.jwks());
+    expect(res.headers["access-control-allow-origin"]).toBe(ORIGIN);
+  });
+
+  it("answers a route mounted with `routes` before the bridge, with CORS", async () => {
+    const { listener } = createTestHttpApp();
+    const res = await request(listener).get("/native").set("Origin", ORIGIN);
+    expect(res.body).toEqual({ native: true });
     expect(res.headers["access-control-allow-origin"]).toBe(ORIGIN);
   });
 

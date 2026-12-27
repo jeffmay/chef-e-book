@@ -20,6 +20,8 @@ export type HttpAppOptions = {
   /** The web origins that may call the server (`CORS_ORIGINS`, already split). */
   corsOrigins: readonly string[];
   wellKnown: WellKnownOptions;
+  /** Mounts the routes already moved to Hono; they answer before the bridge sees the request. */
+  routes: (app: HttpApp) => void;
   /**
    * The routers not yet moved to Hono, still an Express app. Only works behind the Node adapter
    * (`serve`, `getRequestListener`), which gives the request's `incoming` and `outgoing`. It goes
@@ -39,6 +41,7 @@ export function createHttpApp(options: HttpAppOptions): HttpApp {
   const app: HttpApp = new Hono();
   app.use(createCors(options.corsOrigins));
   app.route("/.well-known", createWellKnownRoutes(options.wellKnown));
+  options.routes(app);
   app.all("*", bridgeToLegacy(options.legacy));
   return app;
 }
