@@ -6,15 +6,32 @@ import { type } from "arktype";
 import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import { issueAccessToken } from "../../auth/jwt.ts";
-import { SigningKeyRing } from "../../auth/signingKeys.ts";
+import { loadAndPublishSigningKeys, SigningKeyRing } from "../../auth/signingKeys.ts";
+import { createVerifyKeyReader } from "../../auth/verifyKeys.ts";
 import { LocalMemoryStore } from "../../storage/localMemory.ts";
 import { createSyncApp } from "../createSyncApp.ts";
 
 const ISSUER = ServerUrl.type.assert("https://sync.example.com");
 const WEB = "https://app.example.com";
 
+const KEY_OPTIONS = {
+  rotate_after_ms: 90 * 24 * 3_600_000,
+  retain_after_rotation_ms: 2 * 24 * 3_600_000,
+};
+
+/**
+ * The sync-only app as the edge builds it: it checks tokens with the public keys the Node side
+ * published, read through the same reader, and has no seed anywhere.
+ */
 async function setup(userDocs: readonly TestUser[] = []) {
-  const ring = SigningKeyRing.generate();
+  const keyStore = new LocalMemoryStore();
+  const publicStore = new LocalMemoryStore();
+  const clock = { now: 1_800_000_000_000 };
+  const ring = await loadAndPublishSigningKeys(keyStore, publicStore, {
+    ...KEY_OPTIONS,
+    now: clock.now,
+  });
+  const keys = createVerifyKeyReader(publicStore, { now: () => clock.now });
   const stores = {
     books: new LocalMemoryStore(),
     users: new LocalMemoryStore(),
@@ -23,9 +40,22 @@ async function setup(userDocs: readonly TestUser[] = []) {
   for (const user of userDocs) {
     await stores.users.save(user.user_id, Y.encodeStateAsUpdate(testUserDoc(user)));
   }
-  const { app } = createSyncApp({ issuer: ISSUER, corsOrigins: [WEB], stores, ring: () => ring });
-  const tokenFor = (user: TestUser) =>
-    issueAccessToken(ring, { issuer: ISSUER, user_id: user.user_id, ttl_seconds: 3600 }).token;
+  const { app } = createSyncApp({
+    issuer: ISSUER,
+    corsOrigins: [WEB],
+    stores,
+    ring: () => keys.ring(),
+    reloadRing: () => keys.reload(),
+    now: () => clock.now,
+  });
+  const tokenFrom = (signing: SigningKeyRing, user: TestUser) =>
+    issueAccessToken(signing, {
+      issuer: ISSUER,
+      user_id: user.user_id,
+      ttl_seconds: 3600,
+      now: clock.now,
+    }).token;
+  const tokenFor = (user: TestUser) => tokenFrom(ring, user);
   const post = (token: string | undefined, body: unknown) =>
     app.request("/sync", {
       method: "POST",
@@ -35,7 +65,7 @@ async function setup(userDocs: readonly TestUser[] = []) {
       },
       body: JSON.stringify(body),
     });
-  return { app, stores, tokenFor, post };
+  return { app, stores, tokenFor, tokenFrom, post, keyStore, publicStore, clock, ring };
 }
 
 const SyncAnswer = type({ update: "string", role: "string" });
@@ -70,6 +100,56 @@ describe("createSyncApp", () => {
     const ghost = testUser("ghost", "Ghost");
     const { post, tokenFor } = await setup();
     expect((await post(tokenFor(ghost), { book_id: "notes" })).status).toBe(403);
+  });
+
+  it("accepts a token signed with a key rotated in after the edge last read the keys", async () => {
+    const ada = testUser("ada", "Ada");
+    const { post, tokenFrom, keyStore, publicStore, clock } = await setup([ada]);
+    // The edge has read the first key (a request, so the cache is warm)
+    await post(undefined, { book_id: "notes" });
+    // Node rotates and publishes before it signs with the new key
+    clock.now += 91 * 24 * 3_600_000;
+    const rotated = await loadAndPublishSigningKeys(keyStore, publicStore, {
+      ...KEY_OPTIONS,
+      now: clock.now,
+    });
+
+    const res = await post(tokenFrom(rotated, ada), { book_id: "notes" });
+
+    expect(res.status).toBe(200);
+  });
+
+  it("refuses a token signed by a key that was never published", async () => {
+    const ada = testUser("ada", "Ada");
+    const { post, tokenFrom } = await setup([ada]);
+    const stranger = SigningKeyRing.generate();
+    const res = await post(tokenFrom(stranger, ada), { book_id: "notes" });
+    expect(res.status).toBe(401);
+    expect(await res.text()).toContain("unknown signing key");
+  });
+
+  it("refuses every token while nothing is published, and works once it is", async () => {
+    const ada = testUser("ada", "Ada");
+    const { tokenFrom, ring } = await setup([ada]);
+    const empty = createSyncApp({
+      issuer: ISSUER,
+      corsOrigins: [WEB],
+      stores: {
+        books: new LocalMemoryStore(),
+        users: new LocalMemoryStore(),
+        book_access: new LocalMemoryStore(),
+      },
+      ring: () => createVerifyKeyReader(new LocalMemoryStore()).ring(),
+    }).app;
+    const res = await empty.request("/sync", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${tokenFrom(ring, ada)}`,
+      },
+      body: JSON.stringify({ book_id: "notes" }),
+    });
+    expect(res.status).toBe(401);
   });
 
   it("refuses a book id that could name a path", async () => {
@@ -118,8 +198,17 @@ function packageOf(specifier: string): string {
   return first?.startsWith("@") === true ? `${first}/${second}` : (first ?? specifier);
 }
 
+/** The files reachable from `entry` through imports that are not `import type`. */
+function filesReachableFrom(entry: string): string[] {
+  return walk(entry).files;
+}
+
 /** Every package the files reachable from `entry` import for real (`import type` is erased). */
 function packagesReachableFrom(entry: string): Set<string> {
+  return walk(entry).packages;
+}
+
+function walk(entry: string): { packages: Set<string>; files: string[] } {
   const found = new Set<string>();
   const seen = new Set<string>();
   const queue = [entry];
@@ -136,7 +225,7 @@ function packagesReachableFrom(entry: string): Set<string> {
       else found.add(specifier);
     }
   }
-  return found;
+  return { packages: found, files: [...seen] };
 }
 
 describe("the edge import graph", () => {
@@ -149,6 +238,16 @@ describe("the edge import graph", () => {
       expect(
         specifiers.filter((s) => !EDGE_ALLOWED_EXACT.has(s) && !EDGE_ALLOWED.has(packageOf(s))),
       ).toEqual([]);
+    },
+  );
+
+  it.each(["../createSyncApp.ts", "../netlifySync.ts"])(
+    "%s reaches no code that holds or makes signing keys",
+    (file) => {
+      const files = filesReachableFrom(resolve(here, file)).map((f) => f.slice(f.indexOf("/src/")));
+      expect(files.filter((f) => /signingKeys|secretBox|server_keys/.test(f))).toEqual([]);
+      // ...and it does reach the verify-only half, so the check is looking at the right graph
+      expect(files).toContain("/src/auth/verifyKeys.ts");
     },
   );
 });

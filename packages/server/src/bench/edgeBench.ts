@@ -160,7 +160,7 @@ async function main(): Promise<void> {
   row(
     "ring key from seed (ml_dsa65.keygen)",
     keygen,
-    "per key, every cold start while the ring holds seeds",
+    "per key, paid by a Node process; the edge reads public keys and derives none",
   );
 
   // ----- Base64 -----
