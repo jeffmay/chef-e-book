@@ -87,6 +87,13 @@ export const ACTION_ROLES = {
   remove_server_user: "manager",
   /** On the `global` target: license kinds belong to no group. */
   edit_license_kinds: "manager",
+  /** On the `global` target: AI workers' names, models and health (never their secrets). */
+  view_workers: "maintainer",
+  /**
+   * On the `global` target: add, change, disable or rotate the secret of an AI worker. A worker's
+   * secret reads every job's prompts and answers, so this is owner.
+   */
+  manage_workers: "owner",
   /** On the `global` target: making groups. Their members are `manage_group_members`. */
   create_groups: "manager",
 } as const satisfies Record<string, AdminRole>;

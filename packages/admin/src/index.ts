@@ -57,3 +57,5 @@ export * from "./licenses/licenseRequests.ts";
 export * from "./jobs/aiJobs.ts";
 export * from "./jobs/admitAiJob.ts";
 export * from "./jobs/aiJobControl.ts";
+export * from "./workers/aiRequests.ts";
+export * from "./workers/aiWorkers.ts";

@@ -302,6 +302,16 @@ VerifyKeyRing`) is never imported by the edge, which a test checks. `loadAndPubl
    `queued | running | done | failed`, `claimed_by`, `lease_expires_at`, attempts, answer, steps).
    Console pages to add, disable and rotate the secret of a worker. `AiJobControl` becomes database
    state: stop and pause are already stored, and a worker sees them on its next heartbeat.
+   **Built** (migration `0003_ai_queue`, `workers/`, `/workers`): see AGENTS.md "AI queue data
+   model". Choices made here:
+   - A request's `steps` are the existing `ai_job_steps` rows, which gain `request_id`, rather than
+     a copy inside the request.
+   - Workers are never deleted (disable one), so a request keeps its history; removing one by hand
+     only clears `preferred_worker_id` and `claimed_by`.
+   - Viewing workers is maintainer, changing them owner, both on `*` only: the secret is a
+     credential that reads every job's prompts and answers, and a group's admin owns no infrastructure.
+   - Nothing claims, leases or answers yet (PR 11), and `markStaleWorkersDown` is not scheduled
+     yet; `createDatabaseJobControl` (PR 8) already is the database-only `AiJobControl`.
 10. **AI worker.** A small Node program (`packages/ai-worker`) that runs next to each Ollama. It reuses
     `createOllamaRunner` and the prompts (`organize`, `interpretRecipe`), which move out of the sync
     server so a multi-prompt request is orchestrated where the model is. It polls
