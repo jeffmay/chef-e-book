@@ -514,7 +514,8 @@ with an in-memory implementation that is today's behavior, and `createApp({ coor
   `book-access-index`.
 - `EphemeralStore<T>` (async `put`/`peek`/`take`, `MemoryEphemeralStore`): `take` is atomic and
   single-use; expired values read as absent. `Coordination.ephemeral(namespace, codec)`: `auth-codes`,
-  `registrations`, `logins`. A `Codec<T>` (`encode` to a string, `decode` to the value or `undefined`,
+  `registrations`, `logins`. An implementation builds `ephemeral` with `namespacedStores`, which keeps
+  one store per namespace and gives it only to the codec it was made with. A `Codec<T>` (`encode` to a string, `decode` to the value or `undefined`,
   never throwing; `jsonCodec`) is what a shared store would write, so values must survive it: the codecs
   live beside the types (`AuthorizationCodeCodec` in `auth/oauth.ts`, `PendingRegistrationCodec`, whose
   `state` bytes are base64url, and `LoginChallengeCodec` in `auth/services.ts`). A namespace is bound to

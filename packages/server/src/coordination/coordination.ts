@@ -29,7 +29,6 @@ export type Coordination = {
  */
 export function createMemoryCoordination(now: () => number = Date.now): Coordination {
   const locks = new Map<string, KeyedLock>();
-  const stores = new Map<string, { codec: Codec<unknown>; store: EphemeralStore<unknown> }>();
   const limiters = new Map<string, AttemptLimiter>();
   return {
     locks(namespace) {
@@ -40,19 +39,7 @@ export function createMemoryCoordination(now: () => number = Date.now): Coordina
       }
       return lock;
     },
-    ephemeral<T>(namespace: string, codec: Codec<T>): EphemeralStore<T> {
-      const existing = stores.get(namespace);
-      if (existing === undefined) {
-        const store = new MemoryEphemeralStore<T>(now);
-        stores.set(namespace, { codec, store });
-        return store;
-      }
-      // A namespace holds one kind of value, which its codec names
-      if (existing.codec !== codec) {
-        throw new Error(`Ephemeral namespace "${namespace}" is already used with another codec.`);
-      }
-      return castStore(existing.store, codec);
-    },
+    ephemeral: namespacedStores(() => new MemoryEphemeralStore(now)),
     limiter(namespace, options) {
       let limiter = limiters.get(namespace);
       if (limiter === undefined) {
@@ -64,7 +51,31 @@ export function createMemoryCoordination(now: () => number = Date.now): Coordina
   };
 }
 
-/** Narrows a namespace's store to its value type, which `ephemeral` has checked by its codec. */
-function castStore<T>(store: EphemeralStore<unknown>, _codec: Codec<T>): EphemeralStore<T> {
-  return store as EphemeralStore<T>;
+type Namespace<T> = { codec: Codec<T>; store: EphemeralStore<T> };
+
+/** A namespace holds one kind of value, which its codec names: the same codec, the same type. */
+function holdsCodec<T>(held: Namespace<unknown>, codec: Codec<T>): held is Namespace<T> {
+  return held.codec === codec;
+}
+
+/**
+ * `Coordination.ephemeral` for any implementation: `create` makes a namespace's store the first time
+ * it is asked for, and the same store is given from then on, to the same codec only.
+ */
+export function namespacedStores(
+  create: <T>(namespace: string, codec: Codec<T>) => EphemeralStore<T>,
+): Coordination["ephemeral"] {
+  const namespaces = new Map<string, Namespace<unknown>>();
+  return <T>(namespace: string, codec: Codec<T>): EphemeralStore<T> => {
+    const held = namespaces.get(namespace);
+    if (held === undefined) {
+      const store = create(namespace, codec);
+      namespaces.set(namespace, { codec, store });
+      return store;
+    }
+    if (!holdsCodec(held, codec)) {
+      throw new Error(`Ephemeral namespace "${namespace}" is already used with another codec.`);
+    }
+    return held.store;
+  };
 }
