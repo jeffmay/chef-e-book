@@ -123,7 +123,8 @@ export function createOAuthRoutes(services: AuthServices): Hono {
 
   routes.post("/logout", async (c) => {
     const read = await readBody(c);
-    const body = LogoutRequest.type((read.ok ? read.body : undefined) ?? {});
+    if (!read.ok) return oauthError(c, read.status, "invalid_request", read.error);
+    const body = LogoutRequest.type(read.body ?? {});
     const presented =
       (body instanceof type.errors ? undefined : body.refresh_token) ??
       readRefreshTokenCookie(c.req.header("Cookie"));

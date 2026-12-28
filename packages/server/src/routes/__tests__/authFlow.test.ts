@@ -10,6 +10,8 @@ import {
 import request from "supertest";
 import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
+import { MAX_BODY_BYTES } from "../../http/readBody.ts";
+import { createOAuthRoutes } from "../oauth.ts";
 import {
   b64,
   CLIENT_ID,
@@ -586,6 +588,22 @@ describe("request bodies", () => {
     const raw = res.headers["set-cookie"];
     const cleared: string[] = Array.isArray(raw) ? raw : [];
     expect(cleared.some((c) => c.startsWith("chefe_rt=;"))).toBe(true);
+  });
+
+  // Asked of the router itself: over a socket, an upload answered early can fail to be written.
+  it.each([
+    ["is not valid JSON", "{", 400],
+    ["is over the limit", `"${"x".repeat(MAX_BODY_BYTES)}"`, 413],
+  ])("refuses a logout whose body %s, keeping the cookies", async (_, body, status) => {
+    const routes = createOAuthRoutes(createTestServer().auth);
+    const res = await routes.request("/logout", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body,
+    });
+    expect(res.status).toBe(status);
+    expect(await res.json()).toMatchObject({ error: "invalid_request" });
+    expect(res.headers.getSetCookie()).toEqual([]);
   });
 
   it("lets the web app's origin read the answers, with its cookies", async () => {
