@@ -1,5 +1,6 @@
 import {
   appendAccountEntries,
+  Passkey,
   getSyncFailures,
   readUserAccount,
   testDevice,
@@ -210,6 +211,47 @@ describe("joining a server", () => {
         response: client.authenticator.register(options.body.options),
       })
       .expect(400);
+  });
+
+  // Verifying puts the registration back, which restarts its five minutes.
+  it.each([
+    ["within five minutes of verifying", 4 * 60_000, 200],
+    ["five minutes after verifying", 5 * 60_000, 400],
+  ])("completes a registration verified at the last moment %s", async (_, delay, status) => {
+    const server = createTestServer();
+    const client = testClient(testUser("ada", "Ada"), "ada");
+    const { challenge } = pkce();
+    const options = await request(server.app)
+      .post("/auth/register/options")
+      .send({
+        user_id: client.user.user_id,
+        user_doc: b64(Y.encodeStateAsUpdate(client.doc)),
+        client_id: CLIENT_ID,
+        code_challenge: challenge,
+        code_challenge_method: "S256",
+      })
+      .expect(200);
+    const registration_id = options.body.registration_id;
+    server.clock.now += 5 * 60_000 - 1;
+    const response = client.authenticator.register(options.body.options);
+    const verify = await request(server.app)
+      .post("/auth/register/verify")
+      .send({ registration_id, response })
+      .expect(200);
+    // Once verified, it cannot be verified again.
+    await request(server.app)
+      .post("/auth/register/verify")
+      .send({ registration_id, response })
+      .expect(400);
+
+    server.clock.now += delay;
+    const before = Y.encodeStateVector(client.doc);
+    const passkey = Passkey.type.assert(verify.body.passkey);
+    appendAccountEntries(client.doc, [client.user.sign({ change_type: "add_passkey", passkey })]);
+    await request(server.app)
+      .post("/auth/register/complete")
+      .send({ registration_id, user_doc_update: b64(Y.encodeStateAsUpdate(client.doc, before)) })
+      .expect(status);
   });
 
   it("refuses to complete unless the device signed the verified passkey into the account", async () => {
