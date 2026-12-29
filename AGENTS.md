@@ -100,7 +100,7 @@ Sends a pull request's diff and this file to a model on OpenRouter and posts the
 - MUST NEVER skip unit tests using early returns. Instead, ALWAYS provide a test fixture with values that meet the test pre-conditions when initializing the game state or throw something on unexpected state to satisfy the type checker.
 - MUST ALWAYS write component tests for all view changes.
 - MUST NEVER leave React "not wrapped in act(...)" warnings in tests. When rendering doc-backed hooks/components, flush mount-time async state updates inside `act(...)` (e.g. `await flushAsyncEffects()` from `src/testUtils.ts`), and wrap any mid-test external Yjs mutations in `act(() => ...)`. See [Flushing async state updates inside `act(...)`](#flushing-async-state-updates-inside-act) under Testing Architecture.
-- MUST NEVER use the `as` keyword to cast a type without validating every field in the type. (`as const` is not a cast and is encouraged; see Code Conventions.)
+- MUST NEVER use the `as` keyword to cast a type without validating every field in the type, unless the cast is isolated to a single location (one function) and documented there with why it is safe (or how the value was validated). (`as const` is not a cast and is encouraged; see Code Conventions.)
 - MUST ALWAYS use `Companion` (or subclass) constants with the same name as the `type` and an `arktype` schema that is used to derive the type definition (using `typeof X.type.infer`).
 - MUST ALWAYS use `arktype` for runtime validation over hand-rolled validation functions.
 - MUST NEVER use the `in` keyword to test for the existance of a property on a union type. Instead, use the proper type union discriminator field to narrow the type to the desired type or interface.
