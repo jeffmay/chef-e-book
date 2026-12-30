@@ -35,6 +35,6 @@ describe("the server on Blob-backed coordination", () => {
     expect(blobs.sets.every((set) => set.key.length > 0)).toBe(true);
     const leases = [...blobs.entries].filter(([key]) => key.startsWith("lock-"));
     expect(leases.length).toBeGreaterThan(0);
-    for (const [, entry] of leases) expect(entry.data).toContain('expires_at\\":0');
+    for (const [key] of leases) expect(blobs.text(key)).toContain('expires_at\\":0');
   });
 });

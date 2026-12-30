@@ -230,7 +230,7 @@ describe("BlobEphemeralStore across instances", () => {
     const { made, blobs } = instances(1);
     const store = made[0]?.ephemeral("codes", textCodec);
     await store?.put("k", "v", 1000);
-    for (const [key, entry] of blobs.entries) blobs.entries.set(key, { ...entry, data: "{" });
+    for (const key of [...blobs.entries.keys()]) blobs.put(key, "{");
     expect(await store?.peek("k")).toBeUndefined();
     expect(await store?.take("k")).toBeUndefined();
   });

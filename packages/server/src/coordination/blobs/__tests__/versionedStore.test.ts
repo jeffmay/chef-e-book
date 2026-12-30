@@ -129,7 +129,7 @@ describe("createBlobsVersionedStore", () => {
 
     it("reads an entry it did not write as empty, which a takeover can replace", async () => {
       const { store, blobs } = setup();
-      blobs.entries.set("k", { data: "not json", etag: "e1" });
+      blobs.put("k", "not json", "e1");
       const found = await store.load("k");
       expect(found).toEqual({ value: "", version: "e1" });
       expect(await store.saveIfVersion("k", "mine", "e1")).toBeDefined();

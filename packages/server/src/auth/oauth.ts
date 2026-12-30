@@ -5,8 +5,7 @@ import type { DocumentStore } from "../storage/types.ts";
 import { createMemoryCoordination } from "../coordination/coordination.ts";
 import type { EphemeralStore } from "../coordination/ephemeralStore.ts";
 import { jsonCodec, type Codec } from "../coordination/codec.ts";
-import type { KeyedLock } from "../coordination/keyedLock.ts";
-import { hashedKey, loadJson, saveJson } from "./storeKeys.ts";
+import { hashedKey, saveJson } from "./storeKeys.ts";
 
 const CODE_TTL_MS = 60_000;
 
@@ -80,20 +79,17 @@ const RefreshRecord = Companion(
 /**
  * Long-lived, opaque refresh tokens. Only their SHA-256 is stored, and each is replaced every time
  * it is used, so a stolen copy stops working once the owner refreshes.
+ *
+ * Spending a token is a compare-and-swap, not a lock: the record is overwritten with a spent marker
+ * only if it still has the version that was read, so of several requests (on any instances) racing
+ * with one token exactly one wins and gets a new token.
  */
 export class RefreshTokens {
   private readonly store: DocumentStore;
   private readonly ttlMs: number;
   private readonly now: () => number;
-  private readonly locks: KeyedLock;
 
-  constructor(
-    store: DocumentStore,
-    ttlMs: number,
-    now: () => number = Date.now,
-    locks: KeyedLock = createMemoryCoordination(now).locks("refresh-tokens"),
-  ) {
-    this.locks = locks;
+  constructor(store: DocumentStore, ttlMs: number, now: () => number = Date.now) {
     this.store = store;
     this.ttlMs = ttlMs;
     this.now = now;
@@ -115,14 +111,22 @@ export class RefreshTokens {
     clientId: string,
   ): Promise<{ user_id: UserId; token: string } | undefined> {
     const key = hashedKey("refresh", token);
-    // One at a time per token, so two requests racing with the same token cannot both spend it.
-    return this.locks.run(key, async () => {
-      const record = RefreshRecord.type(await loadJson(this.store, key));
-      if (record instanceof type.errors) return undefined;
-      await this.store.delete(key);
-      if (record.client_id !== clientId || record.expires_at <= this.now()) return undefined;
-      return { user_id: record.user_id, token: await this.issue(record.user_id, clientId) };
-    });
+    const found = await this.store.loadVersioned(key);
+    if (found === null) return undefined;
+    let stored: unknown;
+    try {
+      stored = JSON.parse(new TextDecoder().decode(found.data));
+    } catch {
+      return undefined;
+    }
+    const record = RefreshRecord.type(stored);
+    if (record instanceof type.errors) return undefined;
+    // Whoever replaces the record wins it; a request that lost, or came after, finds it spent
+    const spent = new TextEncoder().encode(JSON.stringify({ spent_at: this.now() }));
+    if (!(await this.store.saveIfVersion(key, spent, found.version))) return undefined;
+    await this.store.delete(key);
+    if (record.client_id !== clientId || record.expires_at <= this.now()) return undefined;
+    return { user_id: record.user_id, token: await this.issue(record.user_id, clientId) };
   }
 
   async revoke(token: string): Promise<void> {
